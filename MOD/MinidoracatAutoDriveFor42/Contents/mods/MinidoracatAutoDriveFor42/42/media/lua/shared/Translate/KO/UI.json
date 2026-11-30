@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "자율주행 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "기본 차량 계기판 위에 표시됩니다. 테마와 레이아웃 변경은 즉시 적용됩니다.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "수정: Autodrive가 차를 막는 플레이어 건축물에 더 이상 부딪히지 않고, 돌아가거나 미리 멈춥니다.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "수정: 일부 멀티플레이 서버에서 Autodrive가 '경로 준비 중'에 멈추거나 힘없이 달리지 않습니다.",
     "UI_MinidoracatAutoDrive_Section": "자율주행",
     "UI_MinidoracatAutoDrive_OptionsDescription": "자율주행 궤적, 운전 HUD, 선택적 진단 로그 설정입니다. 선 굵기는 클라이언트 픽셀 채우기만 바꾸며 서버 부하는 없습니다. 진단 로그는 기본적으로 꺼져 있습니다. 궤적과 HUD 변경은 즉시 적용됩니다.",
     "UI_MinidoracatAutoDrive_ShowTrajectory": "자율주행 궤적 및 내비게이션 경로 표시",
