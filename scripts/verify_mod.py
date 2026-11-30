@@ -18,6 +18,10 @@
                         python scripts/verify_mod.py --rebase-args 建一份。檢查本身每次先用內建 fixture 自驗
   2. BOM / CRLF          — 有 BOM 或 CRLF 的翻譯檔會被引擎「靜默忽略」
   3. 翻譯鍵集一致          — 缺鍵的語系會顯示原始 key
+ 3b. 翻譯 JSON 沒有重複鍵 — 引擎用 org.json 讀翻譯，同一物件有重複鍵就丟 JSON Error，Translator.loadFiles 整個中斷
+                          （42.22.2 Translator.java:356-373、org/json/JSONObject.java:80-82；JSONParserConfiguration 預設
+                          不覆寫重複鍵）。Python json 默默取後一筆，「可解析」照樣 PASS（VehicleManager 2026-11-30：
+                          新鍵和既有鍵同名，16 語 IG_UI.json 各定義兩次，實機客戶端沒載入完成）
   4. 裸 % 檢查           — 42.20.1 起 formatted() 遇裸 % 崩潰；只允許 %1-%9 與 %%
  4b. 翻譯佔位與 EN 相同   — 各語系同一鍵的 %1-%9（多重集合）與 %% 數量要和 EN 一樣：漏掉的佔位少顯示資料，
                           多出的沒有參數可填（12 語多數是 AI 翻譯，鍵集一致與裸 % 檢查都抓不到）
@@ -74,6 +78,14 @@
                          `x:setName(x:getScriptItem():getDisplayName())` 是設回原名、不存不送，不列（Bags bags-names-1030a）；
                          本來就要改名的 repo（翻譯包）寫進 verify_ignore.txt 並註明理由。抓不到原版程式寫進的名字
                          （ISClothingExtraAction:createItemNew 換穿時把帶磨損、染血字樣的 getName() 當成改名，:76-79）
+ 18b. getVehicles() 不用 get(i) — Lua 拿得到的 getVehicles() 只有 IsoCell 的，回傳 Set、沒有 get（IsoCell.java:2732；
+                         回 ArrayList 的 VehicleManager.getVehicles 沒有暴露給 Lua）。有車時丟 Object tried to call nil，
+                         那段選單或事件整個中斷；沒車時迴圈不跑、看不出來（2026-10-12 車輛膠囊、11-18 Tesla Semi、
+                         11-30 AnyCar 翻正三次踩到）。用 iterator()。只抓同一個運算式接著 :get(
+ 18c. server／shared 的 checkPermissions（WARN，不擋）— 只在專用伺服器找得到這個玩家的連線時才查，其他一律回 true
+                         （LuaManager.java:3075-3084）：shared 的程式在客戶端與單人上對誰都是 true；伺服器上玩家斷線時
+                         連線比角色先拿掉，這段空窗內一般玩家被當成有權限（AnyCar 翻正 2026-11-30 審查）。
+                         改看 player:getRole():hasCapability(...)；只在收到玩家指令當下呼叫的寫進 verify_ignore.txt
  19. repo 專屬檢查        — scripts/verify_local.py（選用）：只有單一 MOD 用得到的靜態檢查放那裡，不改本檔
                           （本檔是家族模板的副本，照模板更新時整份覆寫）。它照本檔格式印 PASS／FAIL／SKIP／WARN 行
                           （兩個空白、狀態、兩個空白、標籤），本檔逐行轉印並算進總結；結束碼非零卻沒印 FAIL 行也算 FAIL。
@@ -872,7 +884,7 @@ for m in MEDIA_DIRS:
             bad.append(f"CRLF: {rel}")
 fail("BOM / CRLF（42/media 下）", bad) if bad else ok("BOM / CRLF（42/media 下）")
 
-# ---- 3+4. 翻譯鍵集一致 / 裸 % ----
+# ---- 3+4. 翻譯鍵集一致 / 重複鍵 / 裸 % ----
 # 裸 % 的判定分兩種模式：
 #   嚴格（家族自製 MOD，語系含 EN 等四語）：只認引擎 Translator.formatted() 的 %1-%9 與 %%
 #   寬容（翻譯包，語系 ⊆ {CH,CN}）：另接受 printf 指令（%s/%d/%.1f…）——第三方 MOD 常用
@@ -904,6 +916,14 @@ def find_bare_pct(value, tolerant):
     return False
 
 
+def dup_key_hook(found):
+    """json object_pairs_hook：同一物件裡出現兩次以上的鍵記進 found（json 自己會默默取後一筆）。"""
+    def hook(pairs):
+        found.extend(k for k, c in Counter(k for k, _ in pairs).items() if c > 1)
+        return dict(pairs)
+    return hook
+
+
 for m in MEDIA_DIRS:
     troot = os.path.join(m, "lua", "shared", "Translate")
     if not os.path.isdir(troot):
@@ -911,7 +931,7 @@ for m in MEDIA_DIRS:
     langs = sorted(d for d in os.listdir(troot) if os.path.isdir(os.path.join(troot, d)))
     tolerant = set(langs) <= {"CH", "CN"}   # 翻譯包偵測
     names = sorted({n for l in langs for n in os.listdir(os.path.join(troot, l)) if n.endswith(".json")})
-    mismatch, badpct, broken, pctdiff = [], [], [], []
+    mismatch, badpct, broken, pctdiff, dupkeys = [], [], [], [], []
     for n in names:
         keysets, datas = {}, {}
         for l in langs:
@@ -919,12 +939,14 @@ for m in MEDIA_DIRS:
             if not os.path.isfile(p):
                 mismatch.append(f"{n}: {l} 缺檔")
                 continue
+            found = []
             try:
                 with open(p, encoding="utf-8") as fh:
-                    data = json.load(fh)
+                    data = json.load(fh, object_pairs_hook=dup_key_hook(found))
             except Exception as e:
                 broken.append(f"{l}/{n}: {e}")
                 continue
+            dupkeys += [f"{l}/{n}: {k}" for k in found]
             keysets[l] = set(data)
             datas[l] = data
             for k, v in data.items():
@@ -947,6 +969,7 @@ for m in MEDIA_DIRS:
         fail("翻譯 JSON 可解析", broken)
     else:
         ok("翻譯 JSON 可解析")
+    fail("翻譯 JSON 沒有重複鍵", dupkeys) if dupkeys else ok("翻譯 JSON 沒有重複鍵")
     fail("翻譯鍵集一致", mismatch) if mismatch else ok(f"翻譯鍵集一致（{'/'.join(langs)}）")
     pct_label = "翻譯值無裸 %（翻譯包模式：另接受 printf 指令）" if tolerant else "翻譯值無裸 %（僅 %1-%9 與 %%）"
     fail(pct_label, sorted(set(badpct))) if badpct else ok(pct_label)
@@ -1731,6 +1754,46 @@ for f in LUA_FILES:
         if _DISPLAY_NAME.search(arg):
             server_names.append(f"setName in {lua_rel}:{code.count(chr(10), 0, mm.end()) + 1}")
 warn("server／shared 不用顯示名稱 setName（名稱存檔並照原樣送給所有客戶端）", server_names)
+
+# ---- 18b. getVehicles() 不用 get(i) ----
+# Lua 拿得到的 getVehicles() 只有 IsoCell 的，回傳 Set<BaseVehicle>，沒有 get（IsoCell.java:2732）；回 ArrayList 的
+# VehicleManager.getVehicles（VehicleManager.java:87）沒有暴露給 Lua。有車時丟「Object tried to call nil」，那次選單或
+# 事件整段中斷；沒車時迴圈不跑，離線假 cell 又多半回可以用索引的清單，所以一直漏（家族 pitfalls.md「世界物件與載具」，
+# 2026-11-30 AnyCar 翻正 acup-mp-1130a：多人時右鍵選單出錯）。做法：
+# `local it = getCell():getVehicles():iterator()`，`while it:hasNext() do local v = it:next() … end`。
+# 只抓同一個運算式接著 :get(；先存進變數再 get 的抓不到。
+_VEH_GET = re.compile(r"getVehicles\s*\(\s*\)\s*:\s*get\s*\(")
+veh_gets = []
+for f in LUA_FILES:
+    lua_rel = os.path.relpath(f, REPO).replace(os.sep, "/").split("/lua/", 1)[-1]
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        src = _LONG_COMMENT.sub(lambda mm: "\n" * mm.group().count("\n"), fh.read())
+    for lineno, line in enumerate(src.split("\n"), 1):
+        if _VEH_GET.search(line.split("--", 1)[0]):
+            veh_gets.append(f"getVehicles():get in {lua_rel}:{lineno}")
+_t = "getVehicles() 不用 get(i)（回傳 Set，用 iterator()）"
+fail(_t, veh_gets) if veh_gets else ok(_t)
+
+# ---- 18c. server／shared 的 checkPermissions（警告）----
+# checkPermissions 只在專用伺服器、找得到這個玩家的連線時才查，其他情況一律回 true（LuaManager.java:3075-3084）：
+# shared 的程式在客戶端與單人上跑時對誰都是 true；伺服器上玩家斷線時連線比角色先拿掉（UdpEngine.java:318-342、
+# GameServer.java:931-932,2666-2669），這段空窗內一般玩家被當成有權限（2026-11-30 AnyCar 翻正審查第 2 輪）。
+# 做法：看角色本身 `player:getRole() and player:getRole():hasCapability(Capability.X)`，伺服器上角色和連線的權限
+# 一起更新（GameServer.java:2869,3681-3683、RolesPacket.java:122-127）；單機的 getRole() 是 nil（pitfalls.md「多人
+# （MP）權限與同步」）。只在收到玩家指令當下呼叫（那時連線一定在）的用法：把 finding 寫進 scripts/verify_ignore.txt
+# （例 `checkPermissions in server/Foo.lua:`），上一行用 # 註明為什麼連線一定在。
+_CHECK_PERM = re.compile(r"(?<![\w.:])checkPermissions\s*\(")
+perm_calls = []
+for f in LUA_FILES:
+    lua_rel = os.path.relpath(f, REPO).replace(os.sep, "/").split("/lua/", 1)[-1]
+    if not lua_rel.startswith(("server/", "shared/")):
+        continue
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        src = _LONG_COMMENT.sub(lambda mm: "\n" * mm.group().count("\n"), fh.read())
+    for lineno, line in enumerate(src.split("\n"), 1):
+        if _CHECK_PERM.search(line.split("--", 1)[0]):
+            perm_calls.append(f"checkPermissions in {lua_rel}:{lineno}")
+warn("server／shared 不用 checkPermissions（找不到連線時回 true）", perm_calls)
 
 # ---- 19. repo 專屬檢查（scripts/verify_local.py，選用）----
 # 只有單一 MOD 用得到的檢查放那個檔，本檔照模板整份更新時才不會蓋掉它（Builder 2026-11-01：管理面板規則頁的標籤寬）。
