@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1201a"
+Drive.REV = "1201b"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -52,8 +52,9 @@ Drive.summonN = 0
 -- 主迴圈後備（Drive.watchdog，1130b，GH#11）：opuSeen＝上一個 OnTick 之後 OnPlayerUpdate 來過；wdOn＝改由 OnTick
 -- 步進（閂到所有工作結束，兩個來源不混）；loopK＝後備中這一步涵蓋的真實時間 ÷ 引擎幀時（施力與時間步乘它；正常路徑恆 1）；
 -- loopTk＝這一步跨過的幀數（引擎每幀各施一次、不乘 dt 的效果照抄時乘它，例：Drive.bushCancel；正常路徑 nil）；
--- wdHinted＝這個遊戲 session 已提示過玩家改走後備（Drive.wdHint，回主選單才清）
-Drive.opuSeen, Drive.wdOn, Drive.wdMiss, Drive.wdSince, Drive.wdOpuN = false, false, 0, 0, 0
+-- wdHinted＝這個遊戲 session 已提示過玩家改走後備（Drive.wdHint，回主選單才清）；wdWakeN＝這次後備中送力前喚醒物理的次數
+-- （Drive.wakePhysics，telemetry lwk）
+Drive.opuSeen, Drive.wdOn, Drive.wdMiss, Drive.wdSince, Drive.wdOpuN, Drive.wdWakeN = false, false, 0, 0, 0, 0
 Drive.loopK, Drive.loopWall, Drive.loopSim = 1, 0, 0
 
 -- 熱路徑（每幀）用到的庫函式在載入期取成 local upvalue：Kahlua 的庫函式都是
@@ -4122,6 +4123,7 @@ end
 -- __classmetatables[BaseVehicle.class].__index（KahluaUtil.java:132-134、LuaJavaClassExposer.java:224-231,287；
 -- VehicleManager 包 canAccessContainer／permanentlyRemove 同一做法）。
 function Drive.addImpulse(vehicle, impulse, rel)
+    if Drive.wdOn then Drive.wakePhysics(vehicle) end
     local raw = Drive.rawAddImpulse
     if raw then
         raw(vehicle, impulse, rel)
@@ -7146,6 +7148,20 @@ local function jget(obj, name)
     return fn(obj)
 end
 
+-- 主迴圈後備（Drive.watchdog）送力前喚醒物理（GH#11 倒車原地不動，E2E 後備中約四成首次倒車 4 秒 0 km/h）。車停住約 1 秒，
+-- CarController.checkShouldBeActive 就把物理關成靜態（CarController.java:1023-1037、BaseVehicle.setPhysicsActive :4174-4200，
+-- 42.22.2），喚醒只發生在駕駛那邊的 checkShouldBeActive 看到槽裡有衝量時（isAtRest :4370-4377）。後備在 OnTick＝整幀更新之後
+-- 送力：下一幀車輛的 update（:3384-3392 消耗槽）若排在駕駛的 IsoPlayer 之前（推測由 MovingObjectUpdateScheduler 的 bucket
+-- 順序決定），力先送進靜態物理體被吃掉、駕駛那邊再看槽已空，就一直不醒。正常路徑在 OnPlayerUpdate 送力，同幀 checkShouldBeActive
+-- （IsoPlayer.java:4358）先看到槽、先喚醒，所以只在後備中呼叫。查不到方法（舊版引擎）就不碰。
+function Drive.wakePhysics(vehicle)
+    local ok, on = pcall(jget, vehicle, "isPhysicsActive")
+    if ok and on == false then
+        vehicle:setPhysicsActive(true)
+        Drive.wdWakeN = Drive.wdWakeN + 1
+    end
+end
+
 local function refreshMass(s, vehicle, now)
     if now < s.nextMassMs then return false end
     s.nextMassMs = now + MASS_REFRESH_MS
@@ -9222,11 +9238,12 @@ local function collectPhys(s, vehicle, fx, fy, expL, latDev)
     phys.forceBrakeThis = s.forceBrakeThis
     phys.brakeAssistForce = s.brakeAssistForce
     phys.frameMs = s.frameMs
-    -- 主迴圈後備（Drive.watchdog）：只在後備中寫，正常路徑四欄都缺
+    -- 主迴圈後備（Drive.watchdog）：只在後備中寫，正常路徑五欄都缺
     local wdOn = Drive.wdOn
     phys.loopK, phys.loopTicks = wdOn and Drive.loopK or nil, wdOn and Drive.loopTk or nil
     phys.loopRatio = wdOn and Drive.loopSim > 0 and Drive.loopWall / Drive.loopSim or nil
     phys.loopOpu = wdOn and Drive.wdOpuN > 0 and Drive.wdOpuN or nil
+    phys.loopWake = wdOn and Drive.wdWakeN > 0 and Drive.wdWakeN or nil
     -- replan 牆鐘（現場分佈；Drive.replanElapsed）：每次量測只寫一筆
     if s.replanWallFresh then
         phys.replanMs, phys.replanSweeps, phys.replanHn = s.replanWallMs, s.replanSweeps, s.replanHn
@@ -20586,7 +20603,7 @@ function Drive.watchdog(tick)
         if n == 1 then Drive.wdSince = now end
         if n < TUNE.LOOP_WD_TICKS or now - Drive.wdSince < TUNE.LOOP_WD_MS then return end
         Drive.wdOn, Drive.wdOpuN, Drive.loopWall, Drive.loopSim, Drive.wdAt, Drive.wdTick = true, 0, 0, 0, nil, nil
-        Drive.wdLatchMs = now - Drive.wdSince
+        Drive.wdLatchMs, Drive.wdWakeN = now - Drive.wdSince, 0
         -- 診斷放在閂上之後、安全索引：這裡只在事件系統可能被別的 MOD 動過時才跑，丟錯不能擋住接手。
         -- Kahlua 的 tostring：Lua closure＝"closure 0x…"、Java 函式＝"function 0x…"（KahluaUtil.java:229-232，42.22.2）。
         -- 被 Lua 包過＝有 MOD 在 Lua 層改寫事件註冊（復盤線索，不影響接手）

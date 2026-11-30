@@ -40658,6 +40658,27 @@ function drive.scenarioLoopWatchdog()
     end
     local one, two = assist(1), assist(2)
     checkTrue(one > 0 and math.abs(two / one - 2) < 1e-6, "(comp-site) 硬煞輔助的外力跟著乘 loopK（" .. tostring(two / one) .. "）")
+    -- (wake) 1201b：後備送力前喚醒被引擎關成靜態的物理（車停住約 1 秒 checkShouldBeActive 就關；後備在 OnTick 送力，車輛的
+    --   update 排在駕駛前面時槽先被吃進靜態物理＝倒車原地不動）；開著不碰；正常路徑不碰（同幀 checkShouldBeActive 先喚醒）。
+    --   違規證明：拿掉 Drive.addImpulse 的 wakePhysics＝(wake) 紅；拿掉 wdOn 條件＝(wake-normal) 紅。
+    local ph = { on = false, n = 0 }
+    dveh.isPhysicsActive = function() return ph.on end
+    dveh.setPhysicsActive = function(_, a) ph.on, ph.n = a, ph.n + 1 end
+    local wv, wr = BaseVehicle.allocVector3f(), BaseVehicle.allocVector3f()
+    wv:set(-1, 0, 0)
+    local wake0, imp0 = Dr.wdWakeN, dveh._imp.total
+    Dr.addImpulse(dveh, wv, wr)
+    checkTrue(Dr.wdOn and ph.on and ph.n == 1 and Dr.wdWakeN == wake0 + 1 and dveh._imp.total == imp0 + 1,
+        "(wake) 後備中物理被關：送力前打開、照常送力、lwk 加一（開 " .. ph.n .. " 次）")
+    Dr.addImpulse(dveh, wv, wr)
+    checkTrue(ph.n == 1 and Dr.wdWakeN == wake0 + 1, "(wake) 物理開著：不碰")
+    Dr.wdOn, ph.on = false, false
+    Dr.addImpulse(dveh, wv, wr)
+    Dr.wdOn = true
+    checkTrue(ph.n == 1 and not ph.on, "(wake-normal) 正常路徑：不碰物理（同幀 checkShouldBeActive 先喚醒）")
+    BaseVehicle.releaseVector3f(wv)
+    BaseVehicle.releaseVector3f(wr)
+    dveh.isPhysicsActive, dveh.setPhysicsActive = nil, nil
     -- (release) 工作全部結束：下一個 OnTick 解除、loopK 回 1；OnPlayerUpdate 正常的下一趟不接手
     Dr.stop(0, nil)
     wd(17)
