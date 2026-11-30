@@ -22,7 +22,7 @@ clips-anon.tsv（anon path overview，目錄內全部片段），寫完重讀、
     IMPACT_REARM_MS 內只留第一件；上升緣樣本（ts ≤ 事件+5ms、帶 nb 的最後一筆）nb {kind: [d, s, l]}，
     貼車＝|s| ≤ halfL+0.8（他車再加對方半長 2.5）且 |l| ≤ halfW+0.8；旗標 awt、maneuver（前 2.5s 主導 ctl 為 AVOID／RETURN 或任一 dg）；
     撞擊前 2.5s 內有 contact 事件時 sprite／scost 用它的（命中點 1 格，比車頭 3 格準；scost vehicle 或 tlg ≤1＝vehicle）；
-    類別 zombie＞small-animal／animal＞vehicle（貼車）＞static（scost tree／hard／wall）＞corpse（貼車）＞far（有 nb 沒貼車）＞empty；
+    類別 zombie＞small-animal／animal＞vehicle（貼車）＞static（scost tree／hard／wall／thin／door／thumpable）＞corpse（貼車）＞far（有 nb 沒貼車）＞empty；
     small-animal＝貼車的動物 a 體重 <SMALL_KG（nb a 第 5 項；1013f 起含剛死的，第 6 項＝1），讀不到體重算 animal——排除之後還留在這類的
     是小動物同時撞到別的（上升緣 footprint、車頭擋車 sprite 在 halfW+0.8 內、或他車貼著），仍算撞擊
   L 1017 摘要新欄位（rev 有 rhi 的趟）：rhi／xbk、vfIn／vfInX、aoi、出口偏差、油量分段 %/km、起步到 40m 中位（依 t40k）、blr、eng；
@@ -1331,6 +1331,9 @@ def self_test():
             check(u in Ew and impact_false(*Ew[u], Sw) is None, f"1021h {u}：{label}")
         check("lighting_outdoor_01_16" not in [ln for ln in open(os.path.join(d, "picks.tsv"), encoding="utf-8")
                                                 if "vegetation_trees_01_8" in ln][0], "static 用 contact 事件的 sprite，不用車頭 3 格")
+        for sc in ("thin", "door", "thumpable"):
+            check(classify_impact(dict(ts=T, n="impact", scost=sc), {"rows": [], "prof": None, "evs": []})[0] == "static",
+                  f"scost {sc}（hardSpriteNear 的擋車分類）＝static")
         L = res["L"]
         check(L["trips"] == 1 and L["rhi"] == 1 and L["xbk"] == 1 and L["vfIn"] == 2 and L["vfInX"] == 1 and L["aoi"] == 1
               and L["exN50"] == 2 and L["fuel"] == {"arc": [0.5, 0.2], "oth": [1.0, 0.8]} and L["t40"] == {"tow": 3200}

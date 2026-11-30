@@ -1137,9 +1137,10 @@ end
 -- issue #10 擋整格的建造物（MDAD_Sensor 的 solidThumpable）：引擎只看 specialObjects 裡 IsoThumpable＋isBlockAllTheSquare
 -- 建整格方塊（IsoChunk.java:2019-2062），不看 sprite。建造工坊的死鹿 fears_dead_animals_10 只帶 BlocksPlacement：同一張圖
 -- 普通擺放不擋、擋整格的 thumpable 擋、撞壞改 false 就不擋——是物件級活狀態，sprite 快取不得記住任何一種。
--- 違規證明（temp/vp/issue10）：拿掉 instanceof＝(non-thump) 紅；拿掉 isBlockAllTheSquare＝(off)(live) 紅；改讀 getObjects＝
--- (tile-only) 紅；刪 scanCell／probeSquareHard／hardSpriteNear 那段＝(scan-box)／(probe)／(near) 紅；命中寫進 sprite 快取＝
--- (plain)(order) 紅；box 改 thin＝(scan-box) 紅；同距離覆蓋條件寫錯＝(near-hard)／(near-over-thin) 紅。
+-- 違規證明（temp/vp_issue10.py）：拿掉 instanceof＝(non-thump) 紅；拿掉 isBlockAllTheSquare＝(off)(live) 紅；改讀 getObjects＝
+-- (tile-only) 紅；刪 scanCell／probeSquareHard／hardSpriteNear 那段＝(scan-box)／(probe)(probe-rear)／(near)(near-state) 紅；
+-- 命中寫進 sprite 快取＝(plain) 紅，再刪 scanCell 那段＝(order) 紅；box 改 thin＝(scan-box) 紅；同距離覆蓋條件寫錯＝
+-- (near-hard)／(near-over-thin) 紅。
 local function scenarioSolidThumpable()
     scenario("issue #10 擋整格的建造物：specialObjects 裡 blockAll 的 IsoThumpable＝整格方塊，同圖普通物件不擋、快取不記")
     local NAME = "fears_dead_animals_10"
@@ -1188,6 +1189,10 @@ local function scenarioSolidThumpable()
         "(near) 命中物身分報 thumpable（got " .. tostring(nm) .. "/" .. tostring(cls) .. "/" .. tostring(d) .. "）")
     checkNil((MDADSensor.hardSpriteNear(nil, W.cell, 1024.5, Y0, 0, 1)), "(near-plain) 普通擺放不報")
     checkNil((MDADSensor.hardSpriteNear(nil, W.cell, 1032.5, Y0, 0, 1)), "(near-tile-only) 不在 specialObjects 不報")
+    nm, cls = MDADSensor.hardSpriteNear(st, W.cell, 1020.5, Y0, 0, 1)
+    check(nm == NAME and cls == "thumpable",
+        "(near-state) 帶 state（走 sprite 快取）照報 thumpable（got " .. tostring(nm) .. "/" .. tostring(cls) .. "）")
+    checkNil((MDADSensor.hardSpriteNear(st, W.cell, 1024.5, Y0, 0, 1)), "(near-state) 帶 state：普通擺放不報")
 
     thump._block = false -- 撞壞換圖：引擎改回 false（IsoObject.java:1697）
     checkTrue(runRound(st), "撞壞後再掃一輪")
@@ -1224,6 +1229,17 @@ local function scenarioSolidThumpable()
     check(hit == true and hx == 1100.5 and hy == Y0,
         "(probe) 探測看得到擋整格的建造物（got " .. tostring(hit) .. " " .. tostring(hx) .. "," .. tostring(hy) .. "）")
     checkFalse(MDADSensor.probeAround(st, VEH, W.cell, 1, 1110.5, Y0), "(probe-plain) 同一張圖的普通擺放：探測淨空")
+    -- (probe-rear) 倒車探測走 probeRear 的定向 SAT 路徑（召喚的停車點、直線探測也走 probeNear／probeRear）
+    local pcell = { getGridSquare = function(_, gx, gy, z) return W.cell:getGridSquare(gx, gy, z) end,
+        getVehicles = function() return { iterator = function() return { hasNext = function() return false end } end } end }
+    -- 車身中心 x 1105、朝 +x、半長 2：車尾 1103 往後 4m 的條帶蓋到 1100 那格（擋整格）
+    local rs, rx, ry, rk = MDADSensor.probeRear(st, VEH, pcell, 1105, Y0, 1, 0, 0, 1, 0.9, 2, 4)
+    check(rs == "hard" and rx == 1100.5 and ry == Y0 and rk == "hard",
+        "(probe-rear) 車尾後方擋整格的建造物＝hard（got " .. tostring(rs) .. " " .. tostring(rx) .. "," .. tostring(ry)
+        .. " " .. tostring(rk) .. "）")
+    -- 車身中心 x 1115：條帶 1109–1113 只蓋到 1110 那格（同圖普通擺放）
+    checkEq((MDADSensor.probeRear(st, VEH, pcell, 1115, Y0, 1, 0, 0, 1, 0.9, 2, 4)), "clear",
+        "(probe-rear) 同圖普通擺放：倒車探測淨空")
 
     -- 同一格另有被 sprite 分類命中的物件：本身就是 solid 的報 hard，被分成細桿的改報 thumpable（車撞的是整格方塊）
     resetWorld()

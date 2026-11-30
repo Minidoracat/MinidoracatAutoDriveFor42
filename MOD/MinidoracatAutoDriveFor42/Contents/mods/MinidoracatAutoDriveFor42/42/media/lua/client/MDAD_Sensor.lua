@@ -503,9 +503,10 @@ local function closedDoor(square)
     return closedDoorEdge(square) ~= 0
 end
 
--- 擋整格的建造物（issue #10）：引擎 IsoChunk.calcPhysics（42.22.2 IsoChunk.java:2019-2030、2057-2062）只看 specialObjects
--- 裡的 IsoThumpable＋isBlockAllTheSquare 就建 Solid 整格方塊，不看 sprite 屬性——同一張圖木工蓋的擋車、搬運擺的不擋，
--- 撞壞換圖還會改回 false（IsoObject.java:1697），所以是物件級活狀態，不進 sprite 快取。AddTileObject 擺的物件不在
+-- 擋整格的建造物（issue #10）：引擎 IsoChunk.calcPhysics（42.22.2 IsoChunk.java:2019-2030、2057-2062）只對 specialObjects
+-- 裡的 IsoThumpable＋isBlockAllTheSquare 建 Solid 整格方塊，不看 sprite 屬性——同一張圖用建造蓋的擋車（blockAll 由建造程式
+-- 決定），搬運擺放的非 solid 圖是普通 IsoObject、不擋（ISMoveableSpriteProps.lua:2330-2348，所以 instanceof 不能省）；
+-- 撞壞換圖還會改回 false（IsoObject.java:1697），是物件級活狀態，不進 sprite 快取。AddTileObject 擺的物件不在
 -- specialObjects（IsoGridSquare.java:5846-5882），引擎不建形狀，這裡也不算。回該物件，沒有回 nil；不配置。
 local function solidThumpable(square)
     local specs = square:getSpecialObjects()           -- IsoGridSquare.java:9251；用例 ISBuildIsoEntity.lua:249-251
