@@ -1,17 +1,16 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.22.2-0.38.3[/h1]
-[i]2026-11-28[/i]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.22.2-0.38.4[/h1]
+[i]2026-11-30[/i]
 
 [b]English summary[/b]
 [list]
-[*] After going around an obstacle just before a left curve, AutoDrive now returns to its lane sooner and no longer scrapes trees or street lights on the outside of the curve.
-[*] When the gap past an obstacle is tight, the return to the lane still keeps the normal distance from things on the outside of the curve.
+[*] AutoDrive no longer drives straight into player-built objects on the road that block cars, such as decorations built with carpentry or building mods (GitHub #10). It now goes around them, or stops early when it cannot.
+[*] The same-looking item that cars can drive over is still driven over, with no extra detour.
 [/list]
 
 [h3]🔧 修正[/h3]
 [list]
-[*] [b]繞過障礙物後轉回車道時，不再擦到左彎外側的樹或路燈[/b]：在左彎前繞過路邊障礙物（例如路燈）後，轉回車道的那一段原本可能貼著彎道外側的樹開過去。
+[*] [b]自駕不再直接撞上玩家蓋在路上、會擋車的建造物[/b]（GitHub #10）：有些用木工或建造類 MOD 蓋出來的東西，外觀像地上的小東西（例如死鹿），車子卻撞得到。自駕原本看不到這類東西，會直接撞上去、卡住後交還。現在會繞開，繞不過去就提前停下。
 [list]
-[*] 繞行一開始就會把轉回車道的那段收短、提早回到車道；收短之後反而過不去，或得改成更慢、更貼的走法才過得去時，照原本的路線繞。這一段的速度可能比以前稍慢。
-[*] 障礙物之間的縫很窄、只能貼著過時，轉回車道那一段仍會和彎道外側的東西保持一般的距離，不再跟著一起貼過去。
+[*] 同樣外觀的東西如果只是擺在地上、車子壓得過去，自駕照舊直接開過去，不會多繞。
 [/list]
 [/list]

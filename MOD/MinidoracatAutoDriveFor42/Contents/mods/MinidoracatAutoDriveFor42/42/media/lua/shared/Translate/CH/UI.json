@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "自動駕駛 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "顯示於原版車輛儀表上方。主題與佈局變更會立即套用。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat 自動駕駛",
-    "UI_MinidoracatAutoDrive_WhatsNew": "新增：HUD 的速度與距離可以改用 mph／英里顯示（MOD 選項）。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "修正：自動駕駛不再撞上玩家蓋在路上、會擋車的建造物，現在會繞開或提前停下。",
     "UI_MinidoracatAutoDrive_Section": "自動駕駛",
     "UI_MinidoracatAutoDrive_OptionsDescription": "自動駕駛的軌跡顯示、駕駛 HUD，以及可選的診斷紀錄。軌跡粗細只改變客戶端像素填充，不增加伺服器負擔；診斷紀錄預設關閉。軌跡與 HUD 變更會立即套用。",
     "UI_MinidoracatAutoDrive_ShowTrajectory": "顯示自動駕駛軌跡與導航線",

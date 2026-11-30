@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "自动驾驶 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "显示在原版车辆仪表上方。主题与布局更改会立即生效。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat 自动驾驶",
-    "UI_MinidoracatAutoDrive_WhatsNew": "新增：HUD 的速度与距离可以改用 mph／英里显示（MOD 选项）。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "修正：自动驾驶不再撞上玩家盖在路上、会挡车的建造物，现在会绕开或提前停下。",
     "UI_MinidoracatAutoDrive_Section": "自动驾驶",
     "UI_MinidoracatAutoDrive_OptionsDescription": "自动驾驶的轨迹显示、驾驶 HUD，以及可选的诊断记录。轨迹粗细只改变客户端像素填充，不增加服务器负担；诊断记录默认关闭。轨迹与 HUD 更改会立即生效。",
     "UI_MinidoracatAutoDrive_ShowTrajectory": "显示自动驾驶轨迹与导航线",
