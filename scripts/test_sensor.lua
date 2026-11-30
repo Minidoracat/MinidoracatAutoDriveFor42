@@ -19,8 +19,8 @@ MDADSensor 走廊掃描的離線測試：載入**真正的** production Lua，�
     shared/MDAD_Dynamics.lua
     client/MDAD_Sensor.lua
 
-假 PZ 面只補 MDADSensor.step 真的會碰的那幾個：cell:getGridSquare、square 的五個
-getter、instanceof、IsoFlagType／IsoObjectType（延後綁定用）。假格子裡**沒有任何
+假 PZ 面只補 MDADSensor.step 真的會碰的那幾個：cell:getGridSquare、square 的六個
+getter、instanceof、IsoFlagType／IsoObjectType（延後綁定用）。除了 scenarioSolidThumpable，假格子裡**沒有任何
 IsoObject**——sprite 分類不在本檔範圍，也讓「屍體不進 hard」的斷言不被別的來源污染。
 
 假路線是沿世界 +X 的直線（heading 0 → 法向 +Y），起點格心 (1000.5, 2000.5)：
@@ -165,8 +165,10 @@ local function newList()
 end
 
 local function newSquare()
-    local sq = { _objs = newList(), _mov = newList(), _smov = newList(), _floor = nil }
+    -- _spec＝IsoGridSquare.specialObjects（AddSpecialObject 才進；擋整格的建造物看這裡，issue #10）
+    local sq = { _objs = newList(), _spec = newList(), _mov = newList(), _smov = newList(), _floor = nil }
     function sq:getObjects() return self._objs end
+    function sq:getSpecialObjects() return self._spec end
     function sq:getMovingObjects() return self._mov end
     function sq:getStaticMovingObjects() return self._smov end
     function sq:getVehicleContainer() return nil end
@@ -1018,6 +1020,7 @@ local function scenarioHardSprite()
             sq.getObjects = function()
                 return { size = function() return #sq.objs end, get = function(_, i) return sq.objs[i + 1] end }
             end
+            sq.getSpecialObjects = function() return { size = function() return 0 end } end
             -- 格級聚合屬性（closedDoor 讀這裡）：門格＝doorN＋DoorWallN，開著再加 open
             sq.getProperties = function() return { has = function(_, k) return sq.flags[k] == true end } end
             cells[key] = sq
@@ -1084,6 +1087,7 @@ local function scenarioThinPosts()
         local sqf = {}
         if door ~= nil then sqf[IsoFlagType.doorW], sqf[IsoFlagType.DoorWallW], sqf[IsoFlagType.open] = true, true, door == "open" end
         local sq = { getObjects = function() return { size = function() return 1 end, get = function() return obj end } end,
+            getSpecialObjects = function() return { size = function() return 0 end } end,
             getProperties = function() return { has = function(_, k) return sqf[k] == true end } end }
         local _, cls = MDADSensor.hardSpriteNear(nil, { getGridSquare = function() return sq end }, 10.5, 10.5, 0, 0)
         return cls
@@ -1128,6 +1132,109 @@ local function scenarioThinPosts()
         classOf("melos_tiles_fencing_04_8", { "doorW" }, { HitByCar = "", IsMoveAble = "" }, "closed"), "door")
     want("(mod-gate-open) 同一扇柵門開著不是硬點",
         classOf("melos_tiles_fencing_04_8", { "doorW" }, { HitByCar = "", IsMoveAble = "" }, "open"), nil)
+end
+
+-- issue #10 擋整格的建造物（MDAD_Sensor 的 solidThumpable）：引擎只看 specialObjects 裡 IsoThumpable＋isBlockAllTheSquare
+-- 建整格方塊（IsoChunk.java:2019-2062），不看 sprite。建造工坊的死鹿 fears_dead_animals_10 只帶 BlocksPlacement：同一張圖
+-- 普通擺放不擋、擋整格的 thumpable 擋、撞壞改 false 就不擋——是物件級活狀態，sprite 快取不得記住任何一種。
+-- 違規證明（temp/vp/issue10）：拿掉 instanceof＝(non-thump) 紅；拿掉 isBlockAllTheSquare＝(off)(live) 紅；改讀 getObjects＝
+-- (tile-only) 紅；刪 scanCell／probeSquareHard／hardSpriteNear 那段＝(scan-box)／(probe)／(near) 紅；命中寫進 sprite 快取＝
+-- (plain)(order) 紅；box 改 thin＝(scan-box) 紅；同距離覆蓋條件寫錯＝(near-hard)／(near-over-thin) 紅。
+local function scenarioSolidThumpable()
+    scenario("issue #10 擋整格的建造物：specialObjects 裡 blockAll 的 IsoThumpable＝整格方塊，同圖普通物件不擋、快取不記")
+    local NAME = "fears_dead_animals_10"
+    local function spriteOf(props, coll)
+        local P = { has = function(_, k) return props[k] ~= nil end, get = function(_, k) return props[k] end }
+        return { getProperties = function() return P end, shouldHaveCollision = function() return coll == true end }
+    end
+    local deer = spriteOf({ BlocksPlacement = "" })
+    -- cls：nil＝普通 IsoObject；block：isBlockAllTheSquare（只有 IsoThumpable 有這個方法，IsoThumpable.java:199）；special：進 specialObjects
+    local function put(x, cls, block, special, name, sprite)
+        local sq = squareAt(x + 0.5, Y0)
+        local o = { _class = cls, _block = block, getSpriteName = function() return name or NAME end,
+            getSprite = function() return sprite or deer end, getType = function() return nil end }
+        if cls == "IsoThumpable" then function o:isBlockAllTheSquare() return self._block end end
+        sq._objs:add(o)
+        if special then sq._spec:add(o) end
+        return o
+    end
+    local function hardAt(st, x)
+        for i = 1, st.hardN do
+            if st.hardX[i] == x + 0.5 and st.hardY[i] == Y0 then return i end
+        end
+    end
+
+    resetWorld()
+    local thump = put(1020, "IsoThumpable", true, true)
+    put(1024, nil, nil, false)
+    put(1028, "IsoThumpable", false, true)
+    put(1032, "IsoThumpable", true, false)
+    local st = newSensor(60, 4, 0)
+    checkTrue(runRound(st), "第一輪完成")
+    checkEq(st.hardN, 1, "(scan-box) 只有 specialObjects 裡 blockAll 的那一格是硬障礙")
+    local i = hardAt(st, 1020)
+    checkTrue(i ~= nil, "(scan-box) 硬點在死鹿那一格的格心")
+    if i then
+        checkEq(st.hardR[i], 0.7, "(scan-box) 規劃半徑＝整格方塊外接圓")
+        checkEq(st.hardB[i], 0.5, "(scan-box) 掃掠以 1m 整格方塊算（不是 0 半徑細桿）")
+        checkFalse(st.hardV[i], "(scan-box) 不是車輛輪廓點")
+    end
+    checkNil(hardAt(st, 1024), "(plain) 同一張圖的普通擺放不擋（前一格的命中不得寫進 sprite 快取）")
+    checkNil(hardAt(st, 1028), "(off) blockAll＝false 的 thumpable 不擋")
+    checkNil(hardAt(st, 1032), "(tile-only) 只在 objects、不在 specialObjects（AddTileObject）不擋")
+
+    local nm, cls, d = MDADSensor.hardSpriteNear(nil, W.cell, 1020.5, Y0, 0, 1)
+    check(nm == NAME and cls == "thumpable" and d == 0,
+        "(near) 命中物身分報 thumpable（got " .. tostring(nm) .. "/" .. tostring(cls) .. "/" .. tostring(d) .. "）")
+    checkNil((MDADSensor.hardSpriteNear(nil, W.cell, 1024.5, Y0, 0, 1)), "(near-plain) 普通擺放不報")
+    checkNil((MDADSensor.hardSpriteNear(nil, W.cell, 1032.5, Y0, 0, 1)), "(near-tile-only) 不在 specialObjects 不報")
+
+    thump._block = false -- 撞壞換圖：引擎改回 false（IsoObject.java:1697）
+    checkTrue(runRound(st), "撞壞後再掃一輪")
+    checkEq(st.hardN, 0, "(live) blockAll 改 false 的下一輪就不擋")
+    thump._block = true
+    checkTrue(runRound(st), "改回 true 再掃一輪")
+    checkEq(st.hardN, 1, "(live) 改回 true 的下一輪又擋")
+
+    -- (order) 同一張圖普通擺放在前（先被分類、進快取），擋整格的在後：兩輪都只擋後者
+    resetWorld()
+    put(1020, nil, nil, false)
+    put(1024, "IsoThumpable", true, true)
+    st = newSensor(60, 4, 0)
+    for round = 1, 2 do
+        checkTrue(runRound(st), "(order) 第 " .. round .. " 輪完成")
+        check(st.hardN == 1 and hardAt(st, 1024) ~= nil,
+            "(order) 第 " .. round .. " 輪：只有後面那隻擋整格的是硬障礙（hardN " .. tostring(st.hardN) .. "）")
+    end
+
+    -- (non-thump) specialObjects 裡的別種物件（IsoDoor 等沒有 isBlockAllTheSquare）：不擋、不丟錯
+    resetWorld()
+    put(1020, "IsoDoor", nil, true)
+    st = newSensor(60, 4, 0)
+    local okRun, done = pcall(runRound, st)
+    check(okRun and done == true, "(non-thump) 不是 IsoThumpable 的 special 物件不呼叫 isBlockAllTheSquare（" .. tostring(done) .. "）")
+    checkEq(st.hardN, 0, "(non-thump) 不擋")
+
+    -- (probe) 原地轉／倒車探測（probeSquareHard）同一套判定
+    resetWorld()
+    put(1100, "IsoThumpable", true, true)
+    put(1110, nil, nil, false)
+    st = newSensor(60, 4, 0)
+    local hit, hx, hy = MDADSensor.probeAround(st, VEH, W.cell, 1, 1100.5, Y0)
+    check(hit == true and hx == 1100.5 and hy == Y0,
+        "(probe) 探測看得到擋整格的建造物（got " .. tostring(hit) .. " " .. tostring(hx) .. "," .. tostring(hy) .. "）")
+    checkFalse(MDADSensor.probeAround(st, VEH, W.cell, 1, 1110.5, Y0), "(probe-plain) 同一張圖的普通擺放：探測淨空")
+
+    -- 同一格另有被 sprite 分類命中的物件：本身就是 solid 的報 hard，被分成細桿的改報 thumpable（車撞的是整格方塊）
+    resetWorld()
+    put(1040, "IsoThumpable", true, true, "harness_thump_solid", spriteOf({}, true))
+    put(1044, "IsoThumpable", true, true, "harness_thump_thin", spriteOf({ HitByCar = "" }))
+    nm, cls = MDADSensor.hardSpriteNear(nil, W.cell, 1040.5, Y0, 0, 1)
+    check(nm == "harness_thump_solid" and cls == "hard", "(near-hard) sprite 本身 solid：照報 hard（got " .. tostring(cls) .. "）")
+    nm, cls = MDADSensor.hardSpriteNear(nil, W.cell, 1044.5, Y0, 0, 1)
+    check(nm == "harness_thump_thin" and cls == "thumpable",
+        "(near-over-thin) sprite 分類是細桿、但擋整格：報 thumpable（got " .. tostring(cls) .. "）")
+    resetWorld()
 end
 
 -- =====================================================================
@@ -1317,6 +1424,7 @@ scenarioDiagonalCoverage()
 scenarioAnimalsPlayers()
 scenarioHardSprite()
 scenarioThinPosts()
+scenarioSolidThumpable()
 scenarioTiltedOutline()
 
 closeScenario()

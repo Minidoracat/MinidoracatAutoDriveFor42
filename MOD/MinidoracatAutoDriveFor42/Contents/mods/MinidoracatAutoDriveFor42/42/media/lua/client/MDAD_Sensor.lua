@@ -503,6 +503,19 @@ local function closedDoor(square)
     return closedDoorEdge(square) ~= 0
 end
 
+-- 擋整格的建造物（issue #10）：引擎 IsoChunk.calcPhysics（42.22.2 IsoChunk.java:2019-2030、2057-2062）只看 specialObjects
+-- 裡的 IsoThumpable＋isBlockAllTheSquare 就建 Solid 整格方塊，不看 sprite 屬性——同一張圖木工蓋的擋車、搬運擺的不擋，
+-- 撞壞換圖還會改回 false（IsoObject.java:1697），所以是物件級活狀態，不進 sprite 快取。AddTileObject 擺的物件不在
+-- specialObjects（IsoGridSquare.java:5846-5882），引擎不建形狀，這裡也不算。回該物件，沒有回 nil；不配置。
+local function solidThumpable(square)
+    local specs = square:getSpecialObjects()           -- IsoGridSquare.java:9251；用例 ISBuildIsoEntity.lua:249-251
+    for i = 1, specs:size() do
+        local o = specs:get(i - 1)
+        if instanceof(o, "IsoThumpable") and o:isBlockAllTheSquare() then return o end -- 用例 ISWoodenWall.lua:108
+    end
+    return nil
+end
+
 -- name→cost 查快取；miss 時 classifySprite 並在上限內收錄。上限保護：模組化地圖
 -- 的 sprite 名稱數量沒有上限，滿了就**停收新條目**（本格照樣用剛算出的 cost，
 -- 只是不記憶）：整表重建會把幾千條熱條目一起丟掉、之後每格重算一整輪，
@@ -1050,6 +1063,8 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
                 end
             end
         end
+        -- 擋整格的建造物＝整格方塊（solidThumpable）。樹格引擎不建 Solid，這裡照擋（保守）
+        if not box and solidThumpable(square) ~= nil then box = true end
         -- 關著的門＝格緣薄牆。Knox Pass 有回答（會開，或不會開並帶原因）的門，只有在中央帶內、路線跨過它的門線
         -- （gateCrossed）才當要開過去的門：會開＝gateCell（遠處只截前緣，近了或閂住才當牆），不會開＝提示。
         if doorEdge ~= nil and doorEdge ~= 0 and not box then
@@ -1965,6 +1980,7 @@ local function probeSquareHard(state, square)
             if cost == COST_HARD_THIN or cost == COST_TREE then return true, "hardThin" end
         end
     end
+    if solidThumpable(square) ~= nil then return true, "hard" end
     return false, nil
 end
 
@@ -2201,6 +2217,14 @@ function MDADSensor.hardSpriteNear(state, cell, wx, wy, z, r)
                         local dx, dy = gx + 0.5 - wx, gy + 0.5 - wy
                         local dd = sqrt(dx * dx + dy * dy)
                         if bd == nil or dd < bd then bn, bc, bd = nm, cn, dd end
+                    end
+                end
+                local th = square and solidThumpable(square)
+                if th then -- 擋整格的建造物（issue #10）：本身 sprite 就是 solid 的照報 hard，其餘（含被分成 thin／tree）報 thumpable
+                    local dx, dy = gx + 0.5 - wx, gy + 0.5 - wy
+                    local dd = sqrt(dx * dx + dy * dy)
+                    if bd == nil or dd < bd or (dd == bd and bc ~= "hard") then
+                        bn, bc, bd = th:getSpriteName() or "", "thumpable", dd
                     end
                 end
             end

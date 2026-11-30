@@ -6898,8 +6898,8 @@ drive.cell = {
 function getCell() return drive.cell end
 
 function drive.mkSquare(x, y)
-    local objs, mv, smv = {}, {}, {}
-    local sq = { _objs = objs, _mv = mv, _smv = smv, _floor = false }
+    local objs, mv, smv, spec = {}, {}, {}, {}
+    local sq = { _objs = objs, _mv = mv, _smv = smv, _spec = spec, _floor = false }
     -- production 的水面判定看地板 sprite（getFloor():hasProperty(water)）；
     -- 假格預設無地板物件（回 nil）＝非水。要造水面就把 _floor 換成帶
     -- hasProperty 的假物件。
@@ -6924,6 +6924,9 @@ function drive.mkSquare(x, y)
     -- 屍體容器（IsoDeadBody 住 staticMovingObjects，見 Sensor 的出處註解）
     sq._smvList = { size = function() return #smv end, get = function(_, i) return smv[i + 1] end }
     sq.getObjects = function() return sq._objList end
+    -- specialObjects（AddSpecialObject 才進；擋整格的建造物看這裡，issue #10）：drive.putThumpable 寫 sq._spec
+    sq._specList = { size = function() return #spec end, get = function(_, i) return spec[i + 1] end }
+    sq.getSpecialObjects = function() return sq._specList end
     -- 格級聚合屬性（production 只在門類 sprite 才讀：closedDoor）；drive.putGate 寫 sq._flags
     sq._flags = {}
     sq.getProperties = function() return { has = function(_, key) return sq._flags[key] == true end } end
@@ -7107,6 +7110,28 @@ function drive.putSpriteObject(x, y, name, collision, hitByCar, stopCar, minDmg)
     }
 end
 
+-- 建造物（IsoThumpable）：sprite 只帶 BlocksPlacement（建造工坊死鹿那類，自己不擋車）；block＝isBlockAllTheSquare，
+-- special＝進 specialObjects（AddSpecialObject；AddTileObject 擺的不進）
+function drive.putThumpable(x, y, name, block, special)
+    local props = { has = function(_, key) return key == "BlocksPlacement" end, get = function() return nil end }
+    local sprite = {
+        shouldHaveCollision = function() return false end,
+        getProperties = function() return props end,
+    }
+    local sq = drive.world[x * 100000 + y] or drive.mkSquare(x, y)
+    local o = {
+        _class = "IsoThumpable",
+        getSpriteName = function() return name end,
+        getSprite = function() return sprite end,
+        getProperties = function() return props end,
+        getType = function() return nil end,
+        isBlockAllTheSquare = function() return block == true end,
+    }
+    sq._objs[#sq._objs + 1] = o
+    if special then sq._spec[#sq._spec + 1] = o end
+    return o
+end
+
 -- 樹：sprite **無**碰撞 flag（實機樹對 shouldHaveCollision 隱形，靠
 -- instanceof IsoTree 判 HARD——2026-08-28 撞樹鬼打牆的修正）
 function drive.putTree(x, y, name)
@@ -7194,6 +7219,7 @@ function drive.clearCell(x, y)
     for i = #sq._objs, 1, -1 do sq._objs[i] = nil end
     for i = #sq._mv, 1, -1 do sq._mv[i] = nil end
     for i = #sq._smv, 1, -1 do sq._smv[i] = nil end
+    for i = #sq._spec, 1, -1 do sq._spec[i] = nil end
 end
 
 -- 跑完一整輪掃描＋規劃；nowMs 先跨過 250ms 節流窗。
@@ -7304,6 +7330,32 @@ drive.putSpriteObject(24, 0, "trashcontainers_01_8", true, false, false)
 drive.scanRound()
 checkEq(haloKey(), DKEY.DODGE, "沒有 HitByCar 的 solid 大型 dumpster 仍觸發繞行")
 drive.clearCell(24, 0)
+
+-- issue #10 擋整格的建造物（Sensor solidThumpable）：正式服馬路中央的建造工坊死鹿 fears_dead_animals_10，sprite 只帶
+-- BlocksPlacement、引擎照 specialObjects 裡 blockAll 的 IsoThumpable 建整格方塊——自駕要繞，不能直直撞上去停住。
+-- 同一張圖普通擺放（不在 specialObjects）或 blockAll＝false 照舊不擋、不提示、不煞車。
+-- 違規證明：拿掉 scanCell 那一行＝(thump-dodge) 紅；改讀 getObjects＝(thump-tile-only) 紅。
+function drive.scenarioSolidThumpable()
+    for _, c in ipairs({ { "thump-dodge", true, true }, { "thump-tile-only", true, false }, { "thump-off", false, true } }) do
+        local tag, block, special = c[1], c[2], c[3]
+        checkTrue(armDrive(), "(" .. tag .. ") 重臂")
+        setHeading(dveh, 0.05)
+        driveReset(dveh)
+        drive.putThumpable(20, 0, "fears_dead_animals_10", block, special)
+        drive.scanRound()
+        local ss = MDAD.Drive.debugSession(0)
+        if block and special then
+            checkEq(haloKey(), DKEY.DODGE, "(" .. tag .. ") 擋整格的建造物觸發繞行")
+        else
+            -- 同一輪 scanRound 內就要看：繞行提示只在承諾那一幀出一次，之後 driveReset 會清掉 halos
+            checkEq(#halos, 0, "(" .. tag .. ") 同一張圖不擋：無提示")
+            checkTrue(ss.dodging ~= true and ss.blocked ~= true, "(" .. tag .. ") 同一張圖不擋：不繞、不判堵")
+            checkEq(drive.calls.forceBrake, 0, "(" .. tag .. ") 同一張圖不擋：不煞車")
+        end
+        drive.clearCell(20, 0)
+    end
+end
+drive.scenarioSolidThumpable()
 
 -- 使用者實景：路邊停放的黑車橫跨三格；另在 a 前放合法近樹，並在距車群
 -- 7m 的 c..d 收回段放 l=-1.5 細樹（不擋 baseL、不會被 GROUP_GAP 併群）。
