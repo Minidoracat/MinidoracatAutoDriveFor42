@@ -40658,27 +40658,42 @@ function drive.scenarioLoopWatchdog()
     end
     local one, two = assist(1), assist(2)
     checkTrue(one > 0 and math.abs(two / one - 2) < 1e-6, "(comp-site) 硬煞輔助的外力跟著乘 loopK（" .. tostring(two / one) .. "）")
-    -- (wake) 1201b：後備送力前喚醒被引擎關成靜態的物理（車停住約 1 秒 checkShouldBeActive 就關；後備在 OnTick 送力，車輛的
-    --   update 排在駕駛前面時槽先被吃進靜態物理＝倒車原地不動）；開著不碰；正常路徑不碰（同幀 checkShouldBeActive 先喚醒）。
-    --   違規證明：拿掉 Drive.addImpulse 的 wakePhysics＝(wake) 紅；拿掉 wdOn 條件＝(wake-normal) 紅。
-    local ph = { on = false, n = 0 }
+    -- (wake) 1201c：後備中物理被引擎關成靜態（車停住約 1 秒 checkShouldBeActive 就關）時，這一步的推力改走撞物件清單
+    --   （applyImpulseGeneric：下一幀開頭的物理步就施力；槽在同一幀會先被消耗、駕駛那邊再檢查又關掉＝倒車原地不動），
+    --   強度 ÷30（清單 ×30、槽 ×1）、施力點換世界座標；物理開著照常走槽；舊引擎沒有這個方法＝只開物理、照常走槽；
+    --   正常路徑不碰。違規證明：拿掉 Drive.addImpulse 的 wakePush＝(wake) 紅；拿掉 wdOn 條件＝(wake-normal) 紅；不除 30＝(wake) 紅。
+    local ph, gen = { on = false, n = 0 }, { n = 0 }
     dveh.isPhysicsActive = function() return ph.on end
     dveh.setPhysicsActive = function(_, a) ph.on, ph.n = a, ph.n + 1 end
+    dveh.applyImpulseGeneric = function(_, fx, fy, fz, dx, dy, dz, k)
+        gen.n, gen.fx, gen.fy, gen.fz, gen.dx, gen.dy, gen.dz, gen.k = gen.n + 1, fx, fy, fz, dx, dy, dz, k
+        ph.on = true -- 引擎在這個方法裡 setPhysicsActive(true)
+    end
     local wv, wr = BaseVehicle.allocVector3f(), BaseVehicle.allocVector3f()
-    wv:set(-1, 0, 0)
+    wv:set(-30, 0, 60)
+    wr:set(0.5, 0, 2)
     local wake0, imp0 = Dr.wdWakeN, dveh._imp.total
     Dr.addImpulse(dveh, wv, wr)
-    checkTrue(Dr.wdOn and ph.on and ph.n == 1 and Dr.wdWakeN == wake0 + 1 and dveh._imp.total == imp0 + 1,
-        "(wake) 後備中物理被關：送力前打開、照常送力、lwk 加一（開 " .. ph.n .. " 次）")
+    checkTrue(Dr.wdOn and gen.n == 1 and dveh._imp.total == imp0 and Dr.wdWakeN == wake0 + 1
+            and math.abs(gen.k - math.sqrt(4500) / 30) < 1e-9 and gen.dx == -30 and gen.dy == 60 and gen.dz == 0
+            and math.abs(gen.fx - (dveh:getX() + 0.5)) < 1e-9 and math.abs(gen.fy - (dveh:getY() + 2)) < 1e-9
+            and gen.fz == dveh:getZ(),
+        "(wake) 後備中物理被關：推力改走撞物件清單（強度 ÷30、世界座標施力點）、不進槽、lwk 加一（k=" .. tostring(gen.k) .. "）")
     Dr.addImpulse(dveh, wv, wr)
-    checkTrue(ph.n == 1 and Dr.wdWakeN == wake0 + 1, "(wake) 物理開著：不碰")
+    checkTrue(gen.n == 1 and dveh._imp.total == imp0 + 1 and Dr.wdWakeN == wake0 + 1, "(wake) 物理開著：照常走槽")
+    dveh.applyImpulseGeneric, ph.on = nil, false
+    Dr.addImpulse(dveh, wv, wr)
+    checkTrue(ph.on and ph.n == 1 and dveh._imp.total == imp0 + 2 and Dr.wdWakeN == wake0 + 2,
+        "(wake) 舊引擎沒有 applyImpulseGeneric：只開物理、照常走槽")
+    dveh.applyImpulseGeneric = function() gen.n = gen.n + 1 end
     Dr.wdOn, ph.on = false, false
     Dr.addImpulse(dveh, wv, wr)
     Dr.wdOn = true
-    checkTrue(ph.n == 1 and not ph.on, "(wake-normal) 正常路徑：不碰物理（同幀 checkShouldBeActive 先喚醒）")
+    checkTrue(gen.n == 1 and ph.n == 1 and not ph.on and dveh._imp.total == imp0 + 3,
+        "(wake-normal) 正常路徑：不碰物理、照常走槽（同幀 checkShouldBeActive 先看到槽）")
     BaseVehicle.releaseVector3f(wv)
     BaseVehicle.releaseVector3f(wr)
-    dveh.isPhysicsActive, dveh.setPhysicsActive = nil, nil
+    dveh.isPhysicsActive, dveh.setPhysicsActive, dveh.applyImpulseGeneric = nil, nil, nil
     -- (release) 工作全部結束：下一個 OnTick 解除、loopK 回 1；OnPlayerUpdate 正常的下一趟不接手
     Dr.stop(0, nil)
     wd(17)

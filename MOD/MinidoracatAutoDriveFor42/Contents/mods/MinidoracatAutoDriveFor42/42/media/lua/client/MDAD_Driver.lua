@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1201b"
+Drive.REV = "1201c"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -52,8 +52,8 @@ Drive.summonN = 0
 -- 主迴圈後備（Drive.watchdog，1130b，GH#11）：opuSeen＝上一個 OnTick 之後 OnPlayerUpdate 來過；wdOn＝改由 OnTick
 -- 步進（閂到所有工作結束，兩個來源不混）；loopK＝後備中這一步涵蓋的真實時間 ÷ 引擎幀時（施力與時間步乘它；正常路徑恆 1）；
 -- loopTk＝這一步跨過的幀數（引擎每幀各施一次、不乘 dt 的效果照抄時乘它，例：Drive.bushCancel；正常路徑 nil）；
--- wdHinted＝這個遊戲 session 已提示過玩家改走後備（Drive.wdHint，回主選單才清）；wdWakeN＝這次後備中送力前喚醒物理的次數
--- （Drive.wakePhysics，telemetry lwk）
+-- wdHinted＝這個遊戲 session 已提示過玩家改走後備（Drive.wdHint，回主選單才清）；wdWakeN＝這次後備中物理被關著、推力改走
+-- 撞物件清單的次數（Drive.wakePush，telemetry lwk）
 Drive.opuSeen, Drive.wdOn, Drive.wdMiss, Drive.wdSince, Drive.wdOpuN, Drive.wdWakeN = false, false, 0, 0, 0, 0
 Drive.loopK, Drive.loopWall, Drive.loopSim = 1, 0, 0
 
@@ -4123,7 +4123,7 @@ end
 -- __classmetatables[BaseVehicle.class].__index（KahluaUtil.java:132-134、LuaJavaClassExposer.java:224-231,287；
 -- VehicleManager 包 canAccessContainer／permanentlyRemove 同一做法）。
 function Drive.addImpulse(vehicle, impulse, rel)
-    if Drive.wdOn then Drive.wakePhysics(vehicle) end
+    if Drive.wdOn and Drive.wakePush(vehicle, impulse, rel) then return end
     local raw = Drive.rawAddImpulse
     if raw then
         raw(vehicle, impulse, rel)
@@ -7148,18 +7148,32 @@ local function jget(obj, name)
     return fn(obj)
 end
 
--- 主迴圈後備（Drive.watchdog）送力前喚醒物理（GH#11 倒車原地不動，E2E 後備中約四成首次倒車 4 秒 0 km/h）。車停住約 1 秒，
--- CarController.checkShouldBeActive 就把物理關成靜態（CarController.java:1023-1037、BaseVehicle.setPhysicsActive :4174-4200，
--- 42.22.2），喚醒只發生在駕駛那邊的 checkShouldBeActive 看到槽裡有衝量時（isAtRest :4370-4377）。後備在 OnTick＝整幀更新之後
--- 送力：下一幀車輛的 update（:3384-3392 消耗槽）若排在駕駛的 IsoPlayer 之前（推測由 MovingObjectUpdateScheduler 的 bucket
--- 順序決定），力先送進靜態物理體被吃掉、駕駛那邊再看槽已空，就一直不醒。正常路徑在 OnPlayerUpdate 送力，同幀 checkShouldBeActive
--- （IsoPlayer.java:4358）先看到槽、先喚醒，所以只在後備中呼叫。查不到方法（舊版引擎）就不碰。
-function Drive.wakePhysics(vehicle)
+-- 主迴圈後備（Drive.watchdog）中物理被關成靜態時，這一步的推力改走撞物件衝量清單送（GH#11 倒車原地不動：E2E 後備中約四成
+-- 首次倒車 4 秒 0 km/h；正常路徑每次都成功）。回 true＝已送出，不再進槽。
+-- 車停住約 1 秒，CarController.checkShouldBeActive 就把物理關成靜態（CarController.java:1023-1037、BaseVehicle.setPhysicsActive
+-- :4174-4200，42.22.2），要等駕駛那邊的 checkShouldBeActive（IsoPlayer.java:4358 經 updatePhysics）看到車「沒靜止」才開回來
+-- （isAtRest :4370-4377：槽有衝量、清單非空、有速度）。後備在 OnTick＝整幀更新之後才送力：下一幀車輛的 update 先消耗槽
+-- （:3384-3392），駕駛那邊再檢查時槽已空、車還沒動＝又關掉，力在下一個物理步之前就沒了。1201b 只先 setPhysicsActive(true)
+-- 不夠：它不重設 atRestTimer，同一幀就被關回去（E2E 失敗輪 lwk 每步都加、成功輪只加 1）。撞物件清單在下一幀開頭的物理步
+-- 就施力（WorldSimulation.update 排在物件更新前，IsoWorld.java:3005；:3623-3650 施力 ×30），車先動起來；那一幀沒有物理步時
+-- 清單還在＝isAtRest 為假，駕駛那邊照樣開著。正常路徑在 OnPlayerUpdate 送力、同幀 checkShouldBeActive 先看到槽，不需要。
+-- 每次呼叫引擎會印一行 General 除錯訊息（applyImpulseGeneric :5598-5620）：只在物理關著時走這裡，車動起來就回到槽。
+-- 查不到方法（舊版引擎）就只開物理、照舊走槽。
+function Drive.wakePush(vehicle, impulse, rel)
     local ok, on = pcall(jget, vehicle, "isPhysicsActive")
-    if ok and on == false then
-        vehicle:setPhysicsActive(true)
-        Drive.wdWakeN = Drive.wdWakeN + 1
+    if not ok or on ~= false then return false end
+    Drive.wdWakeN = Drive.wdWakeN + 1
+    local ix, iz = impulse:x(), impulse:z()
+    local len = sqrt(ix * ix + iz * iz)
+    local okF, gen = pcall(jindex, vehicle, "applyImpulseGeneric")
+    if okF and type(gen) == "function" and len > 0 then
+        -- 清單施力 ×30、槽 ×1（:3647-3648 對 :3387）：強度除 30 才等量；方向與施力點換成世界座標（引擎把 y／z 對調）
+        if pcall(gen, vehicle, vehicle:getX() + rel:x(), vehicle:getY() + rel:z(), vehicle:getZ(), ix, iz, 0, len / 30) then
+            return true
+        end
     end
+    vehicle:setPhysicsActive(true)
+    return false
 end
 
 local function refreshMass(s, vehicle, now)

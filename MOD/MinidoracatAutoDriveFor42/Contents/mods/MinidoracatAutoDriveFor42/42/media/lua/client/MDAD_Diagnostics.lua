@@ -1481,7 +1481,7 @@ local function encodePhys(phys)
     addNum("frameMs", "fdt")
     -- 主迴圈後備（1130b，Driver Drive.watchdog；只在後備中有值）：這一步的補償倍率、兩次 OnTick 之間引擎跑了幾幀、
     -- 累計牆鐘 ÷ 累計補償後時間（≈1＝補到位）、後備中被略過的 OnPlayerUpdate 次數（>0＝它間歇活著）、
-    -- 送力前喚醒被引擎關成靜態的物理的次數（1201b Drive.wakePhysics；>0＝沒喚醒前推力會被吃掉）
+    -- 物理被引擎關成靜態、推力改走撞物件清單的次數（1201c Drive.wakePush；>0＝沒繞過前這些推力會被吃掉）
     addNum("loopK", "lk")
     addNum("loopTicks", "ltk")
     addNum("loopRatio", "lgr")
