@@ -44,11 +44,15 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1130a"
+Drive.REV = "1130b"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
 Drive.summonN = 0
+-- 主迴圈後備（Drive.watchdog，1130b，GH#11）：opuSeen＝上一個 OnTick 之後 OnPlayerUpdate 來過；wdOn＝改由 OnTick
+-- 步進（閂到所有工作結束，兩個來源不混）；loopK＝後備中這一步涵蓋的真實時間 ÷ 引擎幀時（施力與時間步乘它；正常路徑恆 1）
+Drive.opuSeen, Drive.wdOn, Drive.wdMiss, Drive.wdSince, Drive.wdOpuN = false, false, 0, 0, 0
+Drive.loopK, Drive.loopWall, Drive.loopSim = 1, 0, 0
 
 -- 熱路徑（每幀）用到的庫函式在載入期取成 local upvalue：Kahlua 的庫函式都是
 -- JavaFunction，寫 math.sqrt 等於每幀多一次 table 查詢。與 MDAD_Follower.lua
@@ -489,6 +493,12 @@ TUNE.RETURN_CLEAR_FORCE_ROUNDS = 6
 TUNE.LANE_LAG_S = 0.6 -- 常駐線 ramp 的追線落後容忍（Drive.laneRampDev）：車身落在這麼久以前的期望線與現在之間不算偏
 TUNE.PROGRESS_HITCH_MS = 500 -- 兩個跟線幀之間的牆鐘間隔超過這麼多＝遊戲卡頓（Drive.progressPauseMs 不算停滯）
 TUNE.PROGRESS_HITCH_FRAME_MS = 80 -- 引擎幀時已頂到 fpsMultiplier 上限（1× 速度 83ms）＝卡頓（Drive.progressPauseMs ①）
+-- 主迴圈後備（Drive.watchdog）：有工作時連續這麼多個 OnTick 都沒看到 OnPlayerUpdate、且從第一個起算滿這麼久，
+-- 才改由 OnTick 步進。原版兩者每幀都來（IngameState.java:1535 IsoWorld.update→OnPlayerUpdate、:1562 onTick，42.22.2）。
+TUNE.LOOP_WD_TICKS = 5
+TUNE.LOOP_WD_MS = 200
+TUNE.LOOP_GAP_MAX_MS = 250 -- 後備中兩步牆鐘間隔超過這麼多＝卡頓／暫停恢復，這一步不補償
+TUNE.LOOP_K_MAX = 4 -- 後備中每步補償倍率上限（牆鐘步距 ÷ 真實幀時）
 local POLICY_DODGE = 1         -- 沙盒 ObstaclePolicy enum：1=繞行 2=停車
 
 TUNE.BLOCK_STOP_DIST = 10      -- 距障礙群這麼近才煞停等待；更遠先滑行接近
@@ -2624,6 +2634,7 @@ local function commitSession(playerObj, playerNum, s)
     -- 1024a：坐的是換掉原版儀表、會顯示 FSD 卡片的車（HUD.teslaRect 可見）＝hud "fsd"，復盤分得出玩家看的是哪種面板
     local hud = MDADFSD and MDAD.HUD and MDAD.HUD.teslaRect and MDAD.HUD.teslaRect(playerNum) and "fsd" or nil
     diagEvent(s, playerNum, "start", (s.gainSeeded or hud) and { seed = s.gainSeeded and s.gainKey or nil, hud = hud } or nil)
+    if Drive.wdOn then Drive.wdEvent(s, playerNum) end -- 準備期間主迴圈就已改由 OnTick 步進（Drive.watchdog）
     diagEvent(s, playerNum, "target", {
         phase = "set", x = s.lastTx, y = s.lastTy, why = "user", tg = s.targetGen,
     })
@@ -4223,7 +4234,7 @@ function Drive.brakeAssist(s, vehicle, dist)
     if k > 1 then k = 1 end
     local mass = s.runtimeMass
     if not MDADDynamics.finite(mass) or mass < 1 then mass = MASS_FALLBACK end
-    local mult = getGameTime():getMultiplier()
+    local mult = getGameTime():getMultiplier() * Drive.loopK
     if mult < MULT_MIN then mult = MULT_MIN elseif mult > MULT_MAX then mult = MULT_MAX end
     local rel = BaseVehicle.allocVector3f()
     vehicle:getForwardVector(rel)
@@ -9205,6 +9216,11 @@ local function collectPhys(s, vehicle, fx, fy, expL, latDev)
     phys.forceBrakeThis = s.forceBrakeThis
     phys.brakeAssistForce = s.brakeAssistForce
     phys.frameMs = s.frameMs
+    -- 主迴圈後備（Drive.watchdog）：只在後備中寫，正常路徑四欄都缺
+    local wdOn = Drive.wdOn
+    phys.loopK, phys.loopTicks = wdOn and Drive.loopK or nil, wdOn and Drive.loopTk or nil
+    phys.loopRatio = wdOn and Drive.loopSim > 0 and Drive.loopWall / Drive.loopSim or nil
+    phys.loopOpu = wdOn and Drive.wdOpuN > 0 and Drive.wdOpuN or nil
     -- replan 牆鐘（現場分佈；Drive.replanElapsed）：每次量測只寫一筆
     if s.replanWallFresh then
         phys.replanMs, phys.replanSweeps, phys.replanHn = s.replanWallMs, s.replanSweeps, s.replanHn
@@ -10178,7 +10194,7 @@ function Drive.stepSideEscape(s, vehicle, playerNum, now, vx, vy, speedKmh)
         end
     end
     if why == nil then
-        local mult = getGameTime():getMultiplier()
+        local mult = getGameTime():getMultiplier() * Drive.loopK
         if mult < MULT_MIN then mult = MULT_MIN end
         if mult > MULT_MAX then mult = MULT_MAX end
         local a = TUNE.SIDE_ESCAPE_ACCEL_MIN + TUNE.SIDE_ESCAPE_RAMP * (now - s.unstickStartedAt) / 1000
@@ -17044,7 +17060,7 @@ local function stepUnstick(s, vehicle, playerNum, now)
         return
     end
 
-    local mult = getGameTime():getMultiplier()
+    local mult = getGameTime():getMultiplier() * Drive.loopK
     if mult < MULT_MIN then mult = MULT_MIN end
     if mult > MULT_MAX then mult = MULT_MAX end
     local mass = s.runtimeMass
@@ -17378,7 +17394,7 @@ function Drive.rehitchStep(s, vehicle, playerNum, now)
         rh.phase, rh.attachMs = "settle", now
         Drive.rehitchNote(s, playerNum, vehicle, now, "rh-attach")
     end
-    local mult = getGameTime():getMultiplier()
+    local mult = getGameTime():getMultiplier() * Drive.loopK
     if mult < MULT_MIN then mult = MULT_MIN elseif mult > MULT_MAX then mult = MULT_MAX end
     local phase = rh.phase
     if phase == "brake" then
@@ -17436,6 +17452,7 @@ local function stepFollow(s, vehicle, playerNum, now)
     local vx, vy = vehicle:getX(), vehicle:getY()
     local mult = getGameTime():getMultiplier()
     s.frameMs = mult * SECONDS_PER_MULT * 1000 -- 未夾的引擎幀時（telemetry fdt）
+    mult = mult * Drive.loopK -- 主迴圈後備時一步涵蓋 loopK 幀（Drive.loopMeasure）；fdt 照記引擎原值
     if mult < MULT_MIN then mult = MULT_MIN end
     if mult > MULT_MAX then mult = MULT_MAX end
     -- 每幀先歸零，applySteering 真的走耦力時才寫 true（純觀測；一個 boolean 寫入）
@@ -17648,7 +17665,7 @@ local function stepFollow(s, vehicle, playerNum, now)
             -- blocked/dodge 卡死不解除。遲滯結束（解除或重新出現障礙）就回到
             -- 純事件驅動。
             local cell = getCell()
-            s.sensor.frameMs = s.frameMs
+            s.sensor.frameMs = s.frameMs * Drive.loopK -- 後備隔幀步進時，每步掃描額度跟著涵蓋的時間放大
             s.sensor.wideReq = Drive.wideScanWanted(s, speedKmh)
             -- 寬帶級：承諾中的寬帶繞行沿用承諾那一級（守護輪要看得到整條承諾線），停點判堵用本次嘗試升到的級（Drive.wideJudge）
             s.sensor.wideLevelReq = (s.dodging and s.dodgeWide and s.dodgeWideLevel) or Drive.wideLevelOf(s)
@@ -19636,7 +19653,13 @@ end
 -- OnPlayerUpdate 簽名：單一 IsoPlayer（IsoPlayer.java:2279 triggerEvent("OnPlayerUpdate", this)；
 -- 原版用例 Steps.lua:1922、DebugDemoTime.lua:308）。伺服器端 isLocalPlayer 恆 false
 -- （IsoPlayer.java:6493），遠端玩家也擋在這裡——自駕只在駕駛自己的 client 跑。
-local function onPlayerUpdate(player)
+local function onPlayerUpdate(player, viaTick)
+    if viaTick ~= Drive then
+        -- 引擎派發。後備中整趟只由 OnTick 步進：同一次載具更新前兩個來源各送一次 addImpulse，第二次較長就
+        -- 整槽作廢（BaseVehicle.java:688-699，42.22.2）。這裡只記數（telemetry lon）
+        if Drive.wdOn then Drive.wdOpuN = Drive.wdOpuN + 1 return end
+        Drive.opuSeen = true
+    end
     if Drive.relookN > 0 then Drive.relookTick(getTimestampMs()) end -- 掛車脫開的延後鑑識（1010c；沒有 session 也要走）
     if Drive.summonN > 0 then Drive.summonTick(player) end -- 召喚的前進／後退、等路線、停穩後交還（沒有就一次整數比較）
     if sessionCount == 0 and prepCount == 0 then return end
@@ -20478,7 +20501,86 @@ local function onPlayerUpdate(player)
     stepFollow(s, vehicle, playerNum, now)
 end
 
+Drive.onPlayerUpdate = onPlayerUpdate -- E2E 用 Events.OnPlayerUpdate.Remove 模擬停擺
+
+-- 後備接手事件（準備期間接手的那一趟由 commitSession 在 start 之後補記）
+function Drive.wdEvent(s, playerNum)
+    diagEvent(s, playerNum, "tickdrive", { phase = "on", miss = Drive.wdMiss, ms = Drive.wdLatchMs,
+        opuW = Drive.wdOpuW, tickW = Drive.wdTickW })
+end
+
+-- 後備中每個 OnTick 量一次：loopK＝距上一個 OnTick 的牆鐘 ÷ 這一幀的真實幀時（getRealworldSecondsSinceLastUpdate
+-- ＝fpsMultiplier/60，不含遊戲速度與日長倍率，GameTime.java:195-197，42.22.2）。不取整：被隔幀呼叫時常落在輕重交錯
+-- 的兩幀之一（GH#11 回報者 165Hz 約 8.5＋3.6 ms），取整會少補 10–30%；用牆鐘比值讓累計施力時間貼近真實時間（lgr≈1）。
+-- OnTick 每幀都來（tick 參數差 1，IngameState.java:1580）時一步正好一幀、不補：牆鐘只多了幀內相位抖動，夾下限 1 會系統性多補 4–8%。
+function Drive.loopMeasure(tick)
+    local now = getTimestampMs()
+    local gap = now - (Drive.wdAt or now)
+    Drive.wdAt = now
+    local isNum = type(tick) == "number"
+    local tk = isNum and Drive.wdTick and tick - Drive.wdTick or nil
+    Drive.loopTk, Drive.wdTick = tk, isNum and tick or nil
+    local fdt = getGameTime():getRealworldSecondsSinceLastUpdate() * 1000
+    local k = 1
+    if gap > 0 and gap <= TUNE.LOOP_GAP_MAX_MS and fdt > 0 then
+        if tk ~= 1 then
+            k = gap / fdt
+            if k < 1 then k = 1 elseif k > TUNE.LOOP_K_MAX then k = TUNE.LOOP_K_MAX end
+        end
+        Drive.loopWall, Drive.loopSim = Drive.loopWall + gap, Drive.loopSim + fdt * k
+    end
+    Drive.loopK = k
+end
+
+-- OnTick 看門狗（GH#11）：有伺服器的 MOD 組合讓本機玩家的 OnPlayerUpdate 完全不派發（OnTick 照常），主迴圈因此
+-- 永遠停在「準備路線」。平常每個 OnTick 只做幾次整數比較；有工作（自駕、準備、召喚、掛車鑑識）時連續
+-- LOOP_WD_TICKS 個 OnTick 且滿 LOOP_WD_MS 都沒看到 OnPlayerUpdate，才改由這裡步進，閂到工作全部結束。
+-- 閒置時不清 opuSeen：同一幀 OnPlayerUpdate 之後才開始的工作不會被算成漏一次。
+-- 原版唯一「OnTick 跑、OnPlayerUpdate 不跑」的情形是單人死亡動畫結束後（updateInternal2 提前返回，IsoPlayer.java:2175）：
+-- session 在死亡第一幀已由 OnPlayerUpdate 收掉；殘留的準備、召喚、掛車鑑識會在 200ms 後被這裡接手收尾（舊版凍結到回主選單）。
+-- shortcut: opuSeen 不分玩家，分屏時只有其中一人的 OnPlayerUpdate 停擺不會接手；有回報再改成每玩家一格。
+function Drive.watchdog(tick)
+    if sessionCount == 0 and prepCount == 0 and Drive.relookN == 0 and Drive.summonN == 0 then
+        if Drive.wdMiss ~= 0 then
+            Drive.wdMiss, Drive.wdOn, Drive.loopK, Drive.wdAt, Drive.wdTick, Drive.loopTk = 0, false, 1, nil, nil, nil
+        end
+        return
+    end
+    if not Drive.wdOn then
+        if Drive.opuSeen then
+            Drive.opuSeen, Drive.wdMiss = false, 0
+            return
+        end
+        local now = getTimestampMs()
+        local n = Drive.wdMiss + 1
+        Drive.wdMiss = n
+        if n == 1 then Drive.wdSince = now end
+        if n < TUNE.LOOP_WD_TICKS or now - Drive.wdSince < TUNE.LOOP_WD_MS then return end
+        Drive.wdOn, Drive.wdOpuN, Drive.loopWall, Drive.loopSim, Drive.wdAt, Drive.wdTick = true, 0, 0, 0, nil, nil
+        Drive.wdLatchMs = now - Drive.wdSince
+        -- 診斷放在閂上之後、安全索引：這裡只在事件系統可能被別的 MOD 動過時才跑，丟錯不能擋住接手。
+        -- Kahlua 的 tostring：Lua closure＝"closure 0x…"、Java 函式＝"function 0x…"（KahluaUtil.java:229-232，42.22.2）。
+        -- 被 Lua 包過＝有 MOD 在 Lua 層改寫事件註冊（復盤線索，不影響接手）
+        local eo, et = Events.OnPlayerUpdate, Events.OnTick
+        local a = tostring(type(eo) == "table" and eo.Add or eo)
+        local b = tostring(type(et) == "table" and et.Add or et)
+        Drive.wdOpuW = string.sub(a, 1, 7) == "closure" or nil
+        Drive.wdTickW = string.sub(b, 1, 7) == "closure" or nil
+        print(LOG .. "loop fallback: no OnPlayerUpdate for " .. n .. " ticks/" .. Drive.wdLatchMs
+            .. "ms, stepping from OnTick; opuAdd=" .. a .. " tickAdd=" .. b)
+        for pn = 0, 3 do
+            if sessions[pn] then Drive.wdEvent(sessions[pn], pn) end
+        end
+    end
+    Drive.loopMeasure(tick)
+    for pn = 0, 3 do
+        local p = getSpecificPlayer(pn)
+        if p then onPlayerUpdate(p, Drive) end
+    end
+end
+
 Events.OnPlayerUpdate.Add(onPlayerUpdate)
+Events.OnTick.Add(Drive.watchdog)
 Drive.installImpulseGuard() -- 其他 MOD 的推力防線（Drive.addImpulse 上方註解）
 
 -- 回主選單時 OnPlayerUpdate 已不可靠；主動收掉 drive state 與 telemetry writer。
@@ -21746,7 +21848,7 @@ function Drive.summonDumbStep(player, sm, now)
     sm.biasAt = now
     local a = MDADDynamics.summonPushAccel(along, tgt, wf, tgt + TUNE.SUMMON_PUSH_OVER_KMH, sm.bias)
     if a > 0 then
-        local mult = getGameTime():getMultiplier()
+        local mult = getGameTime():getMultiplier() * Drive.loopK
         if mult < MULT_MIN then mult = MULT_MIN elseif mult > MULT_MAX then mult = MULT_MAX end
         local f = dir * a * sm.mass * (mult / MULT_NORM) / (0.01 * 48 / MULT_NORM)
         local imp = BaseVehicle.allocVector3f()

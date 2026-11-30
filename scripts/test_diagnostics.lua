@@ -1377,6 +1377,7 @@ MDADDiagnostics.sample(0, 9200000, 100, 200, 0.25, 12, 15, 40, 1.5, 0.2, 0.3, 12
         dodgeBuildReason = "capacity", dodgeBlockReason = "dodge-cap",
         dodgeCommittedLength = 18, stateError = "full-target", invalid = true,
         replanMs = 37, replanSweeps = 9, replanHn = 581,
+        loopK = 2.5, loopTicks = 2, loopRatio = 1.02, loopOpu = 3, -- 1130b 主迴圈後備（只在後備中有值）
         towLon = -8.5, towLat = 0.25, towKmh = 41.5, towHd = 0.12, -- 1008 拖車樣本
     }, 7, 9, 3, "verify", 2, -1.5, 2.75, "clear", 450, 120,
     0.25, 1.5, true, 123, 456)
@@ -1446,6 +1447,7 @@ MDADDiagnostics.event(0, "unstick", {
 })
 MDADDiagnostics.event(0, "blocked", { why = "plan", hn = 581, wms = 41, sweeps = 12,
     sp0 = "fencing_01_37", sc0 = "thin", sd0 = 0.4 })
+MDADDiagnostics.event(0, "tickdrive", { phase = "on", miss = 6, ms = 200, opuW = true })
 nowMs = 9201000
 MDADDiagnostics.stop(0, "end")
 local physBody = files[sessionPath(1)] or ""
@@ -1499,6 +1501,14 @@ check(string.find(physBody, '"crt":15', 1, true) ~= nil, "RETURN cap recorded")
 check(string.find(physBody, '"rpm":37', 1, true) ~= nil and string.find(physBody, '"rpw":9', 1, true) ~= nil
     and string.find(physBody, '"rph":581', 1, true) ~= nil, "replan wall-clock sample fields recorded")
 checkEq(countNeedle(physBody, '"rpm":'), 1, "absent replan wall-clock omits the field")
+-- 1130b 主迴圈後備（Driver Drive.watchdog）：四個樣本欄位有值才寫；tickdrive 事件的 miss／opuW 過 EK。
+-- 違規證明：encodePhys 拿掉任一 addNum＝對應那條紅；EK 拿掉 miss＝事件那條紅。
+check(string.find(physBody, '"lk":2.5', 1, true) ~= nil and string.find(physBody, '"ltk":2', 1, true) ~= nil
+    and string.find(physBody, '"lgr":1.02', 1, true) ~= nil and string.find(physBody, '"lon":3', 1, true) ~= nil,
+    "loop fallback sample fields recorded")
+checkEq(countNeedle(physBody, '"lk":'), 1, "normal path (no loopK) omits the loop fields")
+check(string.find(physBody, '"miss":6', 1, true) ~= nil and string.find(physBody, '"opuW":true', 1, true) ~= nil,
+    "tickdrive event carries miss and opuW (EK)")
 check(string.find(physBody, '"wms":41', 1, true) ~= nil and string.find(physBody, '"sweeps":12', 1, true) ~= nil,
     "blocked event carries replan wall ms and sweep count (EK)")
 -- 1012 blocked 主擋物（Driver Drive.blockSprite）：sp0 sc0 sd0 過 EK。違規證明：EK 拿掉 sp0＝紅。

@@ -168,6 +168,9 @@ local EK = {
     "lat", "fi", "mode",
     -- zombie plan（1008）：車身橫向（lat，同上）、最近威脅 l、車身／舊 laneBias 速率可及量、近威脅限側基準、新可行性模型拒縫（reach／side）
     "tl", "rb", "rl", "ns", "rej",
+    -- tickdrive（1130b，Driver Drive.watchdog）：接手前連續沒看到 OnPlayerUpdate 的 OnTick 數（ms＝從第一個起算的牆鐘，
+    -- 沿用上面的鍵）、Events.OnPlayerUpdate.Add／Events.OnTick.Add 被 Lua closure 包過（true 才帶）
+    "miss", "opuW", "tickW",
     -- 1017b traffic lead-lost（Driver Drive.followLead）：有沒有進單輪保持、當下帶內車輛格數 vehN、帶內有沒有行進車
     "hold", "vn", "mv",
     -- takeover yield／manual（1009）：玩家用了哪個輸入（steer／steer-key／brake／forward／backward，Driver manualInput）
@@ -1476,6 +1479,12 @@ local function encodePhys(phys)
     addNum("forceBrakeLeft", "fbl") -- 0907f：閂鎖剩餘 ms／最後觸發原因（fbt 只記當幀會漏採）
     addStr("forceBrakeWhy", "fbw")
     addNum("frameMs", "fdt")
+    -- 主迴圈後備（1130b，Driver Drive.watchdog；只在後備中有值）：這一步的補償倍率、兩次 OnTick 之間引擎跑了幾幀、
+    -- 累計牆鐘 ÷ 累計補償後時間（≈1＝補到位）、後備中被略過的 OnPlayerUpdate 次數（>0＝它間歇活著）
+    addNum("loopK", "lk")
+    addNum("loopTicks", "ltk")
+    addNum("loopRatio", "lgr")
+    addNum("loopOpu", "lon")
     addNum("replanMs", "rpm")         -- replan 牆鐘 ms（前後兩次 getTimestampMs，最多 4 Hz；現場分佈，歸因用 GameProfiler）
     addNum("replanSweeps", "rpw")     -- 該次 replan 的 sweepLine 掃掠數
     addNum("replanHn", "rph")         -- 該次 replan 的硬點數（hardN）

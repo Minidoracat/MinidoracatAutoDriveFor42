@@ -1439,6 +1439,28 @@ else:
 fail("推力防線單一進口（MDAD 的 addImpulse 只走 Drive.addImpulse）", ig_issues) if ig_issues else ok(
     "推力防線單一進口（直接 :addImpulse( 只有 Drive.addImpulse 的退路一處、載入時裝防線）")
 
+# ---- 15e. 主迴圈後備補償：每個 getMultiplier() 都乘 Drive.loopK ----
+# 2026-11-30 GitHub issue #11：OnPlayerUpdate 停擺時由 OnTick 隔幀步進，每步的施力與時間步要乘 Drive.loopK 補回
+# （speed.md 不變式「後備步進的施力乘 Drive.loopK」）。漏乘只在後備時推力不足，正常路徑 loopK 恆 1，harness 只守了其中兩處，
+# 只能靜態擋。乘法可以在下一兩行（stepFollow 先取 mult 再乘）；真的不該補的在行尾註記 loopk-ok: <理由>。
+lk_issues, lk_n = [], 0
+for f in LUA_FILES:
+    with open(f, encoding="utf-8") as fh:
+        raw = fh.read()
+    raw_lines, code_lines = raw.split("\n"), lua_code_only(raw).split("\n")
+    rel = os.path.relpath(f, REPO)
+    for i, code in enumerate(code_lines):
+        if "getMultiplier()" not in code or "loopk-ok" in raw_lines[i]:
+            continue
+        lk_n += 1
+        if not any("Drive.loopK" in c for c in code_lines[i:i + 3]):
+            lk_issues.append(f"{rel}:{i + 1} getMultiplier() 之後 3 行內沒乘 Drive.loopK（後備步進時推力或時間步不足）："
+                             f"{raw_lines[i].strip()[:70]}")
+if lk_n == 0:
+    lk_issues.append("全 MOD 找不到任何 getMultiplier()（樣式漂移，這道閘門形同關閉）")
+fail("主迴圈後備補償（getMultiplier() 都乘 Drive.loopK）", lk_issues) if lk_issues else ok(
+    f"主迴圈後備補償（{lk_n} 處 getMultiplier() 都乘 Drive.loopK）")
+
 # ---- 16. 意圖層階段 2 結構契約（RECOVER 單一進口）----
 # 2026-09-01 重構階段 2 主體 2：舊制五個需求方各自呼 startRecoveryAttempt，
 # 優先序靠賦值順序隱式決定。現在需求方一律只呼 requestRecover 設旗標＋原因，

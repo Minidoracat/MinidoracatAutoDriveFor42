@@ -513,6 +513,8 @@ __classmetatables = { [BaseVehicle.class] = { __index = { addImpulse = drive.raw
 -- getGameTime():getMultiplier()＝真實秒數係數；driver 用 /48 換 dt，也用它縮放施力
 local gameTime = {}
 function gameTime:getMultiplier() return drive.mult end
+-- 真實幀時（fpsMultiplier/60，GameTime.java:195-197）：1× 速度下＝getMultiplier()/48（主迴圈後備的 loopK 分母）
+function gameTime:getRealworldSecondsSinceLastUpdate() return drive.mult / 48 end
 function gameTime:getWorldAgeHours() return drive.worldAge end
 function getGameTime() return gameTime end
 
@@ -34153,6 +34155,27 @@ checkEq(M.stops[1].status, "pending", "(t21d) 整段都不是到站")
 checkTrue(MDAD.Drive.continueItinerary(0), "(t21d) 結清之後可以再出發")
 MDAD.Drive.stop(0, nil)
 
+-- ㉑e 主迴圈停擺（1130b，GH#11）：本機玩家的 OnPlayerUpdate 完全不來、OnTick 照常（某伺服器的 MOD 組合）。準備路線
+-- 只在主迴圈裡推進，修前永遠停在 build；Drive.watchdog 接手後照常 claim、接上。違規證明：拿掉
+-- Events.OnTick.Add(Drive.watchdog)＝(t-wd) 三條紅。
+ready(true)
+setTrip("draft")
+drive.nav.state = "pending"
+checkTrue(MDAD.Drive.continueItinerary(0), "(t-wd) 進準備狀態")
+for _ = 1, 6 do nowMs = nowMs + 50 fire("OnTick") end
+checkTrue(MDAD.Drive.wdOn, "(t-wd) 準備中 6 個 OnTick（300ms）都沒有 OnPlayerUpdate：改由 OnTick 步進")
+drive.nav.state = "ok"
+for _ = 1, 30 do
+    if MDAD.Drive.debugSession(0) then break end
+    nowMs = nowMs + 300
+    fire("OnTick")
+end
+checkEq(M.claims, 1, "(t-wd) 沒有 OnPlayerUpdate 也照常 claim 一次")
+checkTrue(MDAD.Drive.debugSession(0) ~= nil, "(t-wd) 準備完成、session 接上（不會永遠停在準備路線）")
+MDAD.Drive.stop(0, nil)
+fire("OnTick")
+checkFalse(MDAD.Drive.wdOn, "(t-wd) 工作全部結束後下一個 OnTick 解除後備")
+
 -- ㉑ 導覽耗電心跳：只有活動段計費，光有清單不算
 setTrip("navigating")
 local realSet, realClear = MDAD.setNavUsage, MDAD.clearNavUsage
@@ -40470,6 +40493,162 @@ function drive.scenarioNpcDriver()
     MDAD.clearNavUsage(owner)
 end
 drive.scenarioNpcDriver()
+
+-- (loop-wd) 1130b GH#11：某伺服器的 MOD 組合讓本機玩家的 OnPlayerUpdate 完全不派發、OnTick 照常（原版兩者同幀，
+--   IngameState.java:1535／1562，42.22.2）。Drive.watchdog 在有工作時連續 LOOP_WD_TICKS 個 OnTick 且滿 LOOP_WD_MS 沒看到
+--   OnPlayerUpdate 才改由 OnTick 步進，閂到工作結束；後備中 OnPlayerUpdate 回來只記數；每步的 mult 乘 loopK（牆鐘步距 ÷
+--   真實幀時，夾 1–LOOP_K_MAX）。違規證明 temp/vp_loopwd.py：門檻改 or＝(threshold) 紅；後備中 OnPlayerUpdate 照跑＝(mix) 紅；
+--   stepFollow 不乘 loopK＝(comp) Follower dt 紅；brakeAssist 不乘＝(comp-site) 紅；閒置先取時間＝(idle) 紅。
+function drive.scenarioLoopWatchdog()
+    scenario("1130b：OnPlayerUpdate 停擺時由 OnTick 看門狗接手（門檻、每幀一步、不混來源、補償、解除）")
+    local Dr, T = MDAD.Drive, MDAD.Drive.debugTune()
+    local oldSand, wasMs = SandboxVars, drive.frameMs(1000 / 60)
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 40, RightLaneBias = 0 })
+    players[0], players[1], players[2], players[3] = dp, nil, nil, nil
+    local reg = 0
+    for _, fn in ipairs(eventHandlers.OnTick or {}) do
+        if fn == Dr.watchdog then reg = reg + 1 end
+    end
+    checkEq(reg, 1, "(loop-wd) Driver 註冊一個 OnTick 看門狗")
+    Dr.summonReset() -- 前面召喚情境留下的進行中召喚（summonN=1）也算工作：先清掉才驗得到閒置
+    installNavApi(2) -- armDrive 的路線是 v2 形狀（召喚情境留下 v13）
+    local tk = 0
+    local function wd(ms, step)
+        nowMs = nowMs + ms
+        tk = tk + (step or 1)
+        dveh._imp.frame = 0
+        local saved = print
+        print = recordPrint
+        Dr.watchdog(tk)
+        print = saved
+        return dveh._imp.frame
+    end
+    -- (idle) 沒有任何工作：OnTick 只做整數比較，不取時間、不找玩家
+    Dr.stop(0, nil)
+    wd(0)
+    local gsp, gts, calls = getSpecificPlayer, getTimestampMs, 0
+    getSpecificPlayer = function(n) calls = calls + 1 return gsp(n) end
+    getTimestampMs = function() calls = calls + 1 return gts() end
+    for _ = 1, 100 do wd(20) end
+    getSpecificPlayer, getTimestampMs = gsp, gts
+    checkTrue(calls == 0 and not Dr.wdOn and Dr.wdMiss == 0, "(idle) 閒置 100 個 OnTick：零全域呼叫、不接手（calls=" .. calls .. "）")
+    -- (threshold) 次數與時間兩個門檻都要過
+    checkTrue(armDrive(), "(loop-wd) 啟動")
+    local st = Dr.debugSession(0)
+    st.diag = true
+    local oldEvent, oldSample, oldShould, events = MDADDiagnostics.event, MDADDiagnostics.sample,
+        MDADDiagnostics.shouldSample, {}
+    MDADDiagnostics.sample = function() return true end -- 回 false＝紀錄關閉、s.diag 被清，事件就不發
+    MDADDiagnostics.shouldSample = function() return true end
+    MDADDiagnostics.event = function(_, name, a) events[#events + 1] = { name = name, a = a } end
+    wd(20) -- armDrive 的 OnPlayerUpdate 留下 opuSeen：這一下只歸零
+    for _ = 1, 4 do wd(100) end
+    checkFalse(Dr.wdOn, "(threshold) 4 個 OnTick、300ms 沒看到 OnPlayerUpdate：不接手")
+    driveTick(dp, dveh)
+    wd(20)
+    for _ = 1, 4 do wd(50) end
+    wd(49)
+    checkFalse(Dr.wdOn, "(threshold) 5 個 OnTick 但只有 199ms：不接手")
+    clearList(drive.logs)
+    local fr = wd(1)
+    checkTrue(Dr.wdOn and fr == 1 and st.stepWallMs == nowMs, "(threshold) 第 6 個 OnTick、滿 200ms：改由 OnTick 步進，當幀就跟線一步")
+    local n, ev = 0, nil
+    for i = 1, #events do
+        if events[i].name == "tickdrive" then n, ev = n + 1, events[i].a end
+    end
+    checkTrue(n == 1 and ev.phase == "on" and ev.miss == 6 and ev.ms == 200,
+        "(threshold) tickdrive phase=on 記一次（miss=" .. tostring(ev and ev.miss) .. " ms=" .. tostring(ev and ev.ms) .. "）")
+    local lines = 0
+    for i = 1, #drive.logs do
+        if string.find(drive.logs[i], "loop fallback", 1, true) then lines = lines + 1 end
+    end
+    checkEq(lines, 1, "(threshold) console 印一行 loop fallback")
+    -- (step) 後備中每個 OnTick 恰好步進一次
+    local bad = 0
+    for _ = 1, 20 do
+        fr = wd(17)
+        if fr > 1 or st.stepWallMs ~= nowMs then bad = bad + 1 end
+    end
+    checkTrue(bad == 0 and Dr.debugSession(0) == st, "(step) 後備中 20 個 OnTick 各跟線一步、每幀最多一次 addImpulse（bad=" .. bad .. "）")
+    -- (mix) 後備中 OnPlayerUpdate 回來：不步進、只記數；同一幀的 OnTick 照常一步
+    local opu0, before = Dr.wdOpuN, st.stepWallMs
+    nowMs = nowMs + 17
+    dveh._imp.frame = 0
+    fire("OnPlayerUpdate", dp)
+    checkTrue(dveh._imp.frame == 0 and st.stepWallMs == before and Dr.wdOpuN == opu0 + 1,
+        "(mix) 後備中 OnPlayerUpdate 回來不步進、只記數（不混兩個來源）")
+    tk = tk + 1
+    Dr.watchdog(tk)
+    checkTrue(dveh._imp.frame <= 1 and st.stepWallMs == nowMs, "(mix) 同一幀的 OnTick 照常一步，合計最多一次 addImpulse")
+    -- (comp) 補償：drive.frameMs(16.67)→真實幀時 16.67ms
+    local fc, dts = MDADFollower.control, {}
+    MDADFollower.control = function(...)
+        dts[#dts + 1] = select(7, ...)
+        return fc(...)
+    end
+    local function k(ms, step)
+        wd(ms, step or 3) -- OnTick 隔幀才轉呼叫（tick 參數跳號）＝回報者那台的情形
+        return Dr.loopK
+    end
+    local n0 = #dts
+    checkNear(k(50), 3, 1e-6, "(comp) 步距 50ms、幀時 16.7ms：loopK=3")
+    checkTrue(#dts == n0 + 1 and math.abs(dts[#dts] - 0.8 * 3 / 48) < 1e-9,
+        "(comp) Follower 的 dt 跟著乘 loopK（0.05 s；dt=" .. tostring(dts[#dts]) .. "）")
+    checkNear(st.frameMs, 1000 / 60, 1e-6, "(comp) telemetry fdt 照記引擎原值")
+    checkNear(k(24), 24 * 60 / 1000, 1e-6, "(comp) 24ms：不取整（1.44）")
+    checkEq(k(10), 1, "(comp) 步距比一幀短：1")
+    checkEq(k(T.LOOP_GAP_MAX_MS + 1), 1, "(comp) 超過 LOOP_GAP_MAX_MS＝卡頓恢復：1")
+    checkEq(k(0), 1, "(comp) 同一毫秒：1")
+    checkEq(k(200), T.LOOP_K_MAX, "(comp) 夾在 LOOP_K_MAX")
+    drive.frameMs(250 / 3)
+    checkEq(k(16), 1, "(comp) 引擎幀時已 83ms：16ms 步距不補")
+    drive.frameMs(1000 / 60)
+    checkEq(k(24, 1), 1, "(comp) OnTick 每幀都來（tick 差 1）：牆鐘 24ms 也不補")
+    MDADFollower.control = fc
+    local w0, s0 = Dr.loopWall, Dr.loopSim
+    for _ = 1, 10 do wd(50, 3) end
+    checkNear((Dr.loopWall - w0) / (Dr.loopSim - s0), 1, 1e-6, "(comp) 每 3 幀一步：補償後的模擬時間＝牆鐘（lgr 增量=1）")
+    -- (comp-site) 硬煞輔助也乘 loopK（六個讀 getMultiplier 的地方同一寫法；這裡驗其中一個與 Follower 不同路的）
+    local function assist(kk)
+        Dr.loopK = kk
+        driveReset(dveh)
+        dveh._imp.frame, dveh._imp.x, dveh._imp.z = 0, 0, 0
+        dveh._speed, st.brakeImpulseThis = 80, false
+        Dr.brakeAssist(st, dveh, 20)
+        return math.sqrt(dveh._imp.x * dveh._imp.x + dveh._imp.z * dveh._imp.z)
+    end
+    local one, two = assist(1), assist(2)
+    checkTrue(one > 0 and math.abs(two / one - 2) < 1e-6, "(comp-site) 硬煞輔助的外力跟著乘 loopK（" .. tostring(two / one) .. "）")
+    -- (release) 工作全部結束：下一個 OnTick 解除、loopK 回 1；OnPlayerUpdate 正常的下一趟不接手
+    Dr.stop(0, nil)
+    wd(17)
+    checkTrue(not Dr.wdOn and Dr.loopK == 1 and Dr.wdMiss == 0, "(release) 工作結束後下一個 OnTick 解除、loopK 回 1")
+    checkTrue(armDrive(), "(release) 再啟動")
+    local latched = false
+    for _ = 1, 30 do
+        nowMs = nowMs + 17
+        driveTick(dp, dveh)
+        tk = tk + 1
+        Dr.watchdog(tk)
+        if Dr.wdOn or Dr.loopK ~= 1 then latched = true end
+    end
+    checkFalse(latched, "(release) OnPlayerUpdate 每幀都來的 30 幀：不接手、loopK 恆 1")
+    -- (summon) 只有召喚在跑（沒有 session、沒有準備）：照樣接手推進召喚
+    Dr.stop(0, nil)
+    wd(17)
+    local realSum, sumN, sumCalls = Dr.summonTick, Dr.summonN, 0
+    Dr.summonTick = function() sumCalls = sumCalls + 1 end
+    Dr.summonN = 1
+    for _ = 1, 7 do wd(50) end
+    checkTrue(Dr.wdOn and sumCalls >= 1, "(summon) 只有召喚時 OnPlayerUpdate 停擺也接手（summonTick " .. sumCalls .. " 次）")
+    Dr.summonN, Dr.summonTick = sumN, realSum
+    wd(17)
+    checkFalse(Dr.wdOn, "(summon) 召喚結束後解除")
+    MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.shouldSample = oldEvent, oldSample, oldShould
+    drive.frameMs(wasMs)
+    SandboxVars = oldSand
+end
+drive.scenarioLoopWatchdog()
 
 -- =====================================================================
 -- 總結
