@@ -246,6 +246,7 @@
     "UI_MinidoracatAutoDrive_ManualResume": "Após comando manual",
     "UI_MinidoracatAutoDrive_ManualResume_tooltip": "Mexer no volante, acelerador ou freio com a direção automática ligada devolve o controle a você na hora. Padrão 'Não retomar': qualquer comando manual desliga a direção automática; inicie-a de novo para continuar (o destino de navegação é mantido). Escolha um atraso para ficar em espera: quando você deixar os controles parados por esse tempo, a direção automática assume de novo (o status do HUD faz contagem regressiva e você recebe um aviso quando ela retoma).",
     "UI_MinidoracatAutoDrive_ManualResumeHint": "Dica: escolha um atraso em \"Após comando manual\" nas opções do mod e a direção automática assume de novo quando você soltar os controles.",
+    "UI_MinidoracatAutoDrive_LoopFallbackHint": "Um mod deste servidor bloqueia o evento de atualização do jogador; a direção automática passou para o modo reserva.",
     "UI_MinidoracatAutoDrive_ManualResumeOff": "Não retomar (comando a desliga)",
     "UI_MinidoracatAutoDrive_ManualResume2": "Retomar 2 s após soltar",
     "UI_MinidoracatAutoDrive_ManualResume3": "Retomar 3 s após soltar",

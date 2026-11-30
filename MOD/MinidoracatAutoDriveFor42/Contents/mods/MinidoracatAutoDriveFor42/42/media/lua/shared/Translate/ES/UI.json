@@ -246,6 +246,7 @@
     "UI_MinidoracatAutoDrive_ManualResume": "Tras una acción manual",
     "UI_MinidoracatAutoDrive_ManualResume_tooltip": "Tocar la dirección, el acelerador o el freno con la conducción automática activa te devuelve el control al instante. Predeterminado 'No reanudar': cualquier acción manual apaga la conducción automática; vuelve a iniciarla para continuar (el destino de navegación se conserva). Elige un retraso para que quede en espera: cuando dejes los controles quietos ese tiempo, la conducción automática retoma el control (el estado del HUD hace una cuenta atrás y recibes un aviso al reanudarse).",
     "UI_MinidoracatAutoDrive_ManualResumeHint": "Consejo: elige un retraso en \"Tras una acción manual\" en las opciones del mod y la conducción automática retomará el control cuando sueltes los mandos.",
+    "UI_MinidoracatAutoDrive_LoopFallbackHint": "Un mod de este servidor bloquea el evento de actualización del jugador; la conducción automática pasó a su modo de respaldo.",
     "UI_MinidoracatAutoDrive_ManualResumeOff": "No reanudar (la acción la apaga)",
     "UI_MinidoracatAutoDrive_ManualResume2": "Reanudar 2 s después de soltar",
     "UI_MinidoracatAutoDrive_ManualResume3": "Reanudar 3 s después de soltar",

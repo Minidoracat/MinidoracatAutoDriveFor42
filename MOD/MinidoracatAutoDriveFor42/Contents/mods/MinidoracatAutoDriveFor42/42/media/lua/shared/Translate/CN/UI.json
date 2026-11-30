@@ -246,6 +246,7 @@
     "UI_MinidoracatAutoDrive_ManualResume": "手动介入后",
     "UI_MinidoracatAutoDrive_ManualResume_tooltip": "自动驾驶中你一碰方向盘、油门或刹车，就会立刻把控制权交还给你。默认「不自动恢复」：介入即关闭自动驾驶，要再开需重新启动（导航目标保留）。选秒数则进入待命：放手连续这么久没再操作，就自动接手继续开（HUD 状态栏会倒计时，接手时有提示）。",
     "UI_MinidoracatAutoDrive_ManualResumeHint": "小提示：在 MOD 选项把「手动介入后」设成秒数，松手后自动驾驶就会自己接手。",
+    "UI_MinidoracatAutoDrive_LoopFallbackHint": "这台服务器有 MOD 挡住了玩家更新事件，自动驾驶改用备用模式运行。",
     "UI_MinidoracatAutoDrive_ManualResumeOff": "不自动恢复（介入即关闭）",
     "UI_MinidoracatAutoDrive_ManualResume2": "放手 2 秒后恢复",
     "UI_MinidoracatAutoDrive_ManualResume3": "放手 3 秒后恢复",

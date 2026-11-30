@@ -246,6 +246,7 @@
     "UI_MinidoracatAutoDrive_ManualResume": "After manual input",
     "UI_MinidoracatAutoDrive_ManualResume_tooltip": "Touching the steering, throttle or brake while Autodrive is on hands control back to you immediately. Default 'Do not resume': any manual input switches Autodrive off; start it again to continue (the navigation target is kept). Pick a delay to stand by instead: once you leave the controls alone for that long, Autodrive takes over again (the HUD status counts down, and you get a prompt when it resumes).",
     "UI_MinidoracatAutoDrive_ManualResumeHint": "Tip: set \"After manual input\" in the mod options to a delay, and Autodrive takes over again once you let go of the controls.",
+    "UI_MinidoracatAutoDrive_LoopFallbackHint": "A mod on this server is blocking the player update event; Autodrive is running in backup mode.",
     "UI_MinidoracatAutoDrive_ManualResumeOff": "Do not resume (input switches it off)",
     "UI_MinidoracatAutoDrive_ManualResume2": "Resume 2 s after letting go",
     "UI_MinidoracatAutoDrive_ManualResume3": "Resume 3 s after letting go",

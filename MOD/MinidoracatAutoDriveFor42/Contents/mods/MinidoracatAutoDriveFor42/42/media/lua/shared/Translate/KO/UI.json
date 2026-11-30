@@ -246,6 +246,7 @@
     "UI_MinidoracatAutoDrive_ManualResume": "수동 조작 후",
     "UI_MinidoracatAutoDrive_ManualResume_tooltip": "자율주행 중 조향, 가속, 브레이크를 건드리면 즉시 제어권이 넘어옵니다. 기본값 '재개 안 함': 수동 조작이 있으면 자율주행이 꺼지며, 계속하려면 다시 시작하세요(내비게이션 목적지는 유지됩니다). 대신 대기 시간을 고르면, 그 시간 동안 조작하지 않을 때 자율주행이 다시 제어합니다(HUD 상태에 카운트다운이 표시되고, 재개할 때 알림이 나옵니다).",
     "UI_MinidoracatAutoDrive_ManualResumeHint": "팁: MOD 설정의 \"수동 조작 후\"에서 대기 시간을 고르면, 손을 뗀 뒤 자율주행이 다시 제어합니다.",
+    "UI_MinidoracatAutoDrive_LoopFallbackHint": "이 서버의 MOD가 플레이어 업데이트 이벤트를 막고 있어 자율주행이 예비 모드로 동작합니다.",
     "UI_MinidoracatAutoDrive_ManualResumeOff": "재개 안 함(조작 시 꺼짐)",
     "UI_MinidoracatAutoDrive_ManualResume2": "손을 떼고 2초 후 재개",
     "UI_MinidoracatAutoDrive_ManualResume3": "손을 떼고 3초 후 재개",

@@ -246,6 +246,7 @@
     "UI_MinidoracatAutoDrive_ManualResume": "Manuel müdahaleden sonra",
     "UI_MinidoracatAutoDrive_ManualResume_tooltip": "Otomatik Sürüş açıkken direksiyona, gaza veya frene dokunmak kontrolü hemen size bırakır. Varsayılan 'Devam etme': herhangi bir manuel girdi Otomatik Sürüşü kapatır; devam etmek için yeniden başlatın (navigasyon hedefi korunur). Bunun yerine beklemede kalması için bir gecikme seçin: kontrolleri o süre boyunca bıraktığınızda Otomatik Sürüş kontrolü yeniden alır (HUD durumu geri sayar ve devam ettiğinde bir uyarı alırsınız).",
     "UI_MinidoracatAutoDrive_ManualResumeHint": "İpucu: mod seçeneklerinde \"Manuel müdahaleden sonra\" için bir gecikme seçin; kontrolleri bıraktığınızda Otomatik Sürüş kontrolü yeniden alır.",
+    "UI_MinidoracatAutoDrive_LoopFallbackHint": "Bu sunucudaki bir mod oyuncu güncelleme olayını engelliyor; Otomatik Sürüş yedek modda çalışıyor.",
     "UI_MinidoracatAutoDrive_ManualResumeOff": "Devam etme (girdi kapatır)",
     "UI_MinidoracatAutoDrive_ManualResume2": "Bıraktıktan 2 sn sonra devam et",
     "UI_MinidoracatAutoDrive_ManualResume3": "Bıraktıktan 3 sn sonra devam et",

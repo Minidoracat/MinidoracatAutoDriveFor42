@@ -30972,6 +30972,28 @@ function drive.scenario1004d()
             and MDAD.Drive.debugSession(0) == s,
         "(bush-stale) 已回收的樹叢呼叫失敗：只跳過那叢、其他照抵、不關掉（n=" .. tostring(nStale) .. " front="
         .. tostring(fStale) .. " off=" .. tostring(s.bushOff) .. "）")
+    -- (bush-wd) 主迴圈後備隔幀步進（GH#11）：一步跨 loopTk 幀，引擎每幀各施一次阻力＝乘幀數；不乘牆鐘比 loopK（步進幀的
+    --   fdt 是輕幀，loopK 系統性大於幀數，多抵消＝淨前推）。tick 沒傳（loopTk nil）退 1、夾 LOOP_K_MAX、不在後備不乘。
+    --   違規證明：乘 loopK／不乘＝紅。
+    local Dr, T = MDAD.Drive, MDAD.Drive.debugTune()
+    local function cancelWd(on, kk, tk)
+        Dr.wdOn, Dr.loopK, Dr.loopTk = on, kk, tk
+        dveh._speed = 8
+        dveh._plant = { n = 0, obj = {}, mul = {} }
+        s.bushScanMs = 0
+        Dr.bushCancel(s, dveh, nowMs)
+        Dr.wdOn, Dr.loopK, Dr.loopTk = false, 1, nil
+        local p, got = dveh._plant, {}
+        for i = 1, p.n do got[p.obj[i]] = p.mul[i] end
+        return got[side], got[front]
+    end
+    local sW, fW = cancelWd(true, 3.5, 2)
+    local sNil, sBig, sOff = cancelWd(true, 3.5, nil), cancelWd(true, 9, 9), cancelWd(false, 3.5, 2)
+    local function near(a, b) return a ~= nil and math.abs(a - b) < 1e-12 end
+    checkTrue(near(sW, -0.05) and near(fW, -0.05) and near(sNil, -0.025) and near(sBig, -0.025 * T.LOOP_K_MAX)
+            and near(sOff, -0.025),
+        "(bush-wd) 後備跨 2 幀（loopK 3.5）：每叢抵消 ×2；沒 tick 退 1、夾 LOOP_K_MAX、不在後備不乘（w=" .. tostring(sW)
+        .. " nil=" .. tostring(sNil) .. " big=" .. tostring(sBig) .. " off=" .. tostring(sOff) .. "）")
     -- (bush-fail)
     dveh._offroad, s.physicalOffroad = true, true
     -- 這段要 diag 開著才看得到事件：取樣也換成假的（真的 sample 沒有起 telemetry session，會把 s.diag 關掉）
@@ -40512,6 +40534,14 @@ function drive.scenarioLoopWatchdog()
     checkEq(reg, 1, "(loop-wd) Driver 註冊一個 OnTick 看門狗")
     Dr.summonReset() -- 前面召喚情境留下的進行中召喚（summonN=1）也算工作：先清掉才驗得到閒置
     installNavApi(2) -- armDrive 的路線是 v2 形狀（召喚情境留下 v13）
+    Dr.wdHinted = nil -- 前面情境只發 OnTick 不發 OnPlayerUpdate 時會閂上並提示過：這裡從新的遊戲 session 驗
+    -- 接手提示只走白字（HaloTextHelper.addText）：直接數那個入口（armDrive 會清 halos，不能數清單）
+    local hintText, hintN, haloAdd = getText("UI_MinidoracatAutoDrive_LoopFallbackHint"), 0, HaloTextHelper.addText
+    HaloTextHelper.addText = function(p, text)
+        if text == hintText then hintN = hintN + 1 end
+        return haloAdd(p, text)
+    end
+    local function hints() return hintN end
     local tk = 0
     local function wd(ms, step)
         nowMs = nowMs + ms
@@ -40552,6 +40582,7 @@ function drive.scenarioLoopWatchdog()
     clearList(drive.logs)
     local fr = wd(1)
     checkTrue(Dr.wdOn and fr == 1 and st.stepWallMs == nowMs, "(threshold) 第 6 個 OnTick、滿 200ms：改由 OnTick 步進，當幀就跟線一步")
+    checkEq(hints(), 1, "(hint) 第一次接手：白字提示一次")
     local n, ev = 0, nil
     for i = 1, #events do
         if events[i].name == "tickdrive" then n, ev = n + 1, events[i].a end
@@ -40599,11 +40630,19 @@ function drive.scenarioLoopWatchdog()
     checkEq(k(10), 1, "(comp) 步距比一幀短：1")
     checkEq(k(T.LOOP_GAP_MAX_MS + 1), 1, "(comp) 超過 LOOP_GAP_MAX_MS＝卡頓恢復：1")
     checkEq(k(0), 1, "(comp) 同一毫秒：1")
-    checkEq(k(200), T.LOOP_K_MAX, "(comp) 夾在 LOOP_K_MAX")
+    checkNear(k(200), 3.0 / 0.8, 1e-6, "(comp) 60 FPS 步距 200ms：先碰到 MULT_MAX/0.8＝3.75")
+    drive.frameMs(1000 / 120)
+    checkEq(k(200), T.LOOP_K_MAX, "(comp) 120 FPS 步距 200ms：夾在 LOOP_K_MAX")
     drive.frameMs(250 / 3)
     checkEq(k(16), 1, "(comp) 引擎幀時已 83ms：16ms 步距不補")
     drive.frameMs(1000 / 60)
     checkEq(k(24, 1), 1, "(comp) OnTick 每幀都來（tick 差 1）：牆鐘 24ms 也不補")
+    -- (cap) 低幀率又隔幀：六處施力乘完 loopK 還會被 MULT_MAX（3.0）夾，k 先夾到 MULT_MAX/getMultiplier()，lgr 照實報少補
+    drive.frameMs(100 / 3) -- 30 FPS：getMultiplier 1.6
+    local w1, s1 = Dr.loopWall, Dr.loopSim
+    checkNear(k(100), 3.0 / 1.6, 1e-6, "(cap) 30 FPS、步距 100ms：loopK 夾到 MULT_MAX/1.6＝1.875（不是 3）")
+    checkNear((Dr.loopWall - w1) / (Dr.loopSim - s1), 1.6, 1e-6, "(cap) lgr 增量 1.6＝照實報少補")
+    drive.frameMs(1000 / 60)
     MDADFollower.control = fc
     local w0, s0 = Dr.loopWall, Dr.loopSim
     for _ = 1, 10 do wd(50, 3) end
@@ -40641,10 +40680,32 @@ function drive.scenarioLoopWatchdog()
     Dr.summonN = 1
     for _ = 1, 7 do wd(50) end
     checkTrue(Dr.wdOn and sumCalls >= 1, "(summon) 只有召喚時 OnPlayerUpdate 停擺也接手（summonTick " .. sumCalls .. " 次）")
+    checkEq(hints(), 1, "(hint) 同一個遊戲 session 第二次接手不再提示")
     Dr.summonN, Dr.summonTick = sumN, realSum
     wd(17)
     checkFalse(Dr.wdOn, "(summon) 召喚結束後解除")
+    -- (menu) 回主選單：後備狀態與接手提示旗標歸零（新局第一個 OnPlayerUpdate 不會被當成後備中略過）
+    Dr.wdOn, Dr.wdMiss, Dr.loopK, Dr.loopTk, Dr.opuSeen = true, 7, 2.5, 3, true
+    fire("OnMainMenuEnter")
+    checkTrue(not Dr.wdOn and Dr.wdMiss == 0 and Dr.loopK == 1 and Dr.loopTk == nil and Dr.opuSeen == false
+            and Dr.wdHinted == nil, "(menu) 回主選單：wdOn／wdMiss／loopK／loopTk／opuSeen／提示旗標歸零")
+    -- (hint) 新的遊戲 session 再接手：再提示一次；本機玩家全死：不提示（單人死亡後的收尾是原版行為）
+    Dr.summonTick, Dr.summonN = function() end, 1
+    dp._dead = true
+    for _ = 1, 7 do wd(50) end
+    local deadOn, deadHint, deadN = Dr.wdOn, Dr.wdHinted, hints()
+    Dr.summonN = 0
+    wd(17)
+    dp._dead = false
+    Dr.summonN = 1
+    for _ = 1, 7 do wd(50) end
+    local againN = hints()
+    Dr.summonN, Dr.summonTick = sumN, realSum
+    wd(17)
+    checkTrue(deadOn and deadHint == nil and deadN == 1, "(hint) 本機玩家全死時接手不提示（hints=" .. deadN .. "）")
+    checkEq(againN, 2, "(hint) 回主選單後的新遊戲 session 接手再提示一次")
     MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.shouldSample = oldEvent, oldSample, oldShould
+    HaloTextHelper.addText = haloAdd
     drive.frameMs(wasMs)
     SandboxVars = oldSand
 end

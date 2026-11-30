@@ -246,6 +246,7 @@
     "UI_MinidoracatAutoDrive_ManualResume": "手動介入後",
     "UI_MinidoracatAutoDrive_ManualResume_tooltip": "自動駕駛中你一碰方向盤、油門或煞車，就會立刻把控制權交還給你。預設「不自動恢復」：介入即關閉自動駕駛，要再開得重新啟動（導航目標保留）。選秒數則進入待命：放手連續這麼久沒再操作，就自動接手繼續開（HUD 狀態列會倒數，接手時有提示）。",
     "UI_MinidoracatAutoDrive_ManualResumeHint": "小提示：在 MOD 選項把「手動介入後」設成秒數，放手後自動駕駛就會自己接手。",
+    "UI_MinidoracatAutoDrive_LoopFallbackHint": "這台伺服器有 MOD 擋住了玩家更新事件，自動駕駛改用備援模式運作。",
     "UI_MinidoracatAutoDrive_ManualResumeOff": "不自動恢復（介入即關閉）",
     "UI_MinidoracatAutoDrive_ManualResume2": "放手 2 秒後恢復",
     "UI_MinidoracatAutoDrive_ManualResume3": "放手 3 秒後恢復",

@@ -44,13 +44,15 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1130b"
+Drive.REV = "1201a"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
 Drive.summonN = 0
 -- 主迴圈後備（Drive.watchdog，1130b，GH#11）：opuSeen＝上一個 OnTick 之後 OnPlayerUpdate 來過；wdOn＝改由 OnTick
--- 步進（閂到所有工作結束，兩個來源不混）；loopK＝後備中這一步涵蓋的真實時間 ÷ 引擎幀時（施力與時間步乘它；正常路徑恆 1）
+-- 步進（閂到所有工作結束，兩個來源不混）；loopK＝後備中這一步涵蓋的真實時間 ÷ 引擎幀時（施力與時間步乘它；正常路徑恆 1）；
+-- loopTk＝這一步跨過的幀數（引擎每幀各施一次、不乘 dt 的效果照抄時乘它，例：Drive.bushCancel；正常路徑 nil）；
+-- wdHinted＝這個遊戲 session 已提示過玩家改走後備（Drive.wdHint，回主選單才清）
 Drive.opuSeen, Drive.wdOn, Drive.wdMiss, Drive.wdSince, Drive.wdOpuN = false, false, 0, 0, 0
 Drive.loopK, Drive.loopWall, Drive.loopSim = 1, 0, 0
 
@@ -7599,6 +7601,10 @@ function Drive.bushCancel(s, vehicle, now)
         s.bushN = ok and finite(n) and n or 0
     end
     if s.bushN <= 0 then return end
+    -- 主迴圈後備隔幀步進（Drive.watchdog）：引擎每幀各施一次阻力、不乘 dt，這一步要抵消的是跨過的幀數 loopTk，不是牆鐘比
+    -- loopK——步進那一幀量到的 fdt 是前一個沒步進的輕幀，loopK 系統性大於幀數，多抵消＝和車速成正比的淨前推（見上方哈雷）。
+    local nf = Drive.wdOn and Drive.loopTk or 1
+    if nf < 1 then nf = 1 elseif nf > TUNE.LOOP_K_MAX then nf = TUNE.LOOP_K_MAX end
     local fwd = BaseVehicle.allocVector3f()
     vehicle:getForwardVector(fwd)
     local fx, fy = fwd:x(), fwd:z()
@@ -7640,7 +7646,7 @@ function Drive.bushCancel(s, vehicle, now)
                 local side = px + comX < sideLo or px + comX > sideHi
                 local mul = (side or spd < 10) and 0.025 or 0.1
                 local obj = s.bushObj[i]
-                if pcall(vehicle.applyImpulseFromHitPlant, vehicle, obj, -mul) then
+                if pcall(vehicle.applyImpulseFromHitPlant, vehicle, obj, -mul * nf) then
                     n = n + 1
                 else
                     -- 候選抓到後才被砍掉、物件已回收（格是 nil，IsoObject reset）：引擎同樣不對它施力，下一幀重抓；
@@ -20525,11 +20531,36 @@ function Drive.loopMeasure(tick)
     if gap > 0 and gap <= TUNE.LOOP_GAP_MAX_MS and fdt > 0 then
         if tk ~= 1 then
             k = gap / fdt
+            -- 六處施力乘完 loopK 還會被 MULT_MAX 夾（掉幀尖峰保護，不放寬：少補比多補安全）：k 先夾到同一上限，loopSim
+            -- 才照實記，lgr 會報出少補（30 FPS 隔 3 幀約只補到 62%）
+            local m = getGameTime():getMultiplier() -- loopk-ok: 這裡算的就是 loopK 的上限
+            if m > 0 and k * m > MULT_MAX then k = MULT_MAX / m end
             if k < 1 then k = 1 elseif k > TUNE.LOOP_K_MAX then k = TUNE.LOOP_K_MAX end
         end
         Drive.loopWall, Drive.loopSim = Drive.loopWall + gap, Drive.loopSim + fdt * k
     end
     Drive.loopK = k
+end
+
+-- 後備狀態歸零：閒置分支（工作全部結束）與回主選單共用。回主選單另清 opuSeen 與接手提示旗標（提示每個遊戲 session 一次）
+function Drive.wdReset(menu)
+    Drive.wdMiss, Drive.wdOn, Drive.loopK, Drive.wdAt, Drive.wdTick, Drive.loopTk = 0, false, 1, nil, nil, nil
+    if menu then Drive.opuSeen, Drive.wdHinted = false, nil end
+end
+
+-- 接手提示（GH#11，使用者 2026-12-01 裁定）：白字＋Toast，每個遊戲 session 一次（閂鎖每趟結束就解除，不然每趟都跳）。
+-- 本機玩家全死時不提示：單人死亡後殘留工作被接手是原版行為（IsoPlayer.java:2175），不是環境故障。
+function Drive.wdHint()
+    for pn = 0, 3 do
+        local p = getSpecificPlayer(pn)
+        if p and not p:isDead() then
+            Drive.wdHinted = true
+            local text = getText("UI_MinidoracatAutoDrive_LoopFallbackHint")
+            HaloTextHelper.addText(p, text)
+            if MDADDiagnostics and MDADDiagnostics.toast then MDADDiagnostics.toast(text, "info") end
+            return
+        end
+    end
 end
 
 -- OnTick 看門狗（GH#11）：有伺服器的 MOD 組合讓本機玩家的 OnPlayerUpdate 完全不派發（OnTick 照常），主迴圈因此
@@ -20541,9 +20572,7 @@ end
 -- shortcut: opuSeen 不分玩家，分屏時只有其中一人的 OnPlayerUpdate 停擺不會接手；有回報再改成每玩家一格。
 function Drive.watchdog(tick)
     if sessionCount == 0 and prepCount == 0 and Drive.relookN == 0 and Drive.summonN == 0 then
-        if Drive.wdMiss ~= 0 then
-            Drive.wdMiss, Drive.wdOn, Drive.loopK, Drive.wdAt, Drive.wdTick, Drive.loopTk = 0, false, 1, nil, nil, nil
-        end
+        if Drive.wdMiss ~= 0 then Drive.wdReset(false) end
         return
     end
     if not Drive.wdOn then
@@ -20571,6 +20600,7 @@ function Drive.watchdog(tick)
         for pn = 0, 3 do
             if sessions[pn] then Drive.wdEvent(sessions[pn], pn) end
         end
+        if not Drive.wdHinted then Drive.wdHint() end
     end
     Drive.loopMeasure(tick)
     for pn = 0, 3 do
@@ -20609,6 +20639,7 @@ local function onMainMenuEnter()
         end
     end
     Drive.summonReset()
+    Drive.wdReset(true)
 end
 Events.OnMainMenuEnter.Add(onMainMenuEnter)
 

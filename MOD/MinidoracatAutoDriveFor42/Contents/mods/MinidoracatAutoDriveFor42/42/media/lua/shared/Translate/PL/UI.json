@@ -246,6 +246,7 @@
     "UI_MinidoracatAutoDrive_ManualResume": "Po ręcznym sterowaniu",
     "UI_MinidoracatAutoDrive_ManualResume_tooltip": "Dotknięcie kierownicy, gazu lub hamulca przy włączonym autopilocie od razu oddaje ci sterowanie. Domyślnie „Nie wznawiaj”: każde ręczne sterowanie wyłącza autopilota; uruchom go ponownie, aby jechać dalej (cel nawigacji zostaje zachowany). Wybierz opóźnienie, aby zamiast tego czekał w gotowości: gdy nie dotykasz sterowania przez ten czas, autopilot znowu przejmuje jazdę (status w HUD odlicza czas, a przy wznowieniu dostajesz komunikat).",
     "UI_MinidoracatAutoDrive_ManualResumeHint": "Wskazówka: wybierz opóźnienie w „Po ręcznym sterowaniu” w opcjach moda, a autopilot znowu przejmie jazdę, gdy puścisz sterowanie.",
+    "UI_MinidoracatAutoDrive_LoopFallbackHint": "Mod na tym serwerze blokuje zdarzenie aktualizacji gracza; Autopilot działa w trybie zapasowym.",
     "UI_MinidoracatAutoDrive_ManualResumeOff": "Nie wznawiaj (sterowanie go wyłącza)",
     "UI_MinidoracatAutoDrive_ManualResume2": "Wznów 2 s po puszczeniu",
     "UI_MinidoracatAutoDrive_ManualResume3": "Wznów 3 s po puszczeniu",

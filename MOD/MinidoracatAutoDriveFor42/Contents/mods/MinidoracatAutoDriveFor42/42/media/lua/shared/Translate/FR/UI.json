@@ -246,6 +246,7 @@
     "UI_MinidoracatAutoDrive_ManualResume": "Après une action manuelle",
     "UI_MinidoracatAutoDrive_ManualResume_tooltip": "Toucher la direction, l'accélérateur ou le frein pendant la conduite auto vous rend immédiatement la main. Par défaut « Ne pas reprendre » : toute action manuelle désactive la conduite auto ; relancez-la pour continuer (la destination est conservée). Choisissez plutôt un délai pour la mettre en attente : dès que vous lâchez les commandes pendant ce temps, la conduite auto reprend le contrôle (l'état du HUD affiche un compte à rebours et un message vous prévient à la reprise).",
     "UI_MinidoracatAutoDrive_ManualResumeHint": "Astuce : choisissez un délai pour « Après une action manuelle » dans les options du mod ; la conduite auto reprendra le contrôle dès que vous lâcherez les commandes.",
+    "UI_MinidoracatAutoDrive_LoopFallbackHint": "Un mod de ce serveur bloque l'événement de mise à jour du joueur ; la conduite auto passe en mode de secours.",
     "UI_MinidoracatAutoDrive_ManualResumeOff": "Ne pas reprendre (l'action la désactive)",
     "UI_MinidoracatAutoDrive_ManualResume2": "Reprendre 2 s après avoir lâché",
     "UI_MinidoracatAutoDrive_ManualResume3": "Reprendre 3 s après avoir lâché",

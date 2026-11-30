@@ -246,6 +246,7 @@
     "UI_MinidoracatAutoDrive_ManualResume": "手動介入後",
     "UI_MinidoracatAutoDrive_ManualResume_tooltip": "オートドライブ中にハンドル・アクセル・ブレーキを操作すると、すぐに操作権をお返しします。既定の「再開しない」では、手動介入した時点でオートドライブを停止します（目的地は保持され、再度開始すれば続行できます）。秒数を選ぶと待機モードになり、操作から手を離してその秒数が経つと自動で運転を引き継ぎます（HUD の状態欄でカウントダウンし、再開時に通知します）。",
     "UI_MinidoracatAutoDrive_ManualResumeHint": "ヒント：MOD 設定の「手動介入後」で秒数を選ぶと、手を離したあと自動で運転を引き継ぎます。",
+    "UI_MinidoracatAutoDrive_LoopFallbackHint": "このサーバーの MOD がプレイヤー更新イベントを止めているため、オートドライブは予備モードで動作します。",
     "UI_MinidoracatAutoDrive_ManualResumeOff": "再開しない（介入で停止）",
     "UI_MinidoracatAutoDrive_ManualResume2": "手を離して 2 秒後に再開",
     "UI_MinidoracatAutoDrive_ManualResume3": "手を離して 3 秒後に再開",
