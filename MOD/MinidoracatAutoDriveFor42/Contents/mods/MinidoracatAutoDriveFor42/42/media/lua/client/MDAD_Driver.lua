@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1202a"
+Drive.REV = "1202b"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -7696,13 +7696,22 @@ function Drive.bushCancel(s, vehicle, now)
 end
 
 -- 建表幀的樹叢抵消（1202a；onPlayerUpdate build 分支還沒建完的幀）：正式呼叫點排在讓位與傾斜停輸出之後，建表幀在它們之前就
--- return，這裡照同樣的規則先擋——玩家按著鍵（召喚除外，同讓位）、傾斜停輸出中或這幀已斜＝不施；只讀不寫，讓位／傾斜的狀態轉移
--- 留給建完後的正式路徑。換路線（cutover）先把 physicalOffroad 清成 false、建完後的跟線幀才重讀（updateReturnSnapshot）：建表幀
--- 改看引擎當下的 isDoingOffroad，呼叫完還原，不動 cutover 給跟線的初值。
+-- return，這裡照同樣的條件先擋——玩家按鍵（召喚除外，同讓位）、傾斜停輸出中或這幀已斜。擋過一次，這次建表剩下的幀都不施
+-- （s.bushBuildHold，建完或換路線清）：鍵放開、車身回正不等於正式路徑的讓位、300 ms 回正已走完（AstraOpt 審查）。
 function Drive.buildBushCancel(s, vehicle, now)
-    if (not s.summon and manualInput(vehicle)) or s.tiltSince ~= nil then return end
+    if s.bushBuildHold then return end
     local up = jget(vehicle, "getUpVectorDot")
-    if finite(up) and up < TUNE.TILT_HOLD_DOT then return end
+    if (not s.summon and manualInput(vehicle)) or s.tiltSince ~= nil or (finite(up) and up < TUNE.TILT_HOLD_DOT) then
+        s.bushBuildHold = true
+        return
+    end
+    Drive.bushCancelLive(s, vehicle, now)
+end
+
+-- physicalOffroad 沒有新值可讀時的樹叢抵消（1202a）：建表幀不跑 stepFollow、不更新它；換路線（cutover）把它清成 false、
+-- 到第一個快照（updateReturnSnapshot）前都是 false（s.offroadStale）。這時改看引擎當下的 isDoingOffroad（快照寫的就是它），
+-- 呼叫完還原，不動 traction、輔助推力等其他讀者看到的值。
+function Drive.bushCancelLive(s, vehicle, now)
     local po = s.physicalOffroad
     if not po then
         local ok, off = pcall(jget, vehicle, "isDoingOffroad")
@@ -10472,10 +10481,10 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
         and c + s.bodyReach or nil
     -- xpr（dodge commit／blocked）：命中的是套了出口檔位、用本檔 pad 會過的點才算（Drive.sweepHit 讀）
     Drive.sweepScratch.xpDiff = exitFrom and padX - pad or nil
-    -- 回線落點 laneBiasAt(exitBase) 只落在 0 與 exitBase 之間（Drive.exitArcRoom 同一個界與容差）：逐點分側時 lf 與 offL
+    -- 回線落點 laneBiasAt(exitBase) 只落在 0 與 exitBase 之間（Drive.laneBiasBand）：逐點分側時 lf 與 offL
     -- 都在界外就定得了側，不必查 laneBiasAt（1202a 剪枝，結果逐值不變）
-    local xbLo = exitFrom and (exitBase < 0 and exitBase or 0) - 1e-6 * (1 + (exitBase < 0 and -exitBase or exitBase))
-    local xbHi = exitFrom and (exitBase > 0 and exitBase or 0) + 1e-6 * (1 + (exitBase < 0 and -exitBase or exitBase))
+    local xbLo, xbHi
+    if exitFrom then xbLo, xbHi = Drive.laneBiasBand(exitBase) end
     -- 橫向同理（1006，E2E 1006xe fencepass）：一般帶以行駛線為心掃，Corridor.plan 卻以 nav 線對稱出候選——車靠右時遠側
     -- 那條帶沒掃過、被當成淨空，承諾貼邊線穿過整排籬笆。候選（含停留、出口加長）掃過的車身＋pad 要在完成快照的帶內；
     -- 拒收當建線失敗（相位 3、錨在 b），候選鏈照常換縫，全滅時 replan 讓下一輪換帶心補掃（nav 線或中點，Drive.bandNavRequest）。
@@ -11240,7 +11249,7 @@ local function updateReturnSnapshot(s, vehicle, playerNum, latSigned)
     local sen = s.sensor
     if s.rain ~= sen.rain then s.rain = sen.rain end
     local okOff, physical = pcall(jget, vehicle, "isDoingOffroad")
-    s.physicalOffroad = okOff and physical == true
+    s.physicalOffroad, s.offroadStale = okOff and physical == true, nil
     local actual = sen.actualSurfaceId or 0
     local mismatch = s.navVersion >= 4
         and s.currentSurfaceId == MDADFollower.SURFACE_PAVED
@@ -11926,10 +11935,10 @@ end
 -- 回縮後的 room（原樣＝不限），收到時記 s.exitArcKra／Cap／X／Y。拖車、沒有感測或剖面＝原樣。Drive.extendDodgeExit 夾加長、
 -- shapeProfile 夾承諾時的出口（後者有地板 EXIT_ARC_MIN_FRAC）；兩處同一個閘，承諾時夾短的出口不會被加長拉回去。
 -- 剪枝（1202a，正式服 1128a 起寬帶判堵失敗路徑每個候選全掃 hardN、玩家基地 blocked wms p90 73→138 ms；結果逐值不變）：
--- ①回線落點 base＝laneBiasAt(baseL) 只落在 0 與 baseL 之間：clampLane 只往 0 夾、混合因子 ≤1，浮點下每個因子最多超出幾個 ulp、
--- 前後各最多 32 個 run，|base| ≤ |baseL|·(1＋1e-13)，落在相對容差 1e-6·(1＋|baseL|) 的界裡；offL 不在
--- 這個界的 +l 側＝沒有點過得了 offL > base。②沒有左彎弧就沒有 alat（Drive.exitArcWindow），點不在弧窗內同理；弧窗上界照
--- arcOutBudget 原式比 ss[i+1] > hs − back（移項成 hs < ss[i+1]＋back 在 ulp 上不等價）。③每點先用界判 l 的條件，過了才查 laneBiasAt。
+-- ①回線落點 base＝laneBiasAt(baseL) 只落在 0 與 baseL 之間（Drive.laneBiasBand）；offL 不在這個界的 +l 側＝沒有點過得了
+-- offL > base。②沒有左彎弧就沒有 alat（Drive.exitArcWindow），點不在弧窗內同理；弧窗上界照 arcOutBudget 原式比
+-- ss[i+1] > hs − back（移項成 hs < ss[i+1]＋back 在 ulp 上不等價）。③每點先用界判 l 的條件，過了才查 laneBiasAt。
+-- 逐值不變的前提：ready 剖面（ss 有限、遞增）、公尺級輸入（|值| < 1e300）；損壞剖面與溢位不在保證內（AstraOpt 邊界反例）。
 function Drive.exitArcRoom(s, c, room, offL, baseL)
     local sen, prof, vp = s.sensor, s.profile, s.vehicleProfile
     if s.tow ~= nil or type(sen) ~= "table" or not sen.ready or type(sen.hardS) ~= "table" or type(prof) ~= "table"
@@ -11937,7 +11946,7 @@ function Drive.exitArcRoom(s, c, room, offL, baseL)
             or room <= 0 or not finite(offL) or not finite(baseL) or not finite(s.lastSNow) then
         return room
     end
-    local lo = (baseL < 0 and baseL or 0) - 1e-6 * (1 + (baseL < 0 and -baseL or baseL))
+    local lo = Drive.laneBiasBand(baseL)
     if offL <= lo then return room end
     local vcap = finite(s.gearCap) and s.gearCap > 0 and s.gearCap / 3.6 or nil
     local near, out, back = s.lastSNow + TUNE.KEEP_RIGHT_LOOK_M, room, TUNE.KEEP_RIGHT_RAMP_BACK_M
@@ -11973,6 +11982,14 @@ function Drive.exitArcRoom(s, c, room, offL, baseL)
         end
     end
     return out
+end
+
+-- laneBiasAt(prof, b, …) 落點的界（1202a 剪枝，Drive.exitArcRoom 與 sweepLine 出口分側共用）：clampLane 只往 0 夾、混合因子 ≤1，
+-- 浮點下每個因子最多超出幾個 ulp、前後各最多 32 個 run，|落點| ≤ |b|·(1＋1e-13)；界放相對容差 1e-6·(1＋|b|)
+-- （固定 1e-6 在 |b| 大時蓋不住捨入，AstraOpt／AgyOpt 反例 b＝2^52＋5）。回 lo, hi。
+function Drive.laneBiasBand(b)
+    local m = 1e-6 * (1 + (b < 0 and -b or b))
+    return (b < 0 and b or 0) - m, (b > 0 and b or 0) + m
 end
 
 -- Drive.exitArcRoom 的左彎弧窗：(c, c＋room) 內的點要有 alat，Drive.arcOutBudget 從點的段 j 往回、ss[i+1] ＞ hs − RAMP_BACK_M
@@ -20277,7 +20294,7 @@ local function onPlayerUpdate(player, viaTick)
             s.blockedNotified = false
             endReturn(s)
             s.surfaceMismatch, s.surfaceMismatchRounds = false, 0
-            s.physicalOffroad = false
+            s.physicalOffroad, s.offroadStale, s.bushBuildHold = false, true, nil -- 樹叢抵消到第一個快照前看引擎（Drive.bushCancelLive）
             s.tractionOffroad, s.offroadFlipSince = false, 0
             s.currentSurfaceId = profile.segSurface[1]
             s.currentSegWidth = profile.segWidth[1]
@@ -20424,11 +20441,12 @@ local function onPlayerUpdate(player, viaTick)
         s.fstate.prevHeading = nil
         -- 建表期間引擎照樣每幀施樹叢阻力（1202a，正式服 1130a P78：繞行壓進路外樹叢、換材質重建剖面 138 ms，35.1→19.6 km/h）：
         -- 還沒建完的幀照抵消（Drive.buildBushCancel：讓位、傾斜的擋法同正式路徑）。建完那一幀不在這裡叫——同一幀會往下走到正式的
-        -- Drive.bushCancel，兩處都叫＝抵消兩次＝淨前推。
+        -- 抵消呼叫點，兩處都叫＝抵消兩次＝淨前推。
         if not MDADFollower.stepBuild(s.profile, s.buildBudget) then
             Drive.buildBushCancel(s, vehicle, now)
             return
         end
+        s.bushBuildHold = nil
         if s.buildPauseMs ~= nil then
             if s.waitTickMs > 0 then s.waitTickMs = s.waitTickMs + (now - s.buildPauseMs) end
             s.buildPauseMs = nil
@@ -20588,8 +20606,9 @@ local function onPlayerUpdate(player, viaTick)
     -- 主 MOD 分幀改道（Drive.detourWaitTick）：停住的呼叫點這裡重問、還在算就停著（不跑倒車與跟線、不計停等預算）
     if s.detourWait ~= nil and Drive.detourWaitTick(s, vehicle, playerNum, now) then return end
 
-    -- 樹叢阻力抵消（Drive.bushCancel）：跟線、繞行與倒車都要；讓位（玩家自己開）在上面就 return 了
-    Drive.bushCancel(s, vehicle, now)
+    -- 樹叢阻力抵消（Drive.bushCancel）：跟線、繞行與倒車都要；讓位（玩家自己開）在上面就 return 了。換路線後到第一個快照前
+    -- physicalOffroad 還是 cutover 清的 false，改看引擎當下的越野（Drive.bushCancelLive；1202a）
+    if s.offroadStale then Drive.bushCancelLive(s, vehicle, now) else Drive.bushCancel(s, vehicle, now) end
 
     -- Reverse recovery and its settle phase bypass normal follow control. Manual input
     -- already yielded above, so neither path can fight the player.

@@ -30139,7 +30139,7 @@ function drive.scenarioArcShy()
             local last = c - rnd(0, 60)
             local function mk()
                 return { sensor = sen, profile = p, vehicleProfile = { halfW = HW, halfL = 3.0 }, lastSNow = last,
-                    gearCap = gear, keepReach = reach }
+                    gearCap = gear, keepReach = reach, exitArcKra = -701, exitArcCap = -702, exitArcX = -703, exitArcY = -704 }
             end
             local sA, sB = mk(), mk()
             local gotA, gotB = Dr.exitArcRoom(sA, c, room, offL, baseL), refArc(sB, c, room, offL, baseL)
@@ -30168,6 +30168,20 @@ function drive.scenarioArcShy()
         local gotU, refU = Dr.exitArcRoom(uA, 31, 2, 3, 0), refArc(uB, 31, 2, 3, 0)
         checkTrue(e > 32 - tune.KEEP_RIGHT_RAMP_BACK_M and refU < 2 and gotU == refU and uA.exitArcX == 32, string.format(
             "(xa-ulp) 弧窗上界在 ulp 上與 arcOutBudget 同式（剪枝 %.17g、全掃 %.17g）", gotU, refU))
+        -- (xa-releps) 回線落點界用相對容差（Drive.laneBiasBand；AstraOpt 反例 E）：b＝−(2^52＋5) 時 laneBiasAt 捨入成 −(B＋1)，
+        --   固定 1e-6 的界把 offL＝−B 當成在界外、整次不掃（回 room 2），全掃回 1。違規證明：拿掉 (1＋|b|)＝紅。
+        local B = 2 ^ 52 + 5
+        local dE = 12 * (B - 1)
+        local pE = { ready = true, n = 3, s = { 0, dE, dE + 100 }, x = { 0, dE, dE + 100 }, y = { 0, 0, 0 }, segH = { 0, -0.1 },
+            segKind = { ARC, 0 }, filletRadius = { 10, 10, 10 }, v = { 5, 5, 5 }, laneRoomL = { B + 10, 2.1 },
+            laneRoomR = { B + 10, 2.1 } }
+        local senE = { ready = true, hardN = 1, hardS = { 0 }, hardX = { 0 }, hardY = { -B + 1 }, hardR = { 0 }, hardB = { 0 } }
+        local function mkE() return { sensor = senE, profile = pE, vehicleProfile = { halfW = 1, halfL = 3.0 }, lastSNow = 0 } end
+        local eA, eB = mkE(), mkE()
+        local gotE, refE = Dr.exitArcRoom(eA, -1, 2, -B, -B), refArc(eB, -1, 2, -B, -B)
+        local baseE = MDADFollower.laneBiasAt(pE, -B, 1, 0)
+        checkTrue(baseE < -B and refE < 2 and gotE == refE, string.format(
+            "(xa-releps) |b| 大時界照相對容差放寬（落點 %.17g、剪枝 %.17g、全掃 %.17g）", baseE, gotE, refE))
     end
 end
 drive.scenarioArcShy()
@@ -30317,8 +30331,9 @@ function drive.scenario0929p()
         nowMs = nowMs + 300
         driveReset(dveh)
         driveTick(dp, dveh)
-        checkTrue(st.routeGen == rg0 + 1 and st.route == drive.nav.route,
-            "(wide-route) 繞完下一次取路照常 cutover（rg " .. tostring(st.routeGen) .. "）")
+        checkTrue(st.routeGen == rg0 + 1 and st.route == drive.nav.route and st.offroadStale == true,
+            "(wide-route) 繞完下一次取路照常 cutover、樹叢抵消改看引擎到第一個快照（rg " .. tostring(st.routeGen)
+            .. " stale " .. tostring(st.offroadStale) .. "）")
         -- (handoff-route) 1006：交接停住（舊線剛在群前交出、下一群還沒有線）同樣不收同目標偏航重算（正式服 1005h：寬帶
         --   路外爬行 release next-group 後 0.05 秒換線，RETURN 從離線 7.5m 起 hold 到接手）；交接解除照常 cutover。
         --   違規證明：拿掉 holdWideReroute 的 dodgeHandoffHold 條件＝紅。
@@ -31131,10 +31146,11 @@ function drive.scenario1004d()
     -- (bush-build) 1202a（正式服 1130a P78：繞行壓進路外樹叢時換材質重建剖面 138 ms，35.1→19.6 km/h）：建表期間（s.mode build、
     --   分幀重建還沒完）照樣抵消；建完那一幀只抵消一次——同一幀會往下走到正式的 Drive.bushCancel，兩處都叫＝抵消兩次＝淨前推。
     --   違規證明：build 分支不呼叫＝建表幀 0 次紅；呼叫放在 stepBuild 之前＝建完那幀 4 次紅。
-    -- (bush-build-guard) 建表幀照正式路徑的擋法（AstraOpt 審查）：玩家按著煞車（讓位）、車身傾斜（停輸出）＝不施。
-    --   違規證明：拿掉按鍵或傾斜的擋＝紅。
-    -- (bush-build-cut) 換路線（cutover）把 physicalOffroad 清成 false、建完後的跟線幀才重讀：建表幀看引擎當下的 isDoingOffroad
-    --   （車還在樹叢地＝抵消、在鋪面＝不抵消），呼叫完 physicalOffroad 還原成 false。違規證明：不重讀／一律當越野／不還原＝紅。
+    -- (bush-build-guard) 建表幀照正式路徑的擋法（AstraOpt 審查）：玩家按煞車（讓位）、車身傾斜（停輸出）＝不施；擋過一次，
+    --   鍵放開、回正後這次建表剩下的幀也不施（s.bushBuildHold），建完清掉。違規證明：拿掉按鍵或傾斜的擋、不閂住、建完不清＝紅。
+    -- (bush-build-cut) 換路線（cutover）把 physicalOffroad 清成 false、到第一個快照前不更新（s.offroadStale）：建表幀、建完那一幀
+    --   看引擎當下的 isDoingOffroad（樹叢地＝抵消、鋪面＝不抵消），呼叫完 physicalOffroad 還原成 false；快照讀過（stale 清掉）的
+    --   跟線幀照舊只看 physicalOffroad。違規證明：不重讀／一律當越野／不還原／建完那幀不看 stale＝紅。
     do
         local stepBuild0 = MDADFollower.stepBuild
         local function buildFrame(done)
@@ -31154,20 +31170,38 @@ function drive.scenario1004d()
         drive.keys.Brake = true
         local nK = buildFrame(false)
         drive.keys.Brake = key0
+        local nK2 = buildFrame(false)
+        local holdK = s.bushBuildHold
+        local nKD = buildFrame(true)
+        local clrK = s.bushBuildHold
         dveh._up = 0.5
         local nT = buildFrame(false)
         dveh._up = up0
-        checkTrue(nK == 0 and nT == 0 and s.mode == "build" and MDAD.Drive.debugSession(0) == s,
-            "(bush-build-guard) 建表幀按著煞車／車身傾斜＝不施（煞車 n=" .. tostring(nK) .. "、傾斜 n=" .. tostring(nT) .. "）")
-        s.physicalOffroad, dveh._offroad = false, true
+        local nT2 = buildFrame(false)
+        buildFrame(true)
+        checkTrue(nK == 0 and nK2 == 0 and holdK == true and nKD == 2 and clrK == nil and nT == 0 and nT2 == 0
+                and s.bushBuildHold == nil and s.mode == "follow" and MDAD.Drive.debugSession(0) == s,
+            "(bush-build-guard) 建表幀按煞車／傾斜＝不施、放開／回正後這次建表也不施、建完恢復（煞車 " .. tostring(nK) .. "→"
+            .. tostring(nK2) .. "、建完 " .. tostring(nKD) .. "；傾斜 " .. tostring(nT) .. "→" .. tostring(nT2) .. "）")
+        s.physicalOffroad, s.offroadStale, dveh._offroad = false, true, true
         local nC = buildFrame(false)
         local poC = s.physicalOffroad
-        dveh._offroad = false
+        s.physicalOffroad, s.offroadStale = false, true
+        local nCD = buildFrame(true)
+        s.physicalOffroad, s.offroadStale, dveh._offroad = false, true, false
         local nP = buildFrame(false)
-        checkTrue(nC == 2 and poC == false and nP == 0 and s.physicalOffroad == false,
-            "(bush-build-cut) 換路線清掉旗標：建表幀照引擎當下越野抵消、還原旗標（樹叢地 n=" .. tostring(nC) .. "、旗標 "
-            .. tostring(poC) .. "；鋪面 n=" .. tostring(nP) .. "）")
-        dveh._offroad, s.physicalOffroad = off0, po0
+        local poP = s.physicalOffroad
+        s.physicalOffroad, s.offroadStale, dveh._offroad = false, nil, true
+        s.mode = "follow"
+        local nF = frame(8)
+        checkTrue(nC == 2 and poC == false and nCD == 2 and nP == 0 and poP == false and nF == 0,
+            "(bush-build-cut) 換路線清掉旗標：建表幀、建完那幀照引擎當下越野抵消、還原旗標；快照讀過照舊（樹叢地 n=" .. tostring(nC)
+            .. "、建完 " .. tostring(nCD) .. "、旗標 " .. tostring(poC) .. "；鋪面 n=" .. tostring(nP) .. "；已讀快照 n="
+            .. tostring(nF) .. "）")
+        dveh._offroad, s.physicalOffroad, s.offroadStale = off0, po0, true
+        drive.scanRound(true)
+        checkTrue(s.offroadStale == nil and s.physicalOffroad == (off0 == true) and MDAD.Drive.debugSession(0) == s,
+            "(bush-build-cut) 第一個快照讀過 isDoingOffroad 就清掉 stale（stale " .. tostring(s.offroadStale) .. "）")
         buildFrame(true)
     end
     -- (bush-wd) 主迴圈後備隔幀步進（GH#11）：一步跨 loopTk 幀，引擎每幀各施一次阻力＝乘幀數；不乘牆鐘比 loopK（步進幀的
