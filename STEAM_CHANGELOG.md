@@ -1,18 +1,14 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.22.2-0.38.5[/h1]
-[i]2026-12-01[/i]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.22.2-0.38.6[/h1]
+[i]2026-12-02[/i]
 
 [b]English summary[/b]
 [list]
-[*] On some multiplayer servers, AutoDrive no longer gets stuck at "Preparing route" after you press Start, and no longer steers weakly or drives slowly (GitHub #11).
-[*] When a server mod stops the game from telling AutoDrive to take its next step, it now switches to a backup timing by itself and shows a one-time notice. Normal servers and single player are unchanged.
-[*] On those servers, reversing out of a blocked spot no longer stays in place for the whole attempt.
+[*] In places with many obstacles, such as player bases, the game no longer stutters as long when AutoDrive decides it cannot get around something. It still makes the same decision as before.
+[*] When AutoDrive drives through roadside bushes and happens to recalculate or change its route at that moment, the car no longer suddenly loses speed.
 [/list]
 
 [h3]🔧 修正[/h3]
 [list]
-[*] [b]部分多人伺服器上，按下開始後不再一直停在「準備路線」，也不再轉向無力、開不快[/b]（GitHub #11）：有些伺服器裝的 MOD 會讓遊戲不再按時通知自駕「該做下一步了」，自駕原本只靠這個通知前進。
-[list]
-[*] 現在自駕發現這個通知沒來，會自動改用另一個時機繼續開，並在頭上與右上角提示一次（每次進遊戲最多一次）；若那個時機也被拉長，推力會按實際經過的時間補足。一般伺服器與單人照舊，不受影響。
-[*] 在這種伺服器上，車子停住一會兒後要倒車脫困時，不再偶爾原地不動、整段倒車沒退半步。
-[/list]
+[*] [b]在障礙物很多的地方（例如玩家基地）找不到路繞過時，畫面不再頓那麼久[/b]：0.38.3 起，自駕判斷「這裡繞不過去」時，每次要多花不少時間計算，畫面會短暫卡一下。現在同樣的判斷算得比較快，判斷的結果和以前完全一樣。
+[*] [b]車子壓在路外樹叢裡時，自駕重新計算路線的那一小段不再突然掉速[/b]：繞行壓進路外樹叢時，若自駕剛好在換路線或重新計算這段路，原本那一瞬間不會抵消樹叢的阻力，車速會掉一截（實際紀錄從約 35 km/h 掉到 20 km/h）。現在這段時間照樣抵消；玩家按住按鍵或車身傾斜時，照舊不出力。
 [/list]
