@@ -31203,6 +31203,45 @@ function drive.scenario1004d()
         checkTrue(s.offroadStale == nil and s.physicalOffroad == (off0 == true) and MDAD.Drive.debugSession(0) == s,
             "(bush-build-cut) 第一個快照讀過 isDoingOffroad 就清掉 stale（stale " .. tostring(s.offroadStale) .. "）")
         buildFrame(true)
+        -- (bush-build-reroute) AstraOpt 複審 P2：建表中按過鍵（閂住）→放開→換路線，新剖面也還沒建完：cutover 不清閂鎖，
+        --   換路線那一幀（同幀就進建表分支）與之後的建表幀都不施，真正建完才恢復。違規證明：cutover 無條件清閂鎖＝紅。
+        drive.keys.Brake = true
+        local nR0 = buildFrame(false)
+        drive.keys.Brake = key0
+        local rgR = s.routeGen
+        drive.nav.route = newRoute(40, 0, 0, 4, 0)
+        nowMs = nowMs + 300
+        local nR1 = buildFrame(false)
+        local rgR1, holdR = s.routeGen, s.bushBuildHold
+        local nR2 = buildFrame(false)
+        local nRB, nRD = 0, nil -- 新剖面真的建：stepBuild 謊報建完＝拿沒建好的剖面跟線、交還
+        for _ = 1, 400 do
+            local n = frame(8)
+            if s.mode ~= "build" then nRD = n break end
+            nRB = nRB + n
+        end
+        checkTrue(nR0 == 0 and rgR1 == rgR + 1 and holdR == true and nR1 == 0 and nR2 == 0 and nRB == 0 and nRD == 2
+                and s.bushBuildHold == nil and s.mode == "follow" and MDAD.Drive.debugSession(0) == s,
+            "(bush-build-reroute) 建表中按過鍵後換路線（新剖面也沒建完）：閂鎖留著、換線那幀與之後建表幀都不施、建完恢復（rg "
+            .. tostring(rgR) .. "→" .. tostring(rgR1) .. " 換線幀 " .. tostring(nR1) .. "、之後 " .. tostring(nR2) .. "+"
+            .. tostring(nRB) .. "、建完 " .. tostring(nRD) .. " mode " .. tostring(s.mode) .. "）")
+        -- (bush-nosensor-cut) AstraOpt 複審 P3：沒有感知（s.sensor false＝純跟線）就沒有快照會清 offroadStale，本來也不抵消
+        --   樹叢：cutover 不設，免得之後每幀白問引擎。違規證明：cutover 一律設 stale＝紅。
+        local sens0, rgN = s.sensor, s.routeGen
+        s.sensor = false
+        drive.nav.route = newRoute(40, 0, 0, 4, 0)
+        nowMs = nowMs + 300
+        frame(8)
+        local rgN1, staleN = s.routeGen, s.offroadStale
+        s.sensor = sens0
+        for _ = 1, 400 do
+            frame(8)
+            if s.mode ~= "build" then break end
+        end
+        checkTrue(rgN1 == rgN + 1 and staleN == nil and s.mode == "follow" and MDAD.Drive.debugSession(0) == s,
+            "(bush-nosensor-cut) 沒有感知時換路線不設 offroadStale（rg " .. tostring(rgN) .. "→" .. tostring(rgN1) .. " stale "
+            .. tostring(staleN) .. "）")
+        s.physicalOffroad, s.offroadStale = true, nil -- 換線清的旗標還原成快照讀過的樣子，給下面的直呼案
     end
     -- (bush-wd) 主迴圈後備隔幀步進（GH#11）：一步跨 loopTk 幀，引擎每幀各施一次阻力＝乘幀數；不乘牆鐘比 loopK（步進幀的
     --   fdt 是輕幀，loopK 系統性大於幀數，多抵消＝淨前推）。tick 沒傳（loopTk nil）退 1、夾 LOOP_K_MAX、不在後備不乘。

@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1202b"
+Drive.REV = "1202c"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -20294,7 +20294,10 @@ local function onPlayerUpdate(player, viaTick)
             s.blockedNotified = false
             endReturn(s)
             s.surfaceMismatch, s.surfaceMismatchRounds = false, 0
-            s.physicalOffroad, s.offroadStale, s.bushBuildHold = false, true, nil -- 樹叢抵消到第一個快照前看引擎（Drive.bushCancelLive）
+            -- 樹叢抵消到第一個快照前看引擎（Drive.bushCancelLive；沒有感知就沒有快照、本來也不抵消）；
+            -- 建表中換路線＝同一段連續建表，閂鎖留到真正建完
+            s.physicalOffroad, s.offroadStale = false, s.sensor and true or nil
+            if oldMode ~= "build" then s.bushBuildHold = nil end
             s.tractionOffroad, s.offroadFlipSince = false, 0
             s.currentSurfaceId = profile.segSurface[1]
             s.currentSegWidth = profile.segWidth[1]
