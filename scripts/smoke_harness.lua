@@ -14770,6 +14770,61 @@ function drive.scenarioP33Exit()
             "(pa-keep) 原形狀也要降檔：換回夾短那條（%s／%s、出口 %.2f→%.2f、shapeArc %s、mode %s、線尾 %.2f＝d＋1 %.2f）",
             tostring(okK), tostring(vK), d0K - c0K, dK - cK, tostring(arcK), tostring(modeK), endK, dK + 1))
     end
+    -- (xp-prune) 1202a：出口檔位逐點分側先用回線落點的界判側（laneBiasAt 只落在 0 與回線 lane 之間）、段號只在出口段的段窗內
+    --   二分，結果與全查（segIndexAt＋hardFace＋laneBiasAt）逐點相同。出口段兩側每 2 m 一根細桿（路線每 4 m 一段＝段窗跨多段），
+    --   回線 lane ±1.5／±0.8／0、offL ±4.5／±0.5，每次掃完比 Drive.sweepScratch.xp；第二輪剖面的路面餘裕逐段分五級（0～1.4，
+    --   回線落點逐段不同、段號錯了 base 就跟著錯），硬點橫向散到 −1.6～1.6（路線沿 +x、橫向＝hardY；落在回線落點的界內才要查 base）。
+    --   違規證明（temp/vp_1202a.py）：界改成只看 exitBase（不含 0）＝紅；段窗上限改用 segIndexAt(c)＝紅。
+    do
+        drive.fillWorld(-10, 120, -8, 8)
+        for k = 0, 19 do drive.putPost(22 + k * 2, k % 7 - 3) end
+        driveReset(dveh)
+        drive.scanRound()
+        local sen, prof, xp = s.sensor, s.profile, Dr.sweepScratch.xp
+        local lb0, exitNb = s.fstate.laneBias, s.sweepBase + 0.5
+        local bad, ran, hits, misses, clampN = 0, 0, 0, 0, 0
+        local kin0 = Dr.kinProof -- 主掃過了會再跑一次運動學掃掠（不帶出口檔位）、覆寫 xp：這裡只驗主掃的分側
+        Dr.kinProof = function() return false, 0 end
+        local room0 = { prof.laneRoomR, prof.laneRoomL, prof.laneRunStart, prof.laneRunEnd }
+        for pass = 1, 2 do
+            if pass == 2 then
+                prof.laneRoomR, prof.laneRoomL, prof.laneRunStart, prof.laneRunEnd = {}, {}, {}, {}
+                for k = 1, prof.n - 1 do
+                    local r = MDADFollower.LANE_BIAS_KEEP + k % 5 * 0.35
+                    prof.laneRoomR[k], prof.laneRoomL[k], prof.laneRunStart[k], prof.laneRunEnd[k] = r, r, k, k
+                end
+                for i = 1, sen.hardN do sen.hardY[i] = (i * 0.37) % 3.2 - 1.6 end
+            end
+            for _, lb in ipairs({ 1.5, -1.5, 0.8, -0.8, 0 }) do
+                for _, off in ipairs({ 4.5, -4.5, 0.5, -0.5 }) do
+                    s.fstate.laneBias = lb
+                    for i = 1, sen.hardN do xp[i] = "x" end
+                    Dr.debugSweepCandidate(0, 2, 10, 20, 60, off, exitNb)
+                    if sen.hardN > 0 and xp[1] ~= "x" then
+                        ran = ran + 1
+                        local from = 20 + s.bodyReach
+                        for i = 1, sen.hardN do
+                            local hs, ref = sen.hardS[i], false
+                            if hs > from and hs <= 60 then
+                                local j = MDADFollower.segIndexAt(prof, hs)
+                                local lf = Dr.hardFace(prof, sen, i, j, hs)
+                                local base = MDADFollower.laneBiasAt(prof, lb, j, hs)
+                                if base ~= lb then clampN = clampN + 1 end
+                                ref = lf ~= nil and (lf - base) * (off - base) > 0
+                                if ref then hits = hits + 1 else misses = misses + 1 end
+                            end
+                            if xp[i] ~= ref then bad = bad + 1 end
+                        end
+                    end
+                end
+            end
+        end
+        prof.laneRoomR, prof.laneRoomL, prof.laneRunStart, prof.laneRunEnd = room0[1], room0[2], room0[3], room0[4]
+        s.fstate.laneBias, Dr.kinProof = lb0, kin0
+        checkTrue(ran >= 30 and bad == 0 and hits >= 40 and misses >= 40 and clampN >= 20 and prof.n > 10, string.format(
+            "(xp-prune) 出口檔位分側與全查逐點相同（掃 %d 次、不符 %d、套出口 pad %d、不套 %d、落點被夾 %d、剖面 %d 點）", ran, bad,
+            hits, misses, clampN, prof.n))
+    end
     drive.fillWorld(-2, 70, -7, 7) -- 同 scenarioNudge 收尾的世界（下一個情境 (st) 接著用）
 end
 drive.scenarioP33Exit()
@@ -30013,6 +30068,107 @@ function drive.scenarioArcShy()
     checkTrue(xrw < 60 and math.abs(sm(0.5, 3.0, 80, xrw, 100) - want(0)) < 1e-6 and xw.exitArcKra == 0,
         string.format("(xa-slow) 25 檔左彎：出口 60→%.2f、硬點處線位 %.3f＝cap %.3f（預算 0）、kra %s", xrw,
             sm(0.5, 3.0, 80, xrw, 100), want(0), tostring(xw.exitArcKra)))
+    -- (xa-prune) 1202a 剪枝（迴圈前的 offL 界、左彎弧窗 Drive.exitArcWindow、先判 l 再查 laneBiasAt）結果逐值不變：與舊版全掃
+    --   （下面 refArc，照 1201c 原文）比回傳值與 exitArcKra／Cap／X／Y。剖面：左彎、右彎、直路、S 彎、第 1 段起就是左彎、帶 laneRoom
+    --   的放回區段（rp：+l 側內彎夾 0）與它的鏡像（−l 側夾 0）；每個剖面 60 點、橫向 −6～6、一半方塊；c／room／offL／baseL／
+    --   檔位／keepReach／車位用固定種子抽 600 組。
+    --   違規證明（temp/vp/opt1202）：offL 界只看 baseL（不含 0）＝紅；弧窗下限用 ss[iL＋1]＝紅；弧窗上限不加 back＝紅；
+    --   弧窗從 segIndexAt(c) 起掃＝紅。
+    do
+        local function refArc(s, c, room, offL, baseL)
+            local sen, prof, vp = s.sensor, s.profile, s.vehicleProfile
+            local vcap = s.gearCap and s.gearCap > 0 and s.gearCap / 3.6 or nil
+            local near, out = s.lastSNow + tune.KEEP_RIGHT_LOOK_M, room
+            for i = 1, sen.hardN do
+                local hs = sen.hardS[i]
+                if hs > c and hs < c + out then
+                    local j = MDADFollower.segIndexAt(prof, hs)
+                    local base = MDADFollower.laneBiasAt(prof, baseL, j, hs)
+                    local l, rad = Dr.hardFace(prof, sen, i, j, hs)
+                    local top = l and l - rad - tune.KEEP_RIGHT_CLEAR_M - vp.halfW
+                    if top and offL > base and l - rad - vp.halfW > base and top - 2 * tune.KEEP_RIGHT_RAMP_M < offL then
+                        local extra, _, alat = Dr.shyBudget(prof, j, hs, s.keepReach, hs > near, false, vcap, nil)
+                        local cap = top - extra
+                        if alat and cap < offL then
+                            local q, lim = (cap - base) / (offL - base), hs - c
+                            if q > 0 then lim = lim / (1 - (0.5 - math.sin(math.asin(1 - 2 * q) / 3))) end
+                            if lim < out then
+                                out = lim
+                                s.exitArcKra, s.exitArcCap, s.exitArcX, s.exitArcY = extra, cap, sen.hardX[i], sen.hardY[i]
+                            end
+                        end
+                    end
+                end
+            end
+            return out
+        end
+        local seed = 12345
+        local function rnd(a, b)
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            return a + (b - a) * seed / 2147483648
+        end
+        local rn = arcProf({ { 50, 0 }, { 60, -1 }, { 60, 0 } })
+        rn.laneRoomR, rn.laneRoomL, rn.laneRunStart, rn.laneRunEnd = {}, {}, rp.laneRunStart, rp.laneRunEnd
+        for k = 1, rn.n - 1 do rn.laneRoomR[k], rn.laneRoomL[k] = rp.laneRoomL[k], rp.laneRoomR[k] end
+        local profs = { left, arcProf({ { 50, 0 }, { 60, 1 }, { 60, 0 } }), arcProf({ { 170, 0 } }),
+            arcProf({ { 50, 0 }, { 40, -1 }, { 30, 1 }, { 60, 0 } }), arcProf({ { 60, -1 }, { 110, 0 } }), rp, rn }
+        local sens = {}
+        for pi, p in ipairs(profs) do
+            local sen = { ready = true, hardN = 0, hardS = {}, hardX = {}, hardY = {}, hardR = {}, hardB = {} }
+            for _ = 1, 60 do
+                local hs, l = rnd(5, p.s[p.n] - 2), rnd(-6, 6)
+                local j = MDADFollower.segIndexAt(p, hs)
+                local hh, ds = p.segH[j], hs - p.s[j]
+                local k = sen.hardN + 1
+                sen.hardN, sen.hardS[k], sen.hardR[k] = k, hs, 0.15
+                sen.hardB[k] = rnd(0, 1) < 0.5 and 0.5 or 0
+                sen.hardX[k] = p.x[j] + ds * math.cos(hh) - l * math.sin(hh)
+                sen.hardY[k] = p.y[j] + ds * math.sin(hh) + l * math.cos(hh)
+            end
+            sens[pi] = sen
+        end
+        local bad, clamps, laneClamps, firstBad = 0, 0, 0, nil
+        for t = 1, 600 do
+            local pi = t % #profs + 1
+            local p, sen = profs[pi], sens[pi]
+            local c, room = rnd(5, p.s[p.n] - 30), rnd(3, 60)
+            local offL, baseL = rnd(-3, 5), rnd(-2, 2.5)
+            if t % 50 == 0 then offL = baseL elseif t % 50 == 25 then offL = 0 end
+            local gear = ({ nil, 25, 70 })[t % 3 + 1]
+            local reach = t % 4 == 0 and LANE or nil
+            local last = c - rnd(0, 60)
+            local function mk()
+                return { sensor = sen, profile = p, vehicleProfile = { halfW = HW, halfL = 3.0 }, lastSNow = last,
+                    gearCap = gear, keepReach = reach }
+            end
+            local sA, sB = mk(), mk()
+            local gotA, gotB = Dr.exitArcRoom(sA, c, room, offL, baseL), refArc(sB, c, room, offL, baseL)
+            if gotA ~= gotB or sA.exitArcKra ~= sB.exitArcKra or sA.exitArcCap ~= sB.exitArcCap
+                    or sA.exitArcX ~= sB.exitArcX or sA.exitArcY ~= sB.exitArcY then
+                bad = bad + 1
+                firstBad = firstBad or string.format("t=%d prof=%d c=%.2f room=%.2f offL=%.3f baseL=%.3f got %.4f ref %.4f", t, pi,
+                    c, room, offL, baseL, gotA, gotB)
+            end
+            if gotB < room then
+                clamps = clamps + 1
+                if pi >= 6 then laneClamps = laneClamps + 1 end
+            end
+        end
+        checkTrue(bad == 0 and clamps >= 30 and laneClamps >= 5, string.format(
+            "(xa-prune) 剪枝與全掃逐值相同（600 組、不符 %d、有夾 %d、laneRoom 剖面有夾 %d）%s", bad, clamps, laneClamps,
+            firstBad and ("：" .. firstBad) or ""))
+        -- (xa-ulp) 弧窗上界照 arcOutBudget 原式比（AstraOpt 反例）：左彎段終點 e＝7＋2^-50、硬點 hs 32、back 25——原式 e ＞ hs − 25
+        --   成立，移項成 hs ＜ e＋25 時 e＋25 捨入成 32＝不成立、漏掉這個點。違規證明：弧窗上界改成 hs ＜ e＋back＝紅。
+        local e = 7 + 2 ^ -50
+        local pU = { ready = true, n = 3, s = { 0, e, 80 }, x = { 0, e, 80 }, y = { 0, 0, 0 }, segH = { 0.1, 0 }, segKind = { ARC, 0 },
+            filletRadius = { 10, 10, 10 }, v = { 5, 5, 5 } }
+        local senU = { ready = true, hardN = 1, hardS = { 32 }, hardX = { 32 }, hardY = { 1.2 }, hardR = { 0 }, hardB = { 0 } }
+        local function mkU() return { sensor = senU, profile = pU, vehicleProfile = { halfW = 1, halfL = 3.0 }, lastSNow = 0 } end
+        local uA, uB = mkU(), mkU()
+        local gotU, refU = Dr.exitArcRoom(uA, 31, 2, 3, 0), refArc(uB, 31, 2, 3, 0)
+        checkTrue(e > 32 - tune.KEEP_RIGHT_RAMP_BACK_M and refU < 2 and gotU == refU and uA.exitArcX == 32, string.format(
+            "(xa-ulp) 弧窗上界在 ulp 上與 arcOutBudget 同式（剪枝 %.17g、全掃 %.17g）", gotU, refU))
+    end
 end
 drive.scenarioArcShy()
 
@@ -30972,6 +31128,48 @@ function drive.scenario1004d()
             and MDAD.Drive.debugSession(0) == s,
         "(bush-stale) 已回收的樹叢呼叫失敗：只跳過那叢、其他照抵、不關掉（n=" .. tostring(nStale) .. " front="
         .. tostring(fStale) .. " off=" .. tostring(s.bushOff) .. "）")
+    -- (bush-build) 1202a（正式服 1130a P78：繞行壓進路外樹叢時換材質重建剖面 138 ms，35.1→19.6 km/h）：建表期間（s.mode build、
+    --   分幀重建還沒完）照樣抵消；建完那一幀只抵消一次——同一幀會往下走到正式的 Drive.bushCancel，兩處都叫＝抵消兩次＝淨前推。
+    --   違規證明：build 分支不呼叫＝建表幀 0 次紅；呼叫放在 stepBuild 之前＝建完那幀 4 次紅。
+    -- (bush-build-guard) 建表幀照正式路徑的擋法（AstraOpt 審查）：玩家按著煞車（讓位）、車身傾斜（停輸出）＝不施。
+    --   違規證明：拿掉按鍵或傾斜的擋＝紅。
+    -- (bush-build-cut) 換路線（cutover）把 physicalOffroad 清成 false、建完後的跟線幀才重讀：建表幀看引擎當下的 isDoingOffroad
+    --   （車還在樹叢地＝抵消、在鋪面＝不抵消），呼叫完 physicalOffroad 還原成 false。違規證明：不重讀／一律當越野／不還原＝紅。
+    do
+        local stepBuild0 = MDADFollower.stepBuild
+        local function buildFrame(done)
+            s.mode = "build"
+            MDADFollower.stepBuild = function() return done end
+            local n, sb, fb = frame(8)
+            MDADFollower.stepBuild = stepBuild0
+            return n, sb, fb, s.mode
+        end
+        local nB, sB, fB, modeB = buildFrame(false)
+        local nD, sD, fD, modeD = buildFrame(true)
+        checkTrue(nB == 2 and sB == -0.025 and fB == -0.025 and modeB == "build" and nD == 2 and sD == -0.025
+                and fD == -0.025 and modeD == "follow" and MDAD.Drive.debugSession(0) == s,
+            "(bush-build) 建表幀照樣抵消、建完那一幀只抵消一次（建表 n=" .. tostring(nB) .. " mode=" .. tostring(modeB)
+            .. "；建完 n=" .. tostring(nD) .. " mode=" .. tostring(modeD) .. "）")
+        local key0, up0, off0, po0 = drive.keys.Brake, dveh._up, dveh._offroad, s.physicalOffroad
+        drive.keys.Brake = true
+        local nK = buildFrame(false)
+        drive.keys.Brake = key0
+        dveh._up = 0.5
+        local nT = buildFrame(false)
+        dveh._up = up0
+        checkTrue(nK == 0 and nT == 0 and s.mode == "build" and MDAD.Drive.debugSession(0) == s,
+            "(bush-build-guard) 建表幀按著煞車／車身傾斜＝不施（煞車 n=" .. tostring(nK) .. "、傾斜 n=" .. tostring(nT) .. "）")
+        s.physicalOffroad, dveh._offroad = false, true
+        local nC = buildFrame(false)
+        local poC = s.physicalOffroad
+        dveh._offroad = false
+        local nP = buildFrame(false)
+        checkTrue(nC == 2 and poC == false and nP == 0 and s.physicalOffroad == false,
+            "(bush-build-cut) 換路線清掉旗標：建表幀照引擎當下越野抵消、還原旗標（樹叢地 n=" .. tostring(nC) .. "、旗標 "
+            .. tostring(poC) .. "；鋪面 n=" .. tostring(nP) .. "）")
+        dveh._offroad, s.physicalOffroad = off0, po0
+        buildFrame(true)
+    end
     -- (bush-wd) 主迴圈後備隔幀步進（GH#11）：一步跨 loopTk 幀，引擎每幀各施一次阻力＝乘幀數；不乘牆鐘比 loopK（步進幀的
     --   fdt 是輕幀，loopK 系統性大於幀數，多抵消＝淨前推）。tick 沒傳（loopTk nil）退 1、夾 LOOP_K_MAX、不在後備不乘。
     --   違規證明：乘 loopK／不乘＝紅。

@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1201c"
+Drive.REV = "1202a"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -7695,6 +7695,23 @@ function Drive.bushCancel(s, vehicle, now)
     s.bushContactN = n
 end
 
+-- 建表幀的樹叢抵消（1202a；onPlayerUpdate build 分支還沒建完的幀）：正式呼叫點排在讓位與傾斜停輸出之後，建表幀在它們之前就
+-- return，這裡照同樣的規則先擋——玩家按著鍵（召喚除外，同讓位）、傾斜停輸出中或這幀已斜＝不施；只讀不寫，讓位／傾斜的狀態轉移
+-- 留給建完後的正式路徑。換路線（cutover）先把 physicalOffroad 清成 false、建完後的跟線幀才重讀（updateReturnSnapshot）：建表幀
+-- 改看引擎當下的 isDoingOffroad，呼叫完還原，不動 cutover 給跟線的初值。
+function Drive.buildBushCancel(s, vehicle, now)
+    if (not s.summon and manualInput(vehicle)) or s.tiltSince ~= nil then return end
+    local up = jget(vehicle, "getUpVectorDot")
+    if finite(up) and up < TUNE.TILT_HOLD_DOT then return end
+    local po = s.physicalOffroad
+    if not po then
+        local ok, off = pcall(jget, vehicle, "isDoingOffroad")
+        s.physicalOffroad = ok and off == true
+    end
+    Drive.bushCancel(s, vehicle, now)
+    s.physicalOffroad = po
+end
+
 -- 判堵停止線（blockedNear 判距；接近包絡、telemetry、stepFollow 同一個數）。拖車多留掛車跟上側移的跑道
 -- （0929p）：掛車軸沿 tractrix 落後牽引車約 L2 的尺度，離線 L2 9.5／trailLen 14.5 的貨櫃要車心離群 ≥24m
 -- 才掃得過寬帶繞行（E2E semi-long-mp block：停在 10m 線、倒車 7m 仍 steep → 改道 → 急彎折斷）；
@@ -10455,6 +10472,10 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
         and c + s.bodyReach or nil
     -- xpr（dodge commit／blocked）：命中的是套了出口檔位、用本檔 pad 會過的點才算（Drive.sweepHit 讀）
     Drive.sweepScratch.xpDiff = exitFrom and padX - pad or nil
+    -- 回線落點 laneBiasAt(exitBase) 只落在 0 與 exitBase 之間（Drive.exitArcRoom 同一個界與容差）：逐點分側時 lf 與 offL
+    -- 都在界外就定得了側，不必查 laneBiasAt（1202a 剪枝，結果逐值不變）
+    local xbLo = exitFrom and (exitBase < 0 and exitBase or 0) - 1e-6 * (1 + (exitBase < 0 and -exitBase or exitBase))
+    local xbHi = exitFrom and (exitBase > 0 and exitBase or 0) + 1e-6 * (1 + (exitBase < 0 and -exitBase or exitBase))
     -- 橫向同理（1006，E2E 1006xe fencepass）：一般帶以行駛線為心掃，Corridor.plan 卻以 nav 線對稱出候選——車靠右時遠側
     -- 那條帶沒掃過、被當成淨空，承諾貼邊線穿過整排籬笆。候選（含停留、出口加長）掃過的車身＋pad 要在完成快照的帶內；
     -- 拒收當建線失敗（相位 3、錨在 b），候選鏈照常換縫，全滅時 replan 讓下一輪換帶心補掃（nav 線或中點，Drive.bandNavRequest）。
@@ -10480,9 +10501,10 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
     if type(hx) ~= "table" or type(hy) ~= "table" or type(hr) ~= "table" then
         return false, 99, s.lastSNow, 1, s.lastSNow, nil, nil
     end
+    -- 同 finite() 的判法、內聯（1202a：寬帶失敗路徑每輪 28 次 × 點數 × 3 次函式呼叫，離線佔 replan 約 7%）
     for i = 1, hn do
-        if not finite(hx[i]) or not finite(hy[i])
-                or not finite(hr[i]) or hr[i] < 0 then
+        if type(hx[i]) ~= "number" or hx[i] * 0 ~= 0 or type(hy[i]) ~= "number" or hy[i] * 0 ~= 0
+                or type(hr[i]) ~= "number" or hr[i] * 0 ~= 0 or hr[i] < 0 then
             return false, 99, s.lastSNow, 1, s.lastSNow, nil, nil
         end
     end
@@ -10503,15 +10525,28 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
     local bx0, bx1, by0, by1, bPhys, bPad, bBh = sc.bx0, sc.bx1, sc.by0, sc.by1, sc.bPhys, sc.bPad, sc.bBh
     local BN = TUNE.SWEEP_BLOCK_N
     local nBlk, inBlk = 0, BN
+    -- 出口段 (exitFrom, d] 的點所在段一定在 [segIndexAt(exitFrom), segIndexAt(d)] 內（segIndexAt 對弧長單調）：只在這個窗內二分，
+    -- 結果與 segIndexAt 相同、省掉每點一次全剖面二分與函式呼叫（1202a）
+    local xss = exitFrom and s.profile.s
+    local xj0 = exitFrom and MDADFollower.segIndexAt(s.profile, exitFrom)
+    local xj1 = exitFrom and MDADFollower.segIndexAt(s.profile, d)
     for i = 1, hn do
         local bh = hb and hb[i] or 0
         local padI, xpI = pad, false
         local hsI = exitFrom and sen.hardS[i]
         if hsI and finite(hsI) and hsI > exitFrom and hsI <= d then
-            local j = MDADFollower.segIndexAt(s.profile, hsI)
+            local j, jh = xj0, xj1
+            while j < jh do
+                local mid = (j + jh - (j + jh) % 2) / 2 -- kahlua-mod-ok: 段號為正
+                if xss[mid + 1] <= hsI then j = mid + 1 else jh = mid end
+            end
             local lf = Drive.hardFace(s.profile, sen, i, j, hsI)
-            local base = MDADFollower.laneBiasAt(s.profile, exitBase, j, hsI)
-            if lf and (lf - base) * (offL - base) > 0 then padI, xpI = padX, true end
+            if lf and ((offL > xbHi and lf > xbHi) or (offL < xbLo and lf < xbLo)) then
+                padI, xpI = padX, true
+            elseif lf and not ((offL > xbHi and lf <= xbLo) or (offL < xbLo and lf >= xbHi)) then
+                local base = MDADFollower.laneBiasAt(s.profile, exitBase, j, hsI)
+                if (lf - base) * (offL - base) > 0 then padI, xpI = padX, true end
+            end
         end
         xpT[i] = xpI
         if type(bh) == "number" and bh > 0 then
@@ -11890,6 +11925,11 @@ end
 -- − 預算（Drive.shyBudget）− halfW。縮到剛好（smoothstep 反函數，同 Drive.endFit），cap 不高於 base＝縮到硬點處已回線（hs − c）。
 -- 回縮後的 room（原樣＝不限），收到時記 s.exitArcKra／Cap／X／Y。拖車、沒有感測或剖面＝原樣。Drive.extendDodgeExit 夾加長、
 -- shapeProfile 夾承諾時的出口（後者有地板 EXIT_ARC_MIN_FRAC）；兩處同一個閘，承諾時夾短的出口不會被加長拉回去。
+-- 剪枝（1202a，正式服 1128a 起寬帶判堵失敗路徑每個候選全掃 hardN、玩家基地 blocked wms p90 73→138 ms；結果逐值不變）：
+-- ①回線落點 base＝laneBiasAt(baseL) 只落在 0 與 baseL 之間：clampLane 只往 0 夾、混合因子 ≤1，浮點下每個因子最多超出幾個 ulp、
+-- 前後各最多 32 個 run，|base| ≤ |baseL|·(1＋1e-13)，落在相對容差 1e-6·(1＋|baseL|) 的界裡；offL 不在
+-- 這個界的 +l 側＝沒有點過得了 offL > base。②沒有左彎弧就沒有 alat（Drive.exitArcWindow），點不在弧窗內同理；弧窗上界照
+-- arcOutBudget 原式比 ss[i+1] > hs − back（移項成 hs < ss[i+1]＋back 在 ulp 上不等價）。③每點先用界判 l 的條件，過了才查 laneBiasAt。
 function Drive.exitArcRoom(s, c, room, offL, baseL)
     local sen, prof, vp = s.sensor, s.profile, s.vehicleProfile
     if s.tow ~= nil or type(sen) ~= "table" or not sen.ready or type(sen.hardS) ~= "table" or type(prof) ~= "table"
@@ -11897,31 +11937,63 @@ function Drive.exitArcRoom(s, c, room, offL, baseL)
             or room <= 0 or not finite(offL) or not finite(baseL) or not finite(s.lastSNow) then
         return room
     end
+    local lo = (baseL < 0 and baseL or 0) - 1e-6 * (1 + (baseL < 0 and -baseL or baseL))
+    if offL <= lo then return room end
     local vcap = finite(s.gearCap) and s.gearCap > 0 and s.gearCap / 3.6 or nil
-    local near, out = s.lastSNow + TUNE.KEEP_RIGHT_LOOK_M, room
+    local near, out, back = s.lastSNow + TUNE.KEEP_RIGHT_LOOK_M, room, TUNE.KEEP_RIGHT_RAMP_BACK_M
+    local aLo, aEnd = nil, nil -- 左彎窗：第一個進到出口段的點才算
     for i = 1, sen.hardN or 0 do
         local hs = sen.hardS[i]
         if finite(hs) and hs > c and hs < c + out then
-            local j = MDADFollower.segIndexAt(prof, hs)
-            local base = MDADFollower.laneBiasAt(prof, baseL, j, hs)
-            local l, rad = Drive.hardFace(prof, sen, i, j, hs)
-            local top = l and l - rad - TUNE.KEEP_RIGHT_CLEAR_M - vp.halfW
-            -- 只看回線後仍在車身外側（+l）的硬點：回線軌跡左側的點不給往右的上限（審查：彎內 l −4 的樹會被誤當彎外）
-            if top and offL > base and l - rad - vp.halfW > base and top - 2 * TUNE.KEEP_RIGHT_RAMP_M < offL then
-                local extra, _, alat = Drive.shyBudget(prof, j, hs, s.keepReach, hs > near, false, vcap, nil)
-                local cap = top - extra
-                if alat and cap < offL then
-                    local q, lim = (cap - base) / (offL - base), hs - c
-                    if q > 0 then lim = lim / (1 - (0.5 - math.sin(math.asin(1 - 2 * q) / 3))) end
-                    if lim < out then
-                        out = lim
-                        s.exitArcKra, s.exitArcCap, s.exitArcX, s.exitArcY = extra, cap, sen.hardX[i], sen.hardY[i]
+            if not aLo then
+                aLo, aEnd = Drive.exitArcWindow(prof, c, room)
+                if not aLo then return out end
+            end
+            if hs >= aLo and aEnd > hs - back then
+                local j = MDADFollower.segIndexAt(prof, hs)
+                local l, rad = Drive.hardFace(prof, sen, i, j, hs)
+                local top = l and l - rad - TUNE.KEEP_RIGHT_CLEAR_M - vp.halfW
+                -- 只看回線後仍在車身外側（+l）的硬點：回線軌跡左側的點不給往右的上限（審查：彎內 l −4 的樹會被誤當彎外）
+                if top and l - rad - vp.halfW > lo and top - 2 * TUNE.KEEP_RIGHT_RAMP_M < offL then
+                    local base = MDADFollower.laneBiasAt(prof, baseL, j, hs)
+                    if offL > base and l - rad - vp.halfW > base then
+                        local extra, _, alat = Drive.shyBudget(prof, j, hs, s.keepReach, hs > near, false, vcap, nil)
+                        local cap = top - extra
+                        if alat and cap < offL then
+                            local q, lim = (cap - base) / (offL - base), hs - c
+                            if q > 0 then lim = lim / (1 - (0.5 - math.sin(math.asin(1 - 2 * q) / 3))) end
+                            if lim < out then
+                                out = lim
+                                s.exitArcKra, s.exitArcCap, s.exitArcX, s.exitArcY = extra, cap, sen.hardX[i], sen.hardY[i]
+                            end
+                        end
                     end
                 end
             end
         end
     end
     return out
+end
+
+-- Drive.exitArcRoom 的左彎弧窗：(c, c＋room) 內的點要有 alat，Drive.arcOutBudget 從點的段 j 往回、ss[i+1] ＞ hs − RAMP_BACK_M
+-- 內必須先碰到左彎段 i（arcSign＜0）。這樣的 i 落在 [segIndexAt(c−back), segIndexAt(c＋room)]，且 i ≤ j（⇔ ss[i] ≤ hs；i＝1
+-- 恆成立）、ss[i+1] ＞ hs − back。回 lo, e：點要 hs ≥ lo 且 e ＞ hs − back（e＝最後一個左彎段的終點，呼叫端照原式比）；
+-- 沒有左彎段（或剖面缺表，arcOutBudget 同樣回 0）＝nil。
+function Drive.exitArcWindow(prof, c, room)
+    local kind, fr, sh, n, ss = prof.segKind, prof.filletRadius, prof.segH, prof.n, prof.s
+    if type(kind) ~= "table" or type(fr) ~= "table" or type(prof.v) ~= "table" or not finite(n) then return nil end
+    local back, ARC = TUNE.KEEP_RIGHT_RAMP_BACK_M, MDADDynamics.SEG_ARC
+    local iL, iH = nil, nil
+    for k = MDADFollower.segIndexAt(prof, c - back), MDADFollower.segIndexAt(prof, c + room) do
+        if Drive.arcSign(k, kind, fr, sh, n, ARC) < 0 then
+            if not iL then iL = k end
+            iH = k
+        end
+    end
+    if not iL then return nil end
+    local lo, e = ss[iL], ss[iH + 1]
+    if iL == 1 or not finite(lo) then lo = -1e300 end
+    return lo, finite(e) and e or 1e300
 end
 
 -- 承諾後出口加長（0928f；E2E rc2–rc4：40–70m 外就看到障礙、出口被當下的可視範圍截到 2–6m，
@@ -14127,12 +14199,13 @@ function Drive.debugTurnPeak(playerNum, s0, s1)
     return turnPeakS(s.profile, s0, s1)
 end
 -- 測試鉤（harness 鎖拖車掃掠：同一條候選線牽引車過得去、掛車內切撞到）：對當前 session 的點雲直接掃一條
--- 給定剖面的候選線（不經 shapeProfile 與拓寬／微調等退路），回 ok, phase, hitX, hitY。production 無呼叫者。
-function Drive.debugSweepCandidate(playerNum, a, b, c, d, offL)
+-- 給定剖面的候選線（不經 shapeProfile 與拓寬／微調等退路），回 ok, phase, hitX, hitY。exitNb＝出口檔位（sweepCandidate 同名
+-- 參數；nil＝整條線同 needBase）。production 無呼叫者。
+function Drive.debugSweepCandidate(playerNum, a, b, c, d, offL, exitNb)
     local s = sessions[playerNum]
     if not s or not s.sensor or not s.sensor.ready then return nil end
     local _, _, ok, _, _, phase, _, hitX, hitY = sweepCandidate(s, true, a, b, c, d, offL, laneBiasOf(s),
-        "debug", s.sweepBase, nil)
+        "debug", s.sweepBase, exitNb)
     return ok, phase, hitX, hitY
 end
 -- 測試鉤（harness 鎖停留線的運動學證明）：對當前 session 的點雲直接掃一條停留線（rs→b 換到 offL、平行到 c），回 ok。
@@ -20333,7 +20406,7 @@ local function onPlayerUpdate(player, viaTick)
         return
     end
 
-    -- 限速剖面分幀建構：ready 之前不控速也不施力。
+    -- 限速剖面分幀建構：ready 之前不控速、不跑跟線；樹叢阻力照樣抵消（見下方 stepBuild）。
     if s.mode == "build" then
         if s.commandControlState ~= "HOLD" then
             Drive.invalidateCommandState(s, vehicle:getCurrentSpeedKmHour(), "HOLD")
@@ -20349,7 +20422,13 @@ local function onPlayerUpdate(player, viaTick)
         -- 這幀不跑 control：yaw 增益估計的航向差分斷掉（跨幀航向變化除以單幀 dt＝假增益；
         -- Codex lane 0908a residual）
         s.fstate.prevHeading = nil
-        if not MDADFollower.stepBuild(s.profile, s.buildBudget) then return end
+        -- 建表期間引擎照樣每幀施樹叢阻力（1202a，正式服 1130a P78：繞行壓進路外樹叢、換材質重建剖面 138 ms，35.1→19.6 km/h）：
+        -- 還沒建完的幀照抵消（Drive.buildBushCancel：讓位、傾斜的擋法同正式路徑）。建完那一幀不在這裡叫——同一幀會往下走到正式的
+        -- Drive.bushCancel，兩處都叫＝抵消兩次＝淨前推。
+        if not MDADFollower.stepBuild(s.profile, s.buildBudget) then
+            Drive.buildBushCancel(s, vehicle, now)
+            return
+        end
         if s.buildPauseMs ~= nil then
             if s.waitTickMs > 0 then s.waitTickMs = s.waitTickMs + (now - s.buildPauseMs) end
             s.buildPauseMs = nil
