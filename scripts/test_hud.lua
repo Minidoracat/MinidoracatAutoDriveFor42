@@ -1973,6 +1973,25 @@ do
         "(dash-r1-keys) R1: engine key down and lit while running, up when off; no radio = blind cap, not clickable")
     resetV()
     read()
+    -- 顯示單位（Units）：新儀表的現速與單位字跟著英制換（A、R1）；R1 換 mph 錶面（指針滿格 80 mph，公里 120）
+    do
+        local T = D.TXT
+        opts:getOption("Units"):setValue(2)
+        opts:apply()
+        tick()
+        local u = read()
+        local r1 = T.spd(panel, u) == "29" and T.unit(panel) == "mph" and panel._rUnit == "mph"
+            and panel._rVar.faces.mph ~= nil
+        useTheme(5)
+        u = read()
+        local a = T.spd(panel, u) == "29" and T.unit(panel) == "mph"
+        opts:getOption("Units"):setValue(1)
+        opts:apply()
+        useTheme(10)
+        u = read()
+        check(r1 and a and T.spd(panel, u) == "47" and T.unit(panel) == "km/h" and panel._rUnit == "kmh",
+            "(dash-units) imperial shows 47 km/h as 29 mph on A and R1, R1 swaps to the mph dial; metric restores km/h")
+    end
     useTheme(11)
     local row = table.concat(panel._rG or {}, "")
     check(panel._dId == "R2" and row == "PRN1234", "(dash-r2-gears) R2 gear row shows P R N and the car's 4 forward gears ("
