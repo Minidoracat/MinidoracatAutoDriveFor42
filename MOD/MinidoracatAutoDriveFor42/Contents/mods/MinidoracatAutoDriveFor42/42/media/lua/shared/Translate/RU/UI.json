@@ -487,5 +487,7 @@
     "UI_MinidoracatAutoDrive_DashPickDesc_r2": "Ленточный щиток 90-х со шкалами-ползунками скорости и оборотов.",
     "UI_MinidoracatAutoDrive_DashKeyStep": "Шаг",
     "UI_MinidoracatAutoDrive_DashKeyDetour": "Обход",
+    "UI_MinidoracatAutoDrive_DashCapS": "КРУИЗ",
+    "UI_MinidoracatAutoDrive_DashGearS": "РЕЖ.",
     "UI_MinidoracatAutoDrive_DashRpmUnit": "об/мин"
 }

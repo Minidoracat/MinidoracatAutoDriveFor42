@@ -487,5 +487,7 @@
     "UI_MinidoracatAutoDrive_DashPickDesc_r2": "90 年代的橫帶儀表台，時速與轉速是滑動刻度。",
     "UI_MinidoracatAutoDrive_DashKeyStep": "逐點",
     "UI_MinidoracatAutoDrive_DashKeyDetour": "改道",
+    "UI_MinidoracatAutoDrive_DashCapS": "巡航",
+    "UI_MinidoracatAutoDrive_DashGearS": "檔位",
     "UI_MinidoracatAutoDrive_DashRpmUnit": "rpm"
 }

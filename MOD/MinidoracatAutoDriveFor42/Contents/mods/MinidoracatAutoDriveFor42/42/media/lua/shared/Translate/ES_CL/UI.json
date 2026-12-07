@@ -487,5 +487,7 @@
     "UI_MinidoracatAutoDrive_DashPickDesc_r2": "Un tablero en franja de los 90 con escalas deslizantes para velocidad y RPM.",
     "UI_MinidoracatAutoDrive_DashKeyStep": "Paso",
     "UI_MinidoracatAutoDrive_DashKeyDetour": "Desvío",
+    "UI_MinidoracatAutoDrive_DashCapS": "CRUCERO",
+    "UI_MinidoracatAutoDrive_DashGearS": "MODO",
     "UI_MinidoracatAutoDrive_DashRpmUnit": "rpm"
 }

@@ -487,5 +487,7 @@
     "UI_MinidoracatAutoDrive_DashPickDesc_r2": "90년대 띠형 계기판, 속도와 회전은 슬라이드 눈금.",
     "UI_MinidoracatAutoDrive_DashKeyStep": "단계",
     "UI_MinidoracatAutoDrive_DashKeyDetour": "우회",
+    "UI_MinidoracatAutoDrive_DashCapS": "순항",
+    "UI_MinidoracatAutoDrive_DashGearS": "모드",
     "UI_MinidoracatAutoDrive_DashRpmUnit": "rpm"
 }

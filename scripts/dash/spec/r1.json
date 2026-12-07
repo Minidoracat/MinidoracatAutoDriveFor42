@@ -1500,15 +1500,15 @@
     {
      "id": "tag",
      "rect": [
-      656,
+      650,
       73,
-      28,
+      34,
       20
      ],
      "size": 14,
      "ink": "keyInk",
      "alpha": 0.7,
-     "align": "l"
+     "align": "r"
     },
     {
      "id": "gear",

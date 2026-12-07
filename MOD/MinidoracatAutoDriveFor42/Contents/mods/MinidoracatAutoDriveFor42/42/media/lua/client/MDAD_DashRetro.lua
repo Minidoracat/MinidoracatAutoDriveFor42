@@ -121,6 +121,8 @@ R.TXT = {
     tag = function(p) return p._gearLabel end,
 }
 R.LBL = { cap = "_capLabel", time = "_timeLabel", eta = "_etaLabel" }
+-- 標籤＋值縮到 0.8 倍仍放不下時改用的短標籤（p._dLbl 的鍵；字寬閘門 scripts/dash_width.lua 保證 16 語放得下）
+R.LBLS = { cap = "capS" }
 R.KEYTXT = {
     main = function(p) return p._actionFull or p.actionButton.title end,
     chain = function(p) return p.contButton.valueText end,
@@ -192,12 +194,25 @@ function R.texts(p, var, s)
                 if lbl == "" then lbl = nil end
                 local gap = (x.gap or 0) * S
                 if lbl and str then
-                    local lw = tm:MeasureStringX(font, lbl) * z
-                    if lw + gap + tm:MeasureStringX(font, str) * z > rw then lbl = nil end -- 放不下先拿掉標籤
+                    -- 放不下：標籤和值一起縮到 0.8 倍內，再換短標籤，都不行才拿掉標籤
+                    local sw = tm:MeasureStringX(font, str)
+                    local k = (rw - gap) / ((tm:MeasureStringX(font, lbl) + sw) * z)
+                    if k < 0.8 then
+                        local short = R.LBLS[id] and p._dLbl[R.LBLS[id]]
+                        lbl = short ~= "" and short or nil
+                        k = lbl and (rw - gap) / ((tm:MeasureStringX(font, lbl) + sw) * z) or 1
+                        if k < 0.8 then lbl, k = nil, 1 end
+                    end
+                    if k < 1 then z = z * k end
                 end
                 local lw = lbl and tm:MeasureStringX(font, lbl) * z + gap or 0
-                local vz
+                local vz, src = nil, str
                 str, vz = R.fit(tm, font, str, rw - lw, z)
+                if id == "tag" and str and str ~= src then -- 標籤不截成 "..."：換短字，仍放不下就不顯示
+                    src = p._dLbl.gearS
+                    str, vz = R.fit(tm, font, src, rw, z)
+                    if str ~= src then str = nil end
+                end
                 local vw = str and tm:MeasureStringX(font, str) * vz or 0
                 local x0 = alignX(x.align, rx, rw, lw + vw)
                 e.str, e.z, e.lbl, e.lz = str, vz, lbl, z

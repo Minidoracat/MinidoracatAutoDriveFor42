@@ -487,5 +487,7 @@
     "UI_MinidoracatAutoDrive_DashPickDesc_r2": "Listwa zegarów z lat 90. z przesuwnymi skalami prędkości i obrotów.",
     "UI_MinidoracatAutoDrive_DashKeyStep": "Krok",
     "UI_MinidoracatAutoDrive_DashKeyDetour": "Objazd",
+    "UI_MinidoracatAutoDrive_DashCapS": "TEMPOMAT",
+    "UI_MinidoracatAutoDrive_DashGearS": "TRYB",
     "UI_MinidoracatAutoDrive_DashRpmUnit": "obr/min"
 }

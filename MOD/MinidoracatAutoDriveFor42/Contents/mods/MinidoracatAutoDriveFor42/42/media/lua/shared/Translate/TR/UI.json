@@ -487,5 +487,7 @@
     "UI_MinidoracatAutoDrive_DashPickDesc_r2": "90'ların şerit göstergesi, hız ve devir için kayan ölçekler.",
     "UI_MinidoracatAutoDrive_DashKeyStep": "Adım",
     "UI_MinidoracatAutoDrive_DashKeyDetour": "Sapma",
+    "UI_MinidoracatAutoDrive_DashCapS": "SEYİR",
+    "UI_MinidoracatAutoDrive_DashGearS": "MOD",
     "UI_MinidoracatAutoDrive_DashRpmUnit": "dev/dk"
 }

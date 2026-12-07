@@ -487,5 +487,7 @@
     "UI_MinidoracatAutoDrive_DashPickDesc_r2": "A '90s strip dash with sliding scales for speed and RPM.",
     "UI_MinidoracatAutoDrive_DashKeyStep": "Step",
     "UI_MinidoracatAutoDrive_DashKeyDetour": "Detour",
+    "UI_MinidoracatAutoDrive_DashCapS": "CRUISE",
+    "UI_MinidoracatAutoDrive_DashGearS": "MODE",
     "UI_MinidoracatAutoDrive_DashRpmUnit": "rpm"
 }

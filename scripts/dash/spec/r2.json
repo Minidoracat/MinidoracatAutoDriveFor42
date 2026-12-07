@@ -1689,15 +1689,15 @@
     {
      "id": "tag",
      "rect": [
-      654,
+      642,
       65,
-      28,
+      40,
       20
      ],
      "size": 14,
      "ink": "keyInk",
      "alpha": 1,
-     "align": "l"
+     "align": "r"
     }
    ],
    "volume": {

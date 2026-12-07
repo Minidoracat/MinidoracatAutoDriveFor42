@@ -487,5 +487,7 @@
     "UI_MinidoracatAutoDrive_DashPickDesc_r2": "Instrumentenleiste der 90er mit Schiebeskalen für Tempo und Drehzahl.",
     "UI_MinidoracatAutoDrive_DashKeyStep": "Einz.",
     "UI_MinidoracatAutoDrive_DashKeyDetour": "Route",
+    "UI_MinidoracatAutoDrive_DashCapS": "TEMPOMAT",
+    "UI_MinidoracatAutoDrive_DashGearS": "STUFE",
     "UI_MinidoracatAutoDrive_DashRpmUnit": "U/min"
 }

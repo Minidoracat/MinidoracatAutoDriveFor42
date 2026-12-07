@@ -875,8 +875,9 @@ function D.layout(p, m)
     L.policy, L.more = getText("UI_MinidoracatAutoDrive_DashPolicy"), getText("UI_MinidoracatAutoDrive_DashMore")
     L.detour = getText("UI_MinidoracatAutoDrive_HUDDetourButton")
     L.rpm = getText("UI_MinidoracatAutoDrive_DashRpmUnit")
-    -- 復古鍵放不下完整字時的短字（R.KEYSHORT）
+    -- 復古鍵放不下完整字時的短字（R.KEYSHORT）；復古顯示幕的短標籤（R.LBLS）與檔位短標籤
     L.detourS, L.stepS = getText("UI_MinidoracatAutoDrive_DashKeyDetour"), getText("UI_MinidoracatAutoDrive_DashKeyStep")
+    L.capS, L.gearS = getText("UI_MinidoracatAutoDrive_DashCapS"), getText("UI_MinidoracatAutoDrive_DashGearS")
     D.state(p)
     -- 縮放：字高定 S，畫面寬放不下再整體縮小（文字跟著縮 _dTz）；HUD 縮放選項不作用在新儀表
     local tm = getTextManager()

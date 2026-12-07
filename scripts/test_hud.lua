@@ -2062,6 +2062,45 @@ do
         .. " cutting the full one (" .. tostring(panel._rLb[mainI].str) .. ")")
     for k, v in pairs(keep) do texts["UI_MinidoracatAutoDrive_" .. k] = v end
     tick()
+    -- 顯示幕標籤（R2）：標籤＋值放不下先一起縮到 0.8 倍內、再換短標籤、最後才拿掉；
+    -- 檔位標籤靠右、往左加寬（四字放得下），放不下換短字，再不行就不顯示，不截成 "..."
+    do
+        local K, keepL = "UI_MinidoracatAutoDrive_", {}
+        for _, k in ipairs({ "HUDCruiseCap", "DashCapS", "HUDGear", "DashGearS" }) do keepL[k] = texts[K .. k] or false end
+        local function lay(cap, capS, gear, gearS)
+            texts[K .. "HUDCruiseCap"], texts[K .. "DashCapS"] = cap, capS
+            texts[K .. "HUDGear"], texts[K .. "DashGearS"] = gear, gearS
+            useTheme(11)
+            panel:applyLayout()
+            tick()
+            panel._capText = "50"
+            D.Retro.texts(panel, panel._rVar, D.state(panel))
+            local c, t
+            for i, x in ipairs(panel._rVar.texts) do
+                if x.id == "cap" then c = panel._rTx[i] elseif x.id == "tag" then t = panel._rTx[i] end
+            end
+            return c, t, D.LINE * panel._dS / textManager:getFontHeight(UIFont.Small)
+        end
+        local c, t, z0 = lay("ABCDEFGH", "CRZ", "MODEXYZ", "MOD")
+        check(c.lbl == "ABCDEFGH" and c.str == "50" and c.lz < z0 * 0.99 and c.lz >= z0 * 0.8 - 1e-9
+            and math.abs(c.z - c.lz) < 1e-6 and t.str == "MOD",
+            "(dash-r-lbl) a label that just misses shrinks together with its value (<= 0.8x); a gear tag that would be"
+                .. " cut uses the short word (" .. tostring(c.lbl) .. " " .. tostring(c.lz) .. "/" .. tostring(z0) .. ", "
+                .. tostring(t.str) .. ")")
+        c, t, z0 = lay("ABCDEFGHIJKLMNO", "CRZ", "MODE", "XX")
+        check(c.lbl == "CRZ" and c.str == "50" and math.abs(c.lz - z0) < 1e-6 and t.str == "MODE",
+            "(dash-r-lbl) a label too long even at 0.8x falls back to the short label at full size; a 4-letter gear"
+                .. " tag fits the widened slot (" .. tostring(c.lbl) .. ", " .. tostring(t.str) .. ")")
+        c, t = lay("ABCDEFGHIJKLMNO", "ABCDEFGHIJKLMNO", "MODEXYZ", "LONGERX")
+        check(c.lbl == nil and c.str == "50" and t.str == nil,
+            "(dash-r-lbl) when the short label does not fit either, the label goes and the value stays; a gear tag"
+                .. " with no fitting short word is hidden, never cut to '...' (" .. tostring(c.lbl) .. ", "
+                .. tostring(t.str) .. ")")
+        for k, v in pairs(keepL) do texts[K .. k] = v or nil end
+        useTheme(11)
+        panel:applyLayout()
+        tick()
+    end
     for _, st in ipairs({ 10, 11 }) do
         useTheme(st)
         frames(2)

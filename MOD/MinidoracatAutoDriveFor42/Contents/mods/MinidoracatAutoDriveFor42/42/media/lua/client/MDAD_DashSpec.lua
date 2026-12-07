@@ -4970,11 +4970,11 @@ MDADDash.SPEC = {
      },
      {
       id = "tag",
-      rect = { 656, 73, 28, 20 },
+      rect = { 650, 73, 34, 20 },
       size = 14,
       ink = "keyInk",
       alpha = 0.7,
-      align = "l",
+      align = "r",
      },
      {
       id = "gear",
@@ -6133,11 +6133,11 @@ MDADDash.SPEC = {
      },
      {
       id = "tag",
-      rect = { 654, 65, 28, 20 },
+      rect = { 642, 65, 40, 20 },
       size = 14,
       ink = "keyInk",
       alpha = 1,
-      align = "l",
+      align = "r",
      },
     },
     volume = {

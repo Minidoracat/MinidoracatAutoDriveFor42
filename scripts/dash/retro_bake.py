@@ -70,6 +70,11 @@ def ri(r):
     return [round(v) for v in r]
 
 
+def grow_left(r, px):
+    """矩形右緣不動、左緣往左擴 px（靠右對齊的標籤拿左邊的空隙）。"""
+    return [r[0] - px, r[1], r[2] + px, r[3]]
+
+
 def kx(r):
     """按鍵裁切框：凸起鍵的投影往下 3 px、按下鍵的內陰影與亮邊都在鍵內外 1–2 px，所以左右各擴 2、下擴 5。"""
     x, y, w, h = ri(r)
@@ -355,7 +360,8 @@ def r1_spec(M, plan, cap):
               {"id": "cap", "rect": ri(s["txt:cap"]), "size": 14, "ink": "lcdInk", "labelInk": "lcdInkDim", "gap": 5, "align": "l"},
               {"id": "time", "rect": ri(s["txt:time"]), "size": 14, "ink": "lcdInk", "labelInk": "lcdInkDim", "gap": 5, "align": "l"},
               {"id": "eta", "rect": ri(s["txt:eta"]), "size": 14, "ink": "lcdInk", "labelInk": "lcdInkDim", "gap": 5, "align": "l"},
-              {"id": "tag", "rect": ri(s["txt:tag"]), "size": 14, "ink": "keyInk", "alpha": 0.7, "align": "l"}] + mini
+              # 檔位標籤靠右、往左吃掉到主鈕的空隙（英、法、西、葡、日的四字標籤才放得下；中文位置不變）
+              {"id": "tag", "rect": grow_left(ri(s["txt:tag"]), 6), "size": 14, "ink": "keyInk", "alpha": 0.7, "align": "r"}] + mini
     fold_x = [{"id": "status", "rect": ri(fo["txt:status"]), "size": 16, "ink": "lcdInk", "align": "l"},
               {"id": "time", "rect": ri(fo["txt:time"]), "size": 14, "ink": "lcdInk", "labelInk": "lcdInkDim", "gap": 5, "align": "l"}] + mini
 
@@ -439,7 +445,8 @@ def r2_spec(M, plan):
               {"id": "cap", "rect": ri(s["txt:cap"]), "size": 14, "ink": "lcdInk", "labelInk": "lcdInkDim", "gap": 4, "align": "l"},
               {"id": "time", "rect": ri(s["txt:time"]), "size": 14, "ink": "lcdInk", "labelInk": "lcdInkDim", "gap": 4, "align": "c"},
               {"id": "eta", "rect": ri(s["txt:eta"]), "size": 14, "ink": "lcdInk", "labelInk": "lcdInkDim", "gap": 4, "align": "r"},
-              {"id": "tag", "rect": ri(s["txt:tag"]), "size": 14, "ink": "keyInk", "alpha": 1, "align": "l"}]
+              # 檔位標籤靠右、往左吃到電量表右邊的隔線（德、俄也放得下）
+              {"id": "tag", "rect": grow_left(ri(s["txt:tag"]), 12), "size": 14, "ink": "keyInk", "alpha": 1, "align": "r"}]
     fold_x = [{"id": "status", "rect": ri(fo["txt:status"]), "size": 14, "ink": "lcdInk", "align": "l"},
               {"id": "time", "rect": ri(fo["txt:time"]), "size": 14, "ink": "lcdInk", "align": "r"}]
 

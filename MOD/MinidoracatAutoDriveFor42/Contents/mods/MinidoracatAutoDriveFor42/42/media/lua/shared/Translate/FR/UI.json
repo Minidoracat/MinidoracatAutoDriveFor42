@@ -487,5 +487,7 @@
     "UI_MinidoracatAutoDrive_DashPickDesc_r2": "Un bandeau des années 90, vitesse et régime sur des échelles coulissantes.",
     "UI_MinidoracatAutoDrive_DashKeyStep": "Étape",
     "UI_MinidoracatAutoDrive_DashKeyDetour": "Dévier",
+    "UI_MinidoracatAutoDrive_DashCapS": "CROISIÈRE",
+    "UI_MinidoracatAutoDrive_DashGearS": "MODE",
     "UI_MinidoracatAutoDrive_DashRpmUnit": "tr/min"
 }

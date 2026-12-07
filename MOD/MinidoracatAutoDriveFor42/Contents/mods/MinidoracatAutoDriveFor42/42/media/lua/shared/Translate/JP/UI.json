@@ -487,5 +487,7 @@
     "UI_MinidoracatAutoDrive_DashPickDesc_r2": "90年代の横帯メーター、速度と回転はスライド目盛り。",
     "UI_MinidoracatAutoDrive_DashKeyStep": "各停",
     "UI_MinidoracatAutoDrive_DashKeyDetour": "迂回",
+    "UI_MinidoracatAutoDrive_DashCapS": "巡航",
+    "UI_MinidoracatAutoDrive_DashGearS": "モード",
     "UI_MinidoracatAutoDrive_DashRpmUnit": "rpm"
 }

@@ -1,7 +1,8 @@
 -- 新儀表 16 語字寬閘門（test_hud.lua 新儀表段 dofile 後呼叫）。
 -- 用遊戲 .fnt 的 xadvance（1x 字級）與各語系 UI.json 換掉假字型與假 getText，七款 × 展開／收合（E 另有抽屜收著）
 -- × 1366／1920 畫面寬各排一次：熱區都在面板內、不重疊，面板不超出畫面；復古鍵上的字（主鈕、接續、改道、速度檔）
--- 每種狀態的字都要在縮到 0.8 倍內放下，不得被截成 "..."。
+-- 每種狀態的字都要在縮到 0.8 倍內放下，不得被截成 "..."；復古顯示幕的巡航上限、行車時間、預計剩餘照常見的值排，
+-- 標籤不被拿掉，檔位標籤不被拿掉、不截成 "..."（R.texts 的 0.8 倍縮字與短標籤）。
 -- 假字型（字寬＝半個字高）量不出德、俄、波蘭文比中文寬多少；找不到遊戲字型時印 SKIP、不算失敗。
 local LANGS = { "AR", "CH", "CN", "DE", "EN", "ES", "ES_CL", "ES_MX", "FR", "JP", "KO", "PL", "PT", "PTBR", "RU", "TR" }
 local TR = "MOD/MinidoracatAutoDriveFor42/Contents/mods/MinidoracatAutoDriveFor42/42/media/lua/shared/Translate/"
@@ -132,6 +133,21 @@ function M.gate(ctx)
                         widths[id] = widths[id] or {}
                         widths[id][lang] = panel.width
                     end
+                    -- 復古顯示幕：照常見的值排字，標籤不被拿掉，值與檔位標籤不截成 "..."
+                    if D.SPEC[id].atlas then
+                        panel._capText, panel._clockText = "120", "00:00"
+                        panel._etaText = getText(P .. "HUDEtaMinutes", "15")
+                        R.texts(panel, panel._rVar, D.state(panel))
+                        for i, x in ipairs(panel._rVar.texts) do
+                            local e = panel._rTx[i]
+                            local named = x.labelInk or x.id == "tag"
+                            local cut = e.str and e.str:sub(-3) == "..."
+                            if named and (not e.str or cut or (x.labelInk and not e.lbl)) then
+                                bad[#bad + 1] = lang .. " " .. id .. " " .. tostring(panel._dVar) .. "@" .. w .. " text "
+                                    .. x.id .. ": '" .. tostring(e.lbl) .. "' '" .. tostring(e.str) .. "'"
+                            end
+                        end
+                    end
                 end
             end
             -- 復古鍵上的字：每個版面（展開、收合）的每種狀態的字都放得下（只縮字、不截尾）
@@ -166,7 +182,8 @@ function M.gate(ctx)
     local shown = {}
     for i = 1, math.min(#bad, 12) do shown[i] = bad[i] end
     check(#bad == 0, "(dash-width) 16 languages with the game's fonts: every dashboard fits its screen without"
-        .. " overlap and retro key labels fit without '...' (" .. #bad .. " problems: " .. table.concat(shown, "; ") .. ")")
+        .. " overlap, retro key labels fit without '...', and retro screen labels stay (" .. #bad .. " problems: "
+        .. table.concat(shown, "; ") .. ")")
 end
 
 return M
