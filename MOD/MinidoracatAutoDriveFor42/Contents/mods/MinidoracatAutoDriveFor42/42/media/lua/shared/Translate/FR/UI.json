@@ -469,6 +469,7 @@
     "UI_MinidoracatAutoDrive_DashPickGroupRetro": "Tableaux rétro",
     "UI_MinidoracatAutoDrive_DashPickGroupRetroSub": "Remplace le tableau de bord d'origine ; 4 couleurs chacun",
     "UI_MinidoracatAutoDrive_DashPickTone": "Couleur",
+    "UI_MinidoracatAutoDrive_DashPickUnits": "Unités",
     "UI_MinidoracatAutoDrive_DashPickInUse": "Utilisé",
     "UI_MinidoracatAutoDrive_DashPickApply": "Appliquer",
     "UI_MinidoracatAutoDrive_DashPickCancel": "Annuler",

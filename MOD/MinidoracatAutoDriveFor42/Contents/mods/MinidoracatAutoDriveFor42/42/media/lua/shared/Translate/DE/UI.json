@@ -469,6 +469,7 @@
     "UI_MinidoracatAutoDrive_DashPickGroupRetro": "Retro-Armaturenbretter",
     "UI_MinidoracatAutoDrive_DashPickGroupRetroSub": "Ersetzt das Original-Armaturenbrett; je 4 Farben",
     "UI_MinidoracatAutoDrive_DashPickTone": "Farbe",
+    "UI_MinidoracatAutoDrive_DashPickUnits": "Einheiten",
     "UI_MinidoracatAutoDrive_DashPickInUse": "Aktiv",
     "UI_MinidoracatAutoDrive_DashPickApply": "Übernehmen",
     "UI_MinidoracatAutoDrive_DashPickCancel": "Abbrechen",

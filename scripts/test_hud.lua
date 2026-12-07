@@ -2040,6 +2040,16 @@ do
         u = read()
         check(r1 and a and T.spd(panel, u) == "47" and T.unit(panel) == "km/h" and panel._rUnit == "kmh",
             "(dash-units) imperial shows 47 km/h as 29 mph on A and R1, R1 swaps to the mph dial; metric restores km/h")
+        -- 選擇視窗的單位預覽（1207j）：preview.units 先於存檔的公制，面板重排就換；清掉 preview 回存檔
+        D.preview = { style = 10, units = 2 }
+        panel:applyLayout()
+        u = read()
+        local pv = T.spd(panel, u) == "29" and T.unit(panel) == "mph" and MDAD.HUD.imperial() == true
+        D.preview = nil
+        panel:applyLayout()
+        u = read()
+        check(pv and T.spd(panel, u) == "47" and T.unit(panel) == "km/h" and MDAD.HUD.imperial() == false,
+            "(dash-units) a picker preview of mph shows 29 mph while Units stays metric; clearing it restores km/h")
     end
     useTheme(11)
     local row = table.concat(panel._rG or {}, "")

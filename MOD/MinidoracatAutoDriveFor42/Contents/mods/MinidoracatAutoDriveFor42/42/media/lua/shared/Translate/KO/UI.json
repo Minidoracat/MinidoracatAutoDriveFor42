@@ -469,6 +469,7 @@
     "UI_MinidoracatAutoDrive_DashPickGroupRetro": "레트로 계기판",
     "UI_MinidoracatAutoDrive_DashPickGroupRetroSub": "기본 계기판 대체, 색상 각 4종",
     "UI_MinidoracatAutoDrive_DashPickTone": "색상",
+    "UI_MinidoracatAutoDrive_DashPickUnits": "단위",
     "UI_MinidoracatAutoDrive_DashPickInUse": "사용 중",
     "UI_MinidoracatAutoDrive_DashPickApply": "적용",
     "UI_MinidoracatAutoDrive_DashPickCancel": "취소",

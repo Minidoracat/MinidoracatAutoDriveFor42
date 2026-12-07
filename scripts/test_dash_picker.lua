@@ -14,7 +14,8 @@ end
 local FONT_H = 19
 local screen = { w = 1920, h = 1080 }
 local textCalls = 0
-function getText(k) textCalls = textCalls + 1; return k end
+-- 回 key 去掉 MOD 前綴：量出的寬度接近真字串，頁尾的單位組、色調鈕、按鈕才排得下
+function getText(k) textCalls = textCalls + 1; return (k:gsub("^UI_MinidoracatAutoDrive_", "")) end
 local tm = {}
 function tm:getFontHeight() return FONT_H end
 function tm:MeasureStringX(_, s) return #s * 7 end
@@ -322,6 +323,10 @@ check(win.y + win.height <= 540 - 168 and win.x >= 0 and win.x + win.width <= 96
 check(win._scroll.height < win._wall.height, "(dash-small-screen) 960x540 縮圖牆可捲動")
 check(win._cancelBtn.x + win._cancelBtn.width <= win._applyBtn.x and win._applyBtn.x + win._applyBtn.width
     <= win._foot.width and win._applyBtn.width >= 84, "(dash-small-screen) 按鈕不重疊、不超出頁尾、寬 >= 84")
+local lastChip = win._chips[#win._chips]
+check(win._uLblX >= 0 and lastChip.x + lastChip.w + 16 <= win._uLblX
+    and win._uPills[2].x + win._uPills[2].w + 16 <= win._cancelBtn.x,
+    "(dash-small-screen) 960x540 單位組在取消左邊、色調鈕停在它前面")
 screen.w, screen.h, FONT_H = 1920, 1080, 19
 
 -- ---------------------------------------------------------------- (dash-render-pure)
@@ -359,7 +364,7 @@ do
         return t and t.visible and t.description or nil
     end
     local sx3 = r1.x + r1.w - 8 - 2 * sw - 4 -- 第 3 個色塊（共 4）＝白字紅針
-    check(hover(sx3 + 1, r1.ty + 1) == w._toneText.white and w._toneText.white == "UI_MinidoracatAutoDrive_DashTone_white",
+    check(hover(sx3 + 1, r1.ty + 1) == w._toneText.white and w._toneText.white == "DashTone_white",
         "(dash-swatch-tip) hovering an R1 swatch shows that tone's name")
     local tip = wl.tooltipUI
     check(tip and tip.y == wl:getAbsoluteY() + r1.ty + w._fontH + 8 and tip.x == 321,
@@ -390,9 +395,39 @@ do
     check(tip and tip.visible == false and tip.inUI == false, "(dash-swatch-tip) closing the window removes a showing tip")
 end
 
+-- ---------------------------------------------------------------- (dash-units-pick)
+-- 頁尾單位組（1207j，2026-12-07 使用者裁定：km/h／mph 兩顆鈕、套用才存、窄時色調鈕先讓）
+do
+    reset(saved)
+    openPicker(0)
+    local w = P.win
+    local pl = w._uPills
+    check(w._units == 1 and w._origUnits == 1 and w._pv.units == 1,
+        "(dash-units-pick) the draft starts at the saved unit (metric when unset)")
+    w._foot:onMouseDown(pl[2].x + 2, w._row2Y + 2)
+    check(D.preview and D.preview.units == 2 and w._units == 2 and #writes == 0 and relayouts == 1,
+        "(dash-units-pick) clicking mph previews it and writes nothing")
+    P.cancel()
+    check(D.preview == nil and #writes == 0 and options.Units == nil, "(dash-units-pick) cancel drops the unit preview")
+    reset(saved)
+    openPicker(0)
+    P.setUnits(2)
+    press(P.win._applyBtn)
+    check(#writes == 2 and writes[1] == "Units=2~" and writes[2] == "HUDTheme=6",
+        "(dash-units-pick) apply stages Units, then HUDTheme saves once: " .. table.concat(writes, ","))
+    reset({ HUDTheme = 6, Units = 2 })
+    openPicker(0)
+    w = P.win
+    P.setUnits(1)
+    P.setUnits(2)
+    check(P.setUnits(3) == false and w._units == 2, "(dash-units-pick) setUnits rejects values other than 1 and 2")
+    press(w._applyBtn)
+    check(#writes == 1 and writes[1] == "HUDTheme=6", "(dash-units-pick) apply without a unit change does not write Units")
+end
+
 -- ---------------------------------------------------------------- (dash-pick-width)
 -- 16 語：遊戲字型＋真翻譯（scripts/dash_width.lua），1920x1080 與 1366x768 開窗、逐款選取，
--- 組標題、卡片名、頁尾名稱／說明／提示都不被 Text.fit 截尾，色調鈕不退成只剩色塊
+-- 組標題、卡片名、頁尾名稱／說明／提示都不被 Text.fit 截尾，色調鈕不退成只剩色塊，單位組不壓到色調鈕與「取消」
 do
     local W = dofile("scripts/dash_width.lua")
     if not W.lang("EN") then
@@ -413,7 +448,8 @@ do
             local L = W.lang(lang)
             tm.MeasureStringX, tm.getFontHeight, getText = L.measure, L.height, L.text
             FONT_H = L.height(nil, UIFont.Small)
-            for _, size in ipairs({ { 1920, 1080 }, { 1366, 768 } }) do
+            -- 960x540（頁尾設計寬 920）只查單位組不重疊：名字截尾、色調鈕退成色塊是窄畫面本來的退法
+            for _, size in ipairs({ { 1920, 1080 }, { 1366, 768 }, { 960, 540, narrow = true } }) do
                 screen.w, screen.h = size[1], size[2]
                 reset(saved)
                 for i = #cuts, 1, -1 do cuts[i] = nil end
@@ -423,6 +459,17 @@ do
                     for _, ch in ipairs(P.win._chips or {}) do
                         if ch.text == "" then cuts[#cuts + 1] = "tone chips compact @" .. style end
                     end
+                    local w, chips = P.win, P.win._chips
+                    local last = chips and chips[#chips]
+                    if (last and last.x + last.w + 16 > w._uLblX)
+                        or w._uPills[2].x + w._uPills[2].w + 16 > w._cancelBtn.x then
+                        cuts[#cuts + 1] = "units overlap @" .. style
+                    end
+                end
+                if size.narrow then
+                    for i = #cuts, 1, -1 do
+                        if not cuts[i]:find("^units overlap") then table.remove(cuts, i) end
+                    end
                 end
                 if #cuts > 0 then bad[#bad + 1] = lang .. "@" .. size[1] .. ": " .. table.concat(cuts, " | ") end
             end
@@ -431,7 +478,7 @@ do
         for i = 1, 11 do THEME_KEYS[i] = savedKeys[i] end
         screen.w, screen.h, FONT_H = 1920, 1080, 19
         reset(saved)
-        check(#bad == 0, "(dash-pick-width) 16 語在 1920x1080 與 1366x768 都不截字（" .. #bad .. " 組："
+        check(#bad == 0, "(dash-pick-width) 16 語在 1920x1080 與 1366x768 都不截字、960x540 單位組不重疊（" .. #bad .. " 組："
             .. table.concat(bad, "; ", 1, math.min(#bad, 8)) .. "）")
     end
 end

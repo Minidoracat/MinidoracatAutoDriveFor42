@@ -183,6 +183,7 @@ Plus a screwdriver.
 [*] [b]Open[/b]: press the "Style" button on the HUD to open the "Dashboard style" window, with all 11 styles (the 4 HUD themes plus the 7 new dashboards) as thumbnails.
 [*] [b]Preview first[/b]: click a card and the dashboard at the bottom of the screen switches to it so you can see it.
 [*] [b]Apply to keep[/b]: only "Apply" keeps it; "Cancel", closing the window, leaving the vehicle or moving to a passenger seat switches back to your previous style.
+[*] [b]Units[/b]: "Units" in the footer switches between km/h and mph, and the distance left switches to kilometers or miles with it; Apply saves it, as with the style. "Speed and distance units" in the Mods options does the same.
 [*] [b]Controllers[/b]: the picker is mouse-only; on a controller, change "HUD theme" and each dashboard's color on the "Minidoracat Autodrive" page in ESC → Options → Mods.
 [/list]
 {{img:12-dash-picker-en.jpg}}

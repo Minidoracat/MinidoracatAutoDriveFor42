@@ -469,6 +469,7 @@
     "UI_MinidoracatAutoDrive_DashPickGroupRetro": "Tableros retro",
     "UI_MinidoracatAutoDrive_DashPickGroupRetroSub": "Reemplaza el tablero original; 4 colores cada uno",
     "UI_MinidoracatAutoDrive_DashPickTone": "Color",
+    "UI_MinidoracatAutoDrive_DashPickUnits": "Unidades",
     "UI_MinidoracatAutoDrive_DashPickInUse": "En uso",
     "UI_MinidoracatAutoDrive_DashPickApply": "Aplicar",
     "UI_MinidoracatAutoDrive_DashPickCancel": "Cancelar",

@@ -469,6 +469,7 @@
     "UI_MinidoracatAutoDrive_DashPickGroupRetro": "Retro dashboards",
     "UI_MinidoracatAutoDrive_DashPickGroupRetroSub": "Replaces the vanilla dashboard; 4 colors each",
     "UI_MinidoracatAutoDrive_DashPickTone": "Color",
+    "UI_MinidoracatAutoDrive_DashPickUnits": "Units",
     "UI_MinidoracatAutoDrive_DashPickInUse": "In use",
     "UI_MinidoracatAutoDrive_DashPickApply": "Apply",
     "UI_MinidoracatAutoDrive_DashPickCancel": "Cancel",

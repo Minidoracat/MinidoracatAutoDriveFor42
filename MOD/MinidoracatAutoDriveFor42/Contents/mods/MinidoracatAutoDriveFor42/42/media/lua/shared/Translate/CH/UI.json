@@ -469,6 +469,7 @@
     "UI_MinidoracatAutoDrive_DashPickGroupRetro": "復古儀表",
     "UI_MinidoracatAutoDrive_DashPickGroupRetroSub": "替換原版儀表，各有 4 種色調",
     "UI_MinidoracatAutoDrive_DashPickTone": "色調",
+    "UI_MinidoracatAutoDrive_DashPickUnits": "單位",
     "UI_MinidoracatAutoDrive_DashPickInUse": "使用中",
     "UI_MinidoracatAutoDrive_DashPickApply": "套用",
     "UI_MinidoracatAutoDrive_DashPickCancel": "取消",

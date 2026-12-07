@@ -469,6 +469,7 @@
     "UI_MinidoracatAutoDrive_DashPickGroupRetro": "Ретро-панели",
     "UI_MinidoracatAutoDrive_DashPickGroupRetroSub": "Заменяют стандартную панель; по 4 цвета",
     "UI_MinidoracatAutoDrive_DashPickTone": "Цвет",
+    "UI_MinidoracatAutoDrive_DashPickUnits": "Единицы",
     "UI_MinidoracatAutoDrive_DashPickInUse": "Используется",
     "UI_MinidoracatAutoDrive_DashPickApply": "Применить",
     "UI_MinidoracatAutoDrive_DashPickCancel": "Отмена",

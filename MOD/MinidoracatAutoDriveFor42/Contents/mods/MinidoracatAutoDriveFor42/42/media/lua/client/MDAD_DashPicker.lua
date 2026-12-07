@@ -1,6 +1,6 @@
 -- MDAD_DashPicker.lua：儀表板樣式選擇視窗（P2 縮圖牆，設計 temp/stitch-dash-1206/agy-picker.md）。
 -- HUD 的樣式鈕在框架可用時開它（MDAD_HUD.lua onTheme），否則照舊輪換。
--- 點卡片／色調只改 MDADDash.preview 並 relayout，不寫任何選項；「套用」才寫 HUDTheme 與有變的 DashTone<id>。
+-- 點卡片／色調／單位只改 MDADDash.preview 並 relayout，不寫任何選項；「套用」才寫 HUDTheme 與有變的 DashTone<id>、Units。
 -- 取消、標題列 X、Esc、close(playerNum)、下車、死亡、回主選單＝清 preview、relayout、關窗，不寫選項。
 -- 字串一律在開窗或換選取時算好；prerender 不配置、不呼叫 getText。不支援手把（使用者裁定）。
 MDADDashPicker = MDADDashPicker or {}
@@ -176,6 +176,16 @@ local function footPrerender(self)
     self:drawText(win._hint, win._hintX, y1, C.textFaint.r, C.textFaint.g, C.textFaint.b, 1, font)
     local y2 = win._row2Y
     local ty = y2 + floor((win._ctrlH - H) / 2)
+    -- 單位組（2026-12-07 使用者裁定：km/h／mph 兩顆鈕、套用才存、窄時色調鈕先讓）
+    self:drawText(win._unitsLabel, win._uLblX, ty, C.textMuted.r, C.textMuted.g, C.textMuted.b, 1, font)
+    local pills = win._uPills
+    for j = 1, 2 do
+        local pl, on = pills[j], j == win._units
+        Skin.fill(self, pl.x, y2, pl.w, win._ctrlH, on and C.selected or C.well, "pill")
+        Skin.border(self, pl.x, y2, pl.w, win._ctrlH, on and C.accent or C.border, "pill")
+        local tc = on and C.accent or C.text
+        self:drawText(win._unitText[j], pl.x + 10, ty, tc.r, tc.g, tc.b, 1, font)
+    end
     local chips = win._chips
     if not chips then
         self:drawText(win._fNoTone, 0, ty, C.textFaint.r, C.textFaint.g, C.textFaint.b, 1, font)
@@ -217,7 +227,7 @@ local function refreshFooter(win)
     if P.SIZES[style] then desc = desc .. "  " .. P.SIZES[style] end
     win._fDesc = fit(desc, leftW - win._fDescX, font)
     local id, names = toneNames(style)
-    local room = win._cancelBtn:getX() - 16
+    local room = win._uLblX - 16 -- 色調鈕排到單位組左邊為止
     win._chipId = id
     if not names then
         win._chips = nil
@@ -279,6 +289,16 @@ function P.setTone(id, idx)
     return true
 end
 
+-- 換顯示單位（只預覽）：1＝公制、2＝英制；HUD.imperial() 先讀 preview.units
+function P.setUnits(u)
+    local win = P.win
+    if not win or (u ~= 1 and u ~= 2) then return false end
+    win._units = u
+    win._pv.units = u
+    setPreview(win)
+    return true
+end
+
 local function finish(win, write)
     if P.win ~= win or not win then return end
     P.win = nil
@@ -289,6 +309,7 @@ local function finish(win, write)
             local id = D.IDS[i]
             if win._tones[id] ~= win._orig[id] then HUD.stageClientOption("DashTone" .. id, win._tones[id]) end
         end
+        if win._units ~= win._origUnits then HUD.stageClientOption("Units", win._units) end
         HUD.setClientOption("HUDTheme", win._style)
     end
     D.preview = nil
@@ -333,8 +354,16 @@ end
 
 local function onFootDown(self, x, y)
     local win = self._win
+    if y < win._row2Y or y >= win._row2Y + win._ctrlH then return true end
+    local pills = win._uPills
+    for j = 1, 2 do
+        if x >= pills[j].x and x < pills[j].x + pills[j].w then
+            P.setUnits(j)
+            return true
+        end
+    end
     local chips = win._chips
-    if chips and y >= win._row2Y and y < win._row2Y + win._ctrlH then
+    if chips then
         for j = 1, #chips do
             if x >= chips[j].x and x < chips[j].x + chips[j].w then
                 P.setTone(win._chipId, j)
@@ -438,6 +467,12 @@ local function layout(win)
     win._cancelBtn:setX(fw - bw * 2 - 8)
     win._applyBtn:setY(win._row2Y)
     win._cancelBtn:setY(win._row2Y)
+    -- 單位組靠在取消左邊：「單位」＋ km/h、mph 兩顆膠囊鈕（和色調鈕同樣子）
+    local pills = win._uPills
+    local w1, w2 = measure(win, win._unitText[1]) + 20, measure(win, win._unitText[2]) + 20
+    pills[2].x, pills[2].w = win._cancelBtn:getX() - 16 - w2, w2
+    pills[1].x, pills[1].w = pills[2].x - 6 - w1, w1
+    win._uLblX = pills[1].x - 10 - measure(win, win._unitsLabel)
     local hintW = min(measure(win, win._hintText), floor(fw * 0.45))
     win._hint = win._UI.Text.fit(win._hintText, hintW, win._font)
     win._hintX = fw - measure(win, win._hint)
@@ -471,7 +506,9 @@ local function build(UI, pn)
         local v = HUD.optionIndex("DashTone" .. id, 1, #D.TONE_NAMES[D.family(id)])
         win._tones[id], win._orig[id] = v, v
     end
-    win._pv = { style = win._style, tones = win._tones }
+    win._units = HUD.optionIndex("Units", 1, 2)
+    win._origUnits = win._units
+    win._pv = { style = win._style, tones = win._tones, units = win._units }
     -- 字串快取
     win._names, win._descs = {}, {}
     for s = 1, #P.SIDS do
@@ -499,6 +536,9 @@ local function build(UI, pn)
     win._tagW = measure(win, win._inUse) + 12
     win._hintText = getText(K .. "DashPickHint")
     win._noTone = getText(K .. "DashPickNoTone")
+    win._unitsLabel = getText(K .. "DashPickUnits")
+    win._unitText = { getText(K .. "HUDSpeedUnit"), getText(K .. "HUDSpeedUnitMph") }
+    win._uPills = { {}, {} }
     win._applyText, win._cancelText = getText(K .. "DashPickApply"), getText(K .. "DashPickCancel")
     -- 子元件
     local scroll = UI.ScrollPanel.new{ theme = win.theme, font = font }

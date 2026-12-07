@@ -469,6 +469,7 @@
     "UI_MinidoracatAutoDrive_DashPickGroupRetro": "レトロメーター",
     "UI_MinidoracatAutoDrive_DashPickGroupRetroSub": "標準メーターを置き換え、色調は各 4 種",
     "UI_MinidoracatAutoDrive_DashPickTone": "色調",
+    "UI_MinidoracatAutoDrive_DashPickUnits": "単位",
     "UI_MinidoracatAutoDrive_DashPickInUse": "使用中",
     "UI_MinidoracatAutoDrive_DashPickApply": "適用",
     "UI_MinidoracatAutoDrive_DashPickCancel": "キャンセル",

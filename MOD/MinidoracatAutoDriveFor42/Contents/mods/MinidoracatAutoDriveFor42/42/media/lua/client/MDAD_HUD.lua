@@ -466,7 +466,12 @@ end
 -- 顯示單位（Units 選項：1 公制預設、2 英制）。只改顯示；Driver、telemetry、診斷行、沙盒一律 km/h。
 -- 倍率與單位字存在面板自己的 _spK／_unitText（applyLayout 更新），不放模組共用變數。
 HUD.MPH = 0.621371
-function HUD.imperial() return optionIndex("Units", 1, 2) == 2 end
+-- 選擇視窗開著時先讀它的預覽值（MDAD_DashPicker 的 preview.units），套用才寫進 Units
+function HUD.imperial()
+    local pv = MDADDash and MDADDash.preview
+    if pv and pv.units then return pv.units == 2 end
+    return optionIndex("Units", 1, 2) == 2
+end
 function HUD.speedInt(kmh, k) return string.format("%d", math.floor(kmh * k + 0.5)) end
 -- 給沒有面板的呼叫端（Driver 檔位提示）：「30 km/h」「19 mph」
 function HUD.speedLabel(kmh)
