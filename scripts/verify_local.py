@@ -53,7 +53,7 @@
 15d. 推力防線單一進口    — MDAD 駕駛中 Drive.installImpulseGuard 擋掉其他 MOD 對同一台車的 addImpulse；MDAD 自己
                            直接寫 :addImpulse( 會被自己的防線擋掉（轉向全失），離線假車不經方法表、測不到。
                            除了 Drive.addImpulse 的退路（行尾註記 impulse-guard-ok）一律改走 Drive.addImpulse
- 16-20. 意圖層階段 2／0902 結構契約、33. 語音資產契約 — 見各段註解
+ 16-20. 意圖層階段 2／0902 結構契約、33. 語音資產契約、34. 新儀表資產契約、34b. Kahlua 布林常數誤算 — 見各段註解
 """
 import importlib.util
 import json
@@ -1775,5 +1775,24 @@ for f in LUA_FILES:
 fail("新儀表資產契約", dash_errs) if dash_errs else ok(
     f"新儀表資產契約（spec 與 Lua 一致、圖示齊全、規格貼圖都在、{n_thumbs} 張選擇視窗縮圖都在、"
     f"{len(dash_lua)} 個 Dash 檔沒有 DrawTextureAngle、沒有 Lua 檔用 SDF 字型）")
+
+# ---- 34b. Kahlua 布林常數誤算（2026-12-07）----
+# 遊戲的 Kahlua 編譯器帶 Lua 5.1.4 的布林 bug（https://www.lua.org/bugs.html 5.1.4，5.1.5 才修）：goiftrue／goiffalse 遇到常數
+# true／false 時不管前面還有沒有待接的跳躍，一律只補一個無條件跳（FuncState.java:820,836）。`on and (b and "x" or true) or false`
+# 在 on=true、b=false 時得 false：復古款每顆鍵的 _rOn 都是 false，狀態、鍵燈、鍵上字全不畫，熱區照樣在（1207g，遊戲 jar 的 Kahlua 實測）。
+# 標準 Lua 是修好之後的行為，離線測試攔不住。擋「括號裡最後一項是 and/or true/false、括號後又接 and/or」，改寫成 if。
+KB_RE = re.compile(r"\b(?:and|or)\s+(?:true|false)\s*\)+\s*(?:and|or)\b")
+assert KB_RE.search('x = on and (b and "x" or true) or false')
+assert KB_RE.search("x = ((nil and nil) or false) and true")
+assert not KB_RE.search("x = b and true or false")
+kb_hits = []
+for f in LUA_FILES:
+    with open(f, encoding="utf-8") as fh:
+        kb_code = lua_code_only(fh.read())
+    for i, line in enumerate(kb_code.splitlines(), 1):
+        if KB_RE.search(line):
+            kb_hits.append(f"{os.path.relpath(f, REPO)}:{i} {line.strip()[:90]}")
+fail("Kahlua 布林常數誤算（括號裡以 and/or true/false 結尾、後面又接 and/or；改寫成 if）", kb_hits) if kb_hits \
+    else ok("Kahlua 布林常數誤算（沒有括號以 and/or true/false 結尾又接 and/or 的寫法）")
 
 sys.exit(1 if failed else 0)

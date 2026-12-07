@@ -286,7 +286,10 @@ function R.arrange(p)
         local t = var.targets[i]
         local on = when(p, s, t.when)
         local blind = on and R.BLIND[t.id] ~= nil and not when(p, s, R.BLIND[t.id])
-        p._rOn[i] = on and (blind and "blind" or true) or false
+        -- 不能寫成一行巢狀 and/or：Kahlua 編譯器帶 Lua 5.1.4 的布林常數 bug，那樣在遊戲裡恆得 false（家族 pitfalls.md）
+        local st = false
+        if on then st = blind and "blind" or true end
+        p._rOn[i] = st
         local z = on and not blind and when(p, s, R.WHEN[t.id]) and R.zone(p, t.id) or nil
         p._rZ[i] = z or false
         if z then
