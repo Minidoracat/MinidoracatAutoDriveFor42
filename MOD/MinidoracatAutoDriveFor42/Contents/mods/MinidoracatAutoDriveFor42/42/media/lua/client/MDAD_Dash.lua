@@ -57,6 +57,26 @@ function D.tone(id)
     return t and t[D.TONE_NAMES[fam][D.toneIndex(id)]] or nil
 end
 
+-- 速度明細框與診斷行（HUD drawSpeedPin／drawDiagLine）跟色調（2026-12-07 使用者裁定）：現代用 surface／border／text／muted；
+-- 復古 LCD 是深色（琥珀、翡翠）用 LCD 那組；淺色 LCD（白字紅針、象牙）上綠、琥珀狀態值的對比只有 1.1，改用錶殼 bezel 配鍵字，
+-- 次要字沒給（muted＝nil）＝HUD 照用自己的 C.muted（對 bezel 6.2）。值的綠／琥珀／紅狀態色由 HUD 畫、不換。
+-- 依色調表快取，只在 layout 呼叫。
+D._pin = {}
+function D.pinPalette(t)
+    if not t then return nil end
+    local pal = D._pin[t]
+    if pal then return pal end
+    if t.surface then
+        pal = { surface = t.surface, edge = t.border, text = t.text, muted = t.muted }
+    elseif t.lcdBg.r + t.lcdBg.g + t.lcdBg.b < 1.5 then
+        pal = { surface = t.lcdBg, edge = t.lcdInkDim, text = t.lcdInk, muted = t.lcdInkDim }
+    else
+        pal = { surface = t.bezel, edge = t.inkDim, text = t.keyInk }
+    end
+    D._pin[t] = pal
+    return pal
+end
+
 -- 款式能不能用：規格在、復古款另要圖集讀得到。不能用時 HUD 退回金屬主題。
 function D.usable(id)
     local spec = D.SPEC and D.SPEC[id]
@@ -210,7 +230,7 @@ function D.leave(p)
     p.onRightMouseDown, p.onRightMouseUp, p.onMouseMove = nil, nil, nil
     if p.javaObject then p.javaObject:setConsumeMouseEvents(true) end
     p._detourAllowed, p._showStatusText = nil, nil
-    p._dTree, p._dVar, p._dPinX = nil, nil, nil
+    p._dTree, p._dVar, p._dPinX, p._dPal = nil, nil, nil, nil
     D.sync(p)
 end
 
@@ -843,6 +863,7 @@ function D.layout(p, m)
     if not p._dash then D.enter(p) end
     local id = D.idOf(p._style)
     p._dId, p._dSpec, p._dTone = id, D.SPEC[id], D.tone(id)
+    p._dPal = D.pinPalette(p._dTone)
     p._detourAllowed, p._showStatusText, p._capChip = false, false, false
     p._speedX, p._capX, p._etaX = nil, nil, nil
     p.capTip.fsd = nil

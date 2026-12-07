@@ -2405,10 +2405,12 @@ end
 function MDADHUDPanel:drawDiagLine(target)
     local text = self._diagText
     if not text then return end
-    local surface = self._style == STYLE_FAMILY and C.familySurface
+    local pal = self._dash and self._dPal -- 新儀表跟色調（MDAD_Dash.lua D.pinPalette）
+    local surface = pal and pal.surface or self._style == STYLE_FAMILY and C.familySurface
         or self._style == STYLE_GLASS and C.glass or C.metalFace
+    local tc = pal and pal.text or C.text
     fill(target, 0, 0, self._diagW, self._diagH, surface, "round")
-    target:drawText(text, 4, 2, C.text.r, C.text.g, C.text.b, C.text.a, UIFont.Small)
+    target:drawText(text, 4, 2, tc.r, tc.g, tc.b, tc.a, UIFont.Small)
 end
 
 -- 選項開著、HUD 顯示中（駕駛座、非 ESC）就顯示，自駕停著也看得到；收合不影響（獨立視窗）。
@@ -2474,16 +2476,18 @@ function MDADHUDPanel:drawSpeedPin(target)
     local rows = self._pinRows
     if not rows then return end
     local x, y, w, h, lineH = 0, 0, self._pinW, self._pinH, self._pinLineH
-    local surface = self._style == STYLE_FAMILY and C.familySurface
+    local pal = self._dash and self._dPal -- 新儀表跟色調（MDAD_Dash.lua D.pinPalette）；值的狀態色不換
+    local surface = pal and pal.surface or self._style == STYLE_FAMILY and C.familySurface
         or self._style == STYLE_GLASS and C.glass or C.metalFace
-    local edge = self._style == STYLE_FAMILY and C.familyBorder or C.border
+    local edge = pal and pal.edge or self._style == STYLE_FAMILY and C.familyBorder or C.border
+    local textC, mutedC = pal and pal.text or C.text, pal and pal.muted or C.muted
     fill(target, x, y, w, h, surface, "round")
     border(target, x, y, w, h, edge, "round")
     local ty, valueRight = y + 8, x + w - 8
     for i = 1, #rows do
         local r = rows[i]
         local c = r[3]
-        local labelColor = r[4] and C.text or C.muted
+        local labelColor = r[4] and textC or mutedC
         target:drawRect(x + 6, ty + 3, 3, lineH - 6, c.a, c.r, c.g, c.b)
         target:drawText(r[1], x + 14, ty, labelColor.r, labelColor.g, labelColor.b, labelColor.a, UIFont.Small)
         target:drawTextRight(r[2], valueRight, ty, c.r, c.g, c.b, c.a, UIFont.Small)
@@ -2493,7 +2497,7 @@ function MDADHUDPanel:drawSpeedPin(target)
             ty = ty + 3
         end
     end
-    target:drawText(self._pinLegend, x + 8, ty, C.muted.r, C.muted.g, C.muted.b, C.muted.a, UIFont.Small)
+    target:drawText(self._pinLegend, x + 8, ty, mutedC.r, mutedC.g, mutedC.b, mutedC.a, UIFont.Small)
 end
 
 -- 改道鈕接在狀態字後面；塞不進速度欄前就不顯示（極窄分割畫面）。

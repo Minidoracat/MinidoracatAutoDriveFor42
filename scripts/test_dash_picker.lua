@@ -66,6 +66,35 @@ function ISPanel:drawRectBorder() self.nBorder = self.nBorder + 1 end
 function ISPanel:drawText() self.nText = self.nText + 1 end
 function ISPanel:drawTextureScaledAspect() self.nTex = self.nTex + 1 end
 ISButton = ISPanel:derive("ISButton") -- MDAD_Dash.lua 載入時 derive
+-- 滑鼠：元件的 mouse＝{x, y}（元件內座標），nil＝不在上面
+function ISPanel:isMouseOver() return self.mouse ~= nil end
+function ISPanel:getMouseX() return self.mouse and self.mouse[1] or -1 end
+function ISPanel:getMouseY() return self.mouse and self.mouse[2] or -1 end
+function ISPanel:getAbsoluteY() return (self.parent and self.parent:getAbsoluteY() or 0) + self.y end
+local mouseSX = 321 -- 螢幕座標的滑鼠 x
+function getMouseX() return mouseSX end
+local core = { getScreenWidth = function() return screen.w end }
+function getCore() return core end
+-- 原版 ISButton:updateTooltip（ISButton.lua:316-346）的形狀：滑鼠在上且有 tooltip 就建／顯示提示框、放在元件底下，否則收掉
+function ISButton.updateTooltip(self)
+    if self:isMouseOver() and self.tooltip then
+        if not self.tooltipUI then
+            self.tooltipUI = ISPanel.new(ISPanel, 0, 0, 0, 0)
+            self.tooltipUI.visible = false
+            self.tooltipUI.setDesiredPosition = function(t, x, y) t.x, t.y = x, y end
+        end
+        local t = self.tooltipUI
+        if not t.visible then
+            t:addToUIManager()
+            t:setVisible(true)
+        end
+        t.description = self.tooltip
+        t:setDesiredPosition(getMouseX(), self:getAbsoluteY() + self.height + 8)
+    elseif self.tooltipUI and self.tooltipUI.visible then
+        self.tooltipUI:setVisible(false)
+        self.tooltipUI:removeFromUIManager()
+    end
+end
 
 -- 假 MinidoracatUI v1
 local PALETTE = {}
@@ -314,6 +343,52 @@ collectgarbage("restart")
 check(bytes < 1024, string.format("(dash-render-pure) 200 幀配置 %.0f bytes < 1KB", bytes))
 check(textCalls == 0, "(dash-render-pure) render 不呼叫 getText: " .. textCalls)
 reset(saved)
+
+-- ---------------------------------------------------------------- (dash-swatch-tip)
+-- 復古卡色塊的滑鼠提示＝色調名稱（1207h，2026-12-07 使用者裁定）。違規證明（temp/vp_1207h.py）：wallPrerender 不呼叫
+-- wallTip、提示框不移到色塊那列下方、關窗不收提示框，各讓下面一項紅。
+do
+    reset(saved)
+    openPicker(0)
+    local w = P.win
+    local wl, r1, sw = w._wall, cardOf(10), w._sw
+    local function hover(x, y)
+        wl.mouse = x and { x, y } or nil
+        wl:prerender()
+        local t = wl.tooltipUI
+        return t and t.visible and t.description or nil
+    end
+    local sx3 = r1.x + r1.w - 8 - 2 * sw - 4 -- 第 3 個色塊（共 4）＝白字紅針
+    check(hover(sx3 + 1, r1.ty + 1) == w._toneText.white and w._toneText.white == "UI_MinidoracatAutoDrive_DashTone_white",
+        "(dash-swatch-tip) hovering an R1 swatch shows that tone's name")
+    local tip = wl.tooltipUI
+    check(tip and tip.y == wl:getAbsoluteY() + r1.ty + w._fontH + 8 and tip.x == 321,
+        "(dash-swatch-tip) the tip sits under the swatch row, not under the whole wall (" .. tostring(tip and tip.y) .. ")")
+    mouseSX, tip.width = 1900, 100
+    hover(sx3 + 1, r1.ty + 1)
+    check(tip.x == 1820, "(dash-swatch-tip) a tip near the right edge is kept on screen (x=" .. tostring(tip.x) .. ")")
+    mouseSX = 321
+    check(hover(r1.x + 4, r1.y + 4) == nil and hover(sx3 + 1, r1.ty + 1) ~= nil and hover(nil) == nil,
+        "(dash-swatch-tip) off the swatch or off the wall the tip goes away")
+    -- 現代卡的單一色塊只是目前色調的標示：沒有提示，點它＝點卡片（選款、色調不變）
+    local a5 = cardOf(5)
+    local ax, toneA = a5.x + a5.w - 8 - sw + 1, w._tones.A
+    local noTip = hover(ax, a5.ty + 1) == nil
+    wl:onMouseDown(ax, a5.ty + 1)
+    check(noTip and w._style == 5 and w._tones.A == toneA and toneA ~= 1,
+        "(dash-swatch-tip) a modern card's single swatch has no tip and clicking it keeps the tone")
+    hover(sx3 + 1, r1.ty + 1)
+    collectgarbage("collect")
+    collectgarbage("stop")
+    local kb0, t0 = collectgarbage("count"), textCalls
+    for _ = 1, 200 do wl:prerender() end
+    local bytes = (collectgarbage("count") - kb0) * 1024
+    collectgarbage("restart")
+    check(bytes < 1024 and textCalls == t0,
+        string.format("(dash-swatch-tip) 200 hovered frames allocate %.0f bytes < 1KB and call no getText", bytes))
+    P.cancel()
+    check(tip and tip.visible == false and tip.inUI == false, "(dash-swatch-tip) closing the window removes a showing tip")
+end
 
 -- ---------------------------------------------------------------- (dash-pick-width)
 -- 16 語：遊戲字型＋真翻譯（scripts/dash_width.lua），1920x1080 與 1366x768 開窗、逐款選取，

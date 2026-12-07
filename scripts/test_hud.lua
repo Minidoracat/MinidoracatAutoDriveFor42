@@ -1778,6 +1778,55 @@ do
     opts:getOption("DashToneA"):setValue(2)
     opts:apply()
     check(panel._dTone == D.SPEC.tones.modern.ice, "(dash-tone) DashToneA 2 paints A in the ice tone")
+    -- 速度明細框與診斷行跟色調（1207h，2026-12-07 使用者裁定；MDAD_Dash.lua D.pinPalette）：現代＝色調的 surface／muted／text；
+    -- 復古深色 LCD（琥珀）＝LCD 底與 LCD 字；淺色 LCD（白字紅針）＝錶殼 bezel 配鍵字；離開新儀表回金屬原色。
+    -- 違規證明（temp/vp_1207h.py）：HUD 不讀 _dPal、淺色也用 LCD 底、leave 不清 _dPal，各讓下面一項紅。
+    local savedInfo, savedR1 = MDAD.Drive.speedInfo, opts:getOption("DashToneR1"):getValue()
+    MDAD.Drive.speedInfo = function() return 120, 120, nil, 18.4, "curve-coast", 25, 104 end
+    opts:getOption("SpeedDetails"):setValue(true)
+    MDAD.HUD.setDiagLine(true)
+    local function boxColors()
+        panel:refresh(nowMs)
+        local got = {}
+        for _, name in ipairs({ "pinBox", "diagBox" }) do
+            local b, last = panel[name], nil
+            b.firstRect = nil
+            b.drawText = function(_, _, _, _, r, g, bl) last = { r = r, g = g, b = bl } end
+            b.drawTextRight = function() end -- 值欄（狀態色，不跟色調）
+            b:prerender()
+            b.drawText, b.drawTextRight = nil, nil
+            got[name], got[name .. "Text"] = b.firstRect, last
+        end
+        return got
+    end
+    local function same(c, t) return c ~= nil and t ~= nil and c.r == t.r and c.g == t.g and c.b == t.b end
+    local ice = D.SPEC.tones.modern.ice
+    local k = boxColors()
+    check(same(k.pinBox, ice.surface) and same(k.diagBox, ice.surface) and same(k.pinBoxText, ice.muted)
+        and same(k.diagBoxText, ice.text),
+        "(dash-pin-tone) A in ice: speed details and diag line use the tone's surface, muted and text")
+    local retro = D.SPEC.tones.retro
+    opts:getOption("DashToneR1"):setValue(1)
+    useTheme(10)
+    k = boxColors()
+    check(panel._dId == "R1" and same(k.pinBox, retro.amber.lcdBg) and same(k.diagBoxText, retro.amber.lcdInk)
+        and same(k.pinBoxText, retro.amber.lcdInkDim),
+        "(dash-pin-tone) R1 amber (dark LCD): the boxes take the LCD background and ink")
+    opts:getOption("DashToneR1"):setValue(3)
+    opts:apply()
+    k = boxColors()
+    check(same(k.pinBox, retro.white.bezel) and same(k.diagBox, retro.white.bezel)
+        and same(k.diagBoxText, retro.white.keyInk) and k.pinBoxText and math.abs(k.pinBoxText.r - 0.62) < 0.001,
+        "(dash-pin-tone) R1 white (light LCD, status colors unreadable on it): bezel with key ink, HUD muted legend")
+    useTheme(1)
+    k = boxColors()
+    check(k.pinBox and math.abs(k.pinBox.r - 0.204) < 0.001 and k.diagBoxText and math.abs(k.diagBoxText.r - 0.93) < 0.001,
+        "(dash-pin-tone) back on metal the boxes return to the metal face and text")
+    opts:getOption("SpeedDetails"):setValue(false)
+    MDAD.HUD.setDiagLine(false)
+    opts:getOption("DashToneR1"):setValue(savedR1)
+    MDAD.Drive.speedInfo = savedInfo
+    useTheme(5)
     opts:getOption("DashToneA"):setValue(1)
     opts:apply()
     tick()

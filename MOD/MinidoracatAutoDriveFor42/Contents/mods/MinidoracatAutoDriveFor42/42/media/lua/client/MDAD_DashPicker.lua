@@ -72,6 +72,22 @@ local function swatchX(win, c, j, n)
     return c.x + c.w - 8 - (n - j + 1) * s - (n - j) * 4
 end
 
+-- 卡片牆座標 (x, y) 下的復古卡色塊（點擊與滑鼠提示共用；熱區比色塊各大 2px）：回 卡片, 第幾個
+local function swatchAt(win, x, y)
+    local cards, s = win._cards, win._sw
+    for i = 1, #cards do
+        local c = cards[i]
+        local sw = c.swatches
+        if c.enabled and sw and #sw > 1 and y >= c.ty - 2 and y < c.ty + win._fontH + 2 then
+            for j = 1, #sw do
+                local sx = swatchX(win, c, j, #sw)
+                if x >= sx - 2 and x < sx + s + 2 then return c, j end
+            end
+        end
+    end
+    return nil
+end
+
 local function drawCard(self, win, c)
     local C, UI = win._colors, win._UI
     local Skin = UI.Skin
@@ -117,6 +133,24 @@ local function drawCard(self, win, c)
     end
 end
 
+-- 復古卡色塊的滑鼠提示＝色調名稱（2026-12-07 使用者裁定）。借原版 ISButton.updateTooltip（ISButton.lua:316-346）
+-- 建／收 ISToolTip；tooltip 只在呼叫期間設（同 MinidoracatUI Controls.lua itemTip）。原版把框放在元件底下，也就是
+-- 整片卡片牆的下面，這裡改放到色塊那列下方，左右夾在螢幕內（ISToolTip 自己不夾，ISToolTip.lua:67-79）。
+local function wallTip(self, win)
+    local c, j
+    if self:isMouseOver() then c, j = swatchAt(win, self:getMouseX(), self:getMouseY()) end
+    local text = c and win._toneText[c.swatches[j]] or nil
+    if not (text or self.tooltipUI) then return end
+    self.tooltip = text
+    ISButton.updateTooltip(self)
+    self.tooltip = nil
+    local tip = self.tooltipUI
+    if text and tip then
+        local x = max(0, min(getMouseX(), getCore():getScreenWidth() - tip.width))
+        tip:setDesiredPosition(x, self:getAbsoluteY() + c.ty + win._fontH + 8)
+    end
+end
+
 local function wallPrerender(self)
     local win = self._win
     local C, font = win._colors, win._font
@@ -128,6 +162,7 @@ local function wallPrerender(self)
     end
     local cards = win._cards
     for i = 1, #cards do drawCard(self, win, cards[i]) end
+    wallTip(self, win)
 end
 
 local function footPrerender(self)
@@ -258,6 +293,11 @@ local function finish(win, write)
     end
     D.preview = nil
     HUD.relayout()
+    local tip = win._wall and win._wall.tooltipUI -- 提示框是另一個頂層元件，視窗關了不會自己收
+    if tip and tip:getIsVisible() then
+        tip:setVisible(false)
+        tip:removeFromUIManager()
+    end
     win:setVisible(false)
     win:removeFromUIManager()
 end
@@ -275,23 +315,16 @@ end
 
 local function onWallDown(self, x, y)
     local win = self._win
+    local sc, j = swatchAt(win, x, y)
+    if sc then -- 復古卡上的色塊直接換色調
+        P.setTone(sc.id, j)
+        return true
+    end
     local cards = win._cards
     for i = 1, #cards do
         local c = cards[i]
         if x >= c.x and x < c.x + c.w and y >= c.y and y < c.y + c.h then
-            if not c.enabled then return true end
-            local sw = c.swatches
-            if sw and #sw > 1 then -- 復古卡上的色塊直接換色調
-                local s = win._sw
-                for j = 1, #sw do
-                    local sx = swatchX(win, c, j, #sw)
-                    if x >= sx - 2 and x < sx + s + 2 and y >= c.ty - 2 and y < c.ty + win._fontH + 2 then
-                        P.setTone(c.id, j)
-                        return true
-                    end
-                end
-            end
-            P.select(c.style)
+            if c.enabled then P.select(c.style) end
             return true
         end
     end
