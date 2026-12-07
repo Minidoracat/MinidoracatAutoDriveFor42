@@ -1,7 +1,7 @@
 <!-- 指南網址：https://steamcommunity.com/sharedfiles/filedetails/?id=3817845953 -->
 <!-- Steam guide source (English): the full reference for this mod; the Workshop description only summarizes. Format and sync: pz-family-docs/release.md「完整說明：Steam 指南」 -->
 <!-- 標題：📖 AutoDrive Mod Guide: Devices, Trips, Driving Behavior & Road Requirements -->
-<!-- 摘要：Illustrated guide to the Minidoracat AutoDrive mod: getting the GPS Navigator and Autopilot Module, loot spots and crafting parts, multi-target trips, the driver HUD and voice, driving behavior, power and fuel, and road requirements for mod maps, plus how to report problems. -->
+<!-- 摘要：Illustrated guide to the Minidoracat AutoDrive mod: getting the GPS Navigator and Autopilot Module, loot spots and crafting parts, multi-target trips, the driver HUD, dashboard styles and voice, driving behavior, power and fuel, and road requirements for mod maps, plus how to report problems. -->
 === 🚀 Quick start
 [b]繁體中文版：[/b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817845856]自動駕駛 AutoDrive MOD 完整說明[/url]
 
@@ -16,7 +16,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3792675881
 [/olist]
 {{img:01-autodrive-hud-voice.jpg}}
 [list]
-[*] [b]Personal settings[/b]: the "Minidoracat Autodrive" page in ESC → Options → Mods, or MiniMap gear → Autodrive (HUD theme, layout, scale and voice volume too). In a Tesla Collection car, "FSD card opacity (Tesla)" makes the FSD card above the dashboard 80% or 60% opaque so it hides less of the road.
+[*] [b]Personal settings[/b]: the "Minidoracat Autodrive" page in ESC → Options → Mods, or MiniMap gear → Autodrive (HUD theme including the seven new dashboards, layout, scale and voice volume too); the new dashboards' colors are on the ESC page or in the picker opened by the HUD's "Style" button. In a Tesla Collection car, "FSD card opacity (Tesla)" makes the FSD card above the dashboard 80% or 60% opaque so it hides less of the road.
 [*] [b]Server rules[/b]: sandbox options.
 [/list]
 === 🧰 Devices and recipes
@@ -105,8 +105,8 @@ Plus a screwdriver.
 [list]
 [*] [b]Shows[/b]: status, targets, speed, cruise cap, drive time, time left, gear, slowdown reason, power/fuel.
 [*] [b]Controls[/b]: direct controls on the HUD.
-[*] [b]Looks[/b]: metal, glass, family and side-wing themes; compact and collapsed layouts.
-[*] [b]HUD gone?[/b]: collapsing shrinks it to a small badge above the middle of the dashboard; press the ˄ on the badge to expand it. With the side-wing theme, use the arrows on each side. The panel only shows in the driver's seat, and not in a vehicle without an Autopilot Module while the sandbox option "Auto-drive requires an Autopilot Module" is on (default).
+[*] [b]Looks[/b]: metal, glass, family and side-wing themes; compact and collapsed layouts. Seven new dashboards that replace the vanilla one are picked with the HUD's "Style" button (see "Dashboard styles").
+[*] [b]HUD gone?[/b]: collapsing shrinks it to a small badge above the middle of the dashboard; press the ˄ on the badge to expand it. With the side-wing theme, use the arrows on each side. The panel only shows in the driver's seat, and not in a vehicle without an Autopilot Module while the sandbox option "Auto-drive requires an Autopilot Module" is on (default); the new dashboards show only their collapsed form there instead (see "Dashboard styles").
 [*] [b]Large fonts and side wings[/b]: with the game's Font Size at 33px or 38px (the default "Scale with window height" picks these on taller screens such as 2560×1600 or 4K), the wings draw their text one size smaller so they fit beside the dashboard. If the screen is too narrow, or another mod's dashboard is too short for the wings, the HUD uses the metal top layout and the style button explains why.
 [*] [b]Other mods' dashboards[/b]: when another mod replaces the vanilla dashboard, the panel attaches to that dashboard (the other mod must provide its position).
 [*] [b]Charging info card[/b]: in those vehicles, opening the other mod's charging info card folds the Autodrive card into a small chip; closing it restores the card (a card you had already folded stays folded).
@@ -157,6 +157,37 @@ Plus a screwdriver.
 [*] [b]Road end[/b]: reaching a road end that leaves you to walk also pauses under the stopover option (no voice).
 [*] [b]Never pauses[/b]: ordinary targets, multiplayer or split-screen.
 [*] [b]After unpausing[/b]: driving never restarts on its own.
+[/list]
+=== 🧰 Dashboard styles: new dashboards and colors
+[h3]Seven new dashboards[/h3]
+[list]
+[*] [b]Modern dashboards[/b]: Twin-ring cockpit, Low strip, Three cards, Split corners, Route command bar.
+[*] [b]Retro dashboards[/b]: '93 gauge cluster, '93 strip dash.
+[*] [b]Default unchanged[/b]: if you never switched, you still get "Metal instrument panel", and the four HUD themes look and work as before.
+[*] [b]Replaces the vanilla dashboard[/b]: the game's own vehicle dashboard is hidden, and speed, RPM, fuel, gear and the autodrive controls are all drawn on one dashboard. Switching back to one of the four HUD themes brings the vanilla dashboard back.
+[*] [b]Vehicle buttons[/b]: engine, key, door locks, headlights, radio, heater and trunk still work, with their usual tooltips on hover. For a device the vehicle doesn't have, modern dashboards hide the button and retro dashboards cover the key with a blank cap that can't be pressed.
+[*] [b]Collapse[/b]: folds only the autodrive part; speed, fuel and the vehicle buttons stay.
+[*] [b]No Autopilot Module[/b]: when the sandbox option "Auto-drive requires an Autopilot Module" is on and this vehicle has none, the new dashboards only show their collapsed form, marked "No AutoDrive module installed".
+[*] [b]Size[/b]: the new dashboards follow the game's font size and screen width; "HUD scale" only affects the four HUD themes.
+[*] [b]Split corners[/b]: sits in the bottom-left and bottom-right corners, and the gap between the halves doesn't block the mouse: hovering or right-clicking there reaches the game just like outside the dashboard. On a narrow screen both halves shrink; if the right half meets the minimap it moves to the minimap's left, and if it still doesn't fit it folds into a small status bar.
+[*] [b]Low strip[/b]: switches to a narrow three-row version when the screen isn't wide enough.
+[*] [b]Left-side buttons[/b]: on a small screen with a large font, the game's vertical button bar on the left reaches the bottom of the screen; the new dashboards make room so they don't cover its last buttons.
+[*] [b]Tesla Collection cars[/b]: still show the FSD card instead of a new dashboard.
+[/list]
+[h3]Style picker[/h3]
+[list]
+[*] [b]Open[/b]: press the "Style" button on the HUD to open the "Dashboard style" window, with all 11 styles (the 4 HUD themes plus the 7 new dashboards) as thumbnails.
+[*] [b]Preview first[/b]: click a card and the dashboard at the bottom of the screen switches to it so you can see it.
+[*] [b]Apply to keep[/b]: only "Apply" keeps it; "Cancel", closing the window, leaving the vehicle or moving to a passenger seat switches back to your previous style.
+[*] [b]Controllers[/b]: the picker is mouse-only; on a controller, change "HUD theme" and each dashboard's color on the "Minidoracat Autodrive" page in ESC → Options → Mods.
+[/list]
+[h3]Colors[/h3]
+[list]
+[*] [b]Modern dashboards[/b]: Amber gold, Ice blue, Teal, Violet, Pure white.
+[*] [b]Retro dashboards[/b]: Amber night, Emerald night, "White, red needle", Ivory dial.
+[*] [b]Per dashboard[/b]: each dashboard remembers its own color.
+[*] [b]Where to change it[/b]: in the picker, or in the Mods options (e.g. "Twin-ring cockpit color"). In the picker, the color swatches to the right of a retro card can be clicked directly; hover a swatch to see the color's name.
+[*] [b]Small boxes follow[/b]: with "Show speed details" or "Show diagnostic line" on, those two boxes take the same color as the new dashboard. "White, red needle" and "Ivory dial" have light screens, so the boxes use the dark bezel color instead, keeping green, yellow and red values readable.
 [/list]
 === 🧰 Speed, takeover and sensing
 [h3]Speed gears and brisk MAX[/h3]

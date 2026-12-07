@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "自动驾驶 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "显示在原版车辆仪表上方。主题与布局更改会立即生效。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat 自动驾驶",
-    "UI_MinidoracatAutoDrive_WhatsNew": "修正：部分多人服务器上，自动驾驶不再卡在「准备路线」，也不再转向无力、倒车不动。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "新增：七款现代与复古仪表板可选。按 HUD 的「样式」打开选择窗口，点一下先预览，按「应用」才更换。",
     "UI_MinidoracatAutoDrive_Section": "自动驾驶",
     "UI_MinidoracatAutoDrive_OptionsDescription": "自动驾驶的轨迹显示、驾驶 HUD，以及可选的诊断记录。轨迹粗细只改变客户端像素填充，不增加服务器负担；诊断记录默认关闭。轨迹与 HUD 更改会立即生效。",
     "UI_MinidoracatAutoDrive_ShowTrajectory": "显示自动驾驶轨迹与导航线",
