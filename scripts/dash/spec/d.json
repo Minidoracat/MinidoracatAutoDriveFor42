@@ -1,0 +1,93 @@
+{
+ "_note": "D split corners. Source: temp/stitch-dash-1206/d-states.html (CSS :76-719, markup :724-918) + d-states-notes.md. Left block = vehicle pod (bl), right block = autopilot pod (br). Schema: scripts/dash/spec/SCHEMA.md",
+ "id": "D",
+ "kind": "modern",
+ "variants": {
+  "full": {"blocks": [
+   {"at": "bl", "node":
+    {"k": "row", "w": 400, "h": 120, "pad": 10, "gap": 16, "ai": "x", "bg": "bg", "bd": "border", "r": 6, "kids": [
+     {"k": "col", "w": 152, "jc": "b", "kids": [
+      {"k": "row", "jc": "b", "ai": "s", "kids": [
+       {"k": "row", "gap": 4, "ai": "e", "hot": "spd", "kids": [
+        {"k": "t", "src": "spd", "f": "xl", "c": "text", "h": 40}, {"k": "t", "src": "unit", "c": "muted"}]},
+       {"k": "row", "w": 28, "h": 28, "jc": "c", "bg": "bg", "bd": "border", "r": 6, "hot": "gear", "kids": [{"k": "t", "src": "gear", "c": "text"}]}]},
+      {"k": "col", "gap": 3, "kids": [{"k": "bar", "src": "rpm", "w": 152, "h": 6}, {"k": "t", "src": "rpmt", "c": "muted"}]},
+      {"k": "row", "kids": [
+       {"k": "row", "gap": 6, "hot": "cc", "kids": [{"k": "ic", "v": "cc"}, {"k": "t", "src": "ccv", "c": "auto"}]}]}
+     ]},
+     {"k": "col", "w": 212, "jc": "b", "kids": [
+      {"k": "row", "h": 28, "kids": [
+       {"k": "row", "gap": 4, "kids": [{"k": "ib", "v": "eng"}, {"k": "ib", "v": "key"}]},
+       {"k": "row", "gap": 4, "ml": 12, "kids": [{"k": "ib", "v": "door"}, {"k": "ib", "v": "lamp"}, {"k": "ib", "v": "trunk"}]}]},
+      {"k": "row", "h": 28, "kids": [
+       {"k": "row", "gap": 4, "kids": [{"k": "ib", "v": "radio"}, {"k": "ib", "v": "heat"}]},
+       {"k": "ib", "v": "bat", "b": 0, "ml": 12}]},
+      {"k": "row", "h": 24, "gap": 6, "hot": "fuel", "when": "fuel", "kids": [
+       {"k": "ic", "v": "fside", "s": 10}, {"k": "ic", "v": "fuel"},
+       {"k": "bar", "src": "fuel", "w": 40, "h": 6, "grow": 1}, {"k": "t", "src": "fuelpct", "c": "auto"}]}
+     ]}
+    ]}},
+   {"at": "br", "node":
+    {"k": "col", "h": 120, "pad": 10, "jc": "b", "bg": "bg", "bd": "border", "r": 6, "kids": [
+     {"k": "row", "h": 29, "jc": "b", "gap": 8, "kids": [
+      {"k": "row", "gap": 8, "kids": [
+       {"k": "dot"}, {"k": "t", "src": "status", "c": "text", "hot": "status"},
+       {"k": "t", "src": "trip", "c": "accent", "shrink": 1}]},
+      {"k": "row", "gap": 6, "kids": [{"k": "btn", "v": "detour", "h": 29, "px": 10}, {"k": "btn", "v": "main", "h": 29, "px": 10}]}
+     ]},
+     {"k": "row", "h": 29, "jc": "b", "gap": 8, "kids": [
+      {"k": "row", "kids": [
+       {"k": "row", "h": 29, "pad": [0, 8], "gap": 6, "bg": "bg", "bd": "border", "r": 6, "hot": "cap", "kids": [
+        {"k": "t", "src": "lbl:cap", "c": "muted"}, {"k": "t", "src": "capv", "c": "accent"}]},
+       {"k": "row", "gap": 6, "ml": 12, "kids": [{"k": "t", "src": "lbl:time", "c": "muted"}, {"k": "t", "src": "time", "c": "text"}]},
+       {"k": "row", "gap": 6, "ml": 12, "hot": "eta", "kids": [{"k": "t", "src": "lbl:eta", "c": "muted"}, {"k": "t", "src": "eta", "c": "text"}]}]},
+      {"k": "row", "gap": 8, "kids": [{"k": "t", "src": "lbl:gear", "c": "muted"}, {"k": "seg", "h": 29, "px": 8}]}
+     ]},
+     {"k": "row", "h": 29, "jc": "b", "gap": 8, "kids": [
+      {"k": "row", "gap": 16, "kids": [
+       {"k": "row", "gap": 4, "kids": [
+        {"k": "ib", "v": "zombie"}, {"k": "ib", "v": "corpse"}, {"k": "ib", "v": "auto"},
+        {"k": "ib", "v": "animal"}, {"k": "ib", "v": "speed"}]},
+       {"k": "row", "gap": 4, "kids": [
+        {"k": "row", "h": 28, "pad": [0, 10], "gap": 4, "bg": "bg", "bd": "border", "r": 10, "hot": "chain", "kids": [
+         {"k": "ic", "v": "chain"}, {"k": "t", "src": "chain", "c": "auto"}]},
+        {"k": "ib", "v": "home"}]}]},
+      {"k": "row", "gap": 6, "kids": [
+       {"k": "ib", "v": "vol"}, {"k": "slider", "w": 64, "h": 28},
+       {"k": "ib", "v": "theme"}, {"k": "ib", "v": "fold"}]}
+     ]}
+    ]}}
+  ]},
+  "_fold": "Left pod unchanged; the right pod becomes a 203x44 pill in the bottom-right corner (dot, status, divider, time, expand). Lua also uses fold when the two full pods would collide.",
+  "fold": {"blocks": [
+   {"at": "bl", "node":
+    {"k": "row", "w": 400, "h": 120, "pad": 10, "gap": 16, "ai": "x", "bg": "bg", "bd": "border", "r": 6, "kids": [
+     {"k": "col", "w": 152, "jc": "b", "kids": [
+      {"k": "row", "jc": "b", "ai": "s", "kids": [
+       {"k": "row", "gap": 4, "ai": "e", "hot": "spd", "kids": [
+        {"k": "t", "src": "spd", "f": "xl", "c": "text", "h": 40}, {"k": "t", "src": "unit", "c": "muted"}]},
+       {"k": "row", "w": 28, "h": 28, "jc": "c", "bg": "bg", "bd": "border", "r": 6, "hot": "gear", "kids": [{"k": "t", "src": "gear", "c": "text"}]}]},
+      {"k": "col", "gap": 3, "kids": [{"k": "bar", "src": "rpm", "w": 152, "h": 6}, {"k": "t", "src": "rpmt", "c": "muted"}]},
+      {"k": "row", "kids": [
+       {"k": "row", "gap": 6, "hot": "cc", "kids": [{"k": "ic", "v": "cc"}, {"k": "t", "src": "ccv", "c": "auto"}]}]}
+     ]},
+     {"k": "col", "w": 212, "jc": "b", "kids": [
+      {"k": "row", "h": 28, "kids": [
+       {"k": "row", "gap": 4, "kids": [{"k": "ib", "v": "eng"}, {"k": "ib", "v": "key"}]},
+       {"k": "row", "gap": 4, "ml": 12, "kids": [{"k": "ib", "v": "door"}, {"k": "ib", "v": "lamp"}, {"k": "ib", "v": "trunk"}]}]},
+      {"k": "row", "h": 28, "kids": [
+       {"k": "row", "gap": 4, "kids": [{"k": "ib", "v": "radio"}, {"k": "ib", "v": "heat"}]},
+       {"k": "ib", "v": "bat", "b": 0, "ml": 12}]},
+      {"k": "row", "h": 24, "gap": 6, "hot": "fuel", "when": "fuel", "kids": [
+       {"k": "ic", "v": "fside", "s": 10}, {"k": "ic", "v": "fuel"},
+       {"k": "bar", "src": "fuel", "w": 40, "h": 6, "grow": 1}, {"k": "t", "src": "fuelpct", "c": "auto"}]}
+     ]}
+    ]}},
+   {"at": "br", "node":
+    {"k": "row", "h": 44, "pad": [0, 10], "gap": 10, "bg": "bg", "bd": "border", "r": 10, "kids": [
+     {"k": "row", "gap": 8, "kids": [{"k": "dot"}, {"k": "t", "src": "status", "c": "text", "hot": "status"}]},
+     {"k": "vsep", "h": 16}, {"k": "t", "src": "time", "c": "text"},
+     {"k": "ib", "v": "unfold"}]}}
+  ]}
+ }
+}

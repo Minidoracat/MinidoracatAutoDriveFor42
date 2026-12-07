@@ -1,0 +1,2207 @@
+{
+ "schema": 1,
+ "id": "r1",
+ "_notes": [
+  "座標一律是 1x 像素、相對面板左上角；2x 圖集的格子座標恰好 ×2（atlas.cells 只寫 1x）。",
+  "角度：度、0 朝正上、順時針為正；值 v 對到 a0 + clamp(v/max,0,1)*(a1-a0)。max 是表時依目前單位取 max[unit]。",
+  "旋轉貼圖四邊形：dir=(sin a,-cos a)、nrm=(cos a,sin a)，P(u,s)=pivot+dir*u+nrm*s；TL=P(u1,-w/2) TR=P(u1,+w/2) BR=P(u0,+w/2) BL=P(u0,-w/2)，UV 依序 (0,0)(1,0)(1,1)(0,1)。",
+  "畫序：base → faces[單位] → targets 的 states／cell／down／alt／blind → lamps → glyphs → gears／cruise → texts 與鍵上 label → 鍵燈（亮才畫）→ caps／needles（陰影、edge、本體）／sliders → volume 填色與滑塊 → hubs。",
+  "白色格子（lamps、glyphs、gears 字形與框、fside、cruise 圖示、r_needle／r_needle_edge／r_captri）乘上指定 token 色；其餘照原色畫。",
+  "down：按下時把 down.cell 畫在 down.at，蓋掉凸起樣子；鍵 rect、lamp rect 不動，鍵上 Lua 文字下移 label.downDy。鍵上圖示已烘在格子裡。",
+  "blind：車上沒有該設備的車況鍵，畫 blind.cell，不畫 label、不亮燈、不可按。",
+  "lamp：鍵燈槽暗色已烘；亮時用 lampInk（預設 lamp；主鈕危險態用 alt.danger.lampInk）填滿 lamp rect。",
+  "label.upAlpha：R2 有燈鍵凸起時文字 α（按下為 1）；鍵上圖示的 α 已烘好。",
+  "texts：Lua 用遊戲字型；size 為像素；align l／c／r 對齊 rect；有 labelInk 的欄位先畫標籤（巡航上限／行車時間／預計剩餘，labelInk）再隔 gap 畫值（ink），標籤＋值當一組照 align 對齊；follow＝接在該欄文字實際寬度後面 gap 處（trip 接 status）；alpha 缺省為 1。",
+  "detour 目標只在受阻時存在（when=blocked）；R1 顯示時 LCD 文字右端裁在 clipWhenDetour。",
+  "states：鎖芯（ON／OFF／EMPTY／WIRE）與 R2 引擎撥桿（ON／OFF）整塊烘好，永遠畫目前狀態那格。",
+  "指針陰影：needle 貼圖塗黑、偏移 shadow[1..2]、α shadow[3]；描邊用 edgeInk[色調]＝(token, α)，再畫本體 ink。",
+  "hubs：所有指針畫完後，格子中心對準 pivot。sliders／knob：格子左上＝(x - ax, y)，x 依值線性內插 x0..x1。",
+  "volume：軌道從 track.x 填到滑塊中心（語音開＝fillInk、關＝mutedInk）；滑塊中心 x = x0 + v*(x1-x0)。",
+  "gears（R2）：order 逐格、每格寬 pitch，只畫車上有的檔（P R N＋前進檔數），從槽左邊排起；非目前檔畫 dim 格（dimInk α dimAlpha）、目前檔畫 cur 格＋frame（curInk）；格子在每格內水平、垂直置中。",
+  "cruise（R2）：開＝on 色並畫 1px 框（frameOn），關＝off 色 α offAlpha。",
+  "glyphs.status：依狀態取 cells[dot|ring|sq|tri]，置中畫在 rect；glyphs.cc（R1）開＝on、關＝off；fside 只畫加油口那一側。",
+  "lamps（警示燈）：亮＝on token（引擎預設 danger，其餘 warn，Lua 可依嚴重度改）、熄＝off token α offAlpha，圖示置中畫在 rect。",
+  "tip=true 的目標只給滑鼠提示用，不可按；鍵 rect 同時是點擊區。",
+  "語音鍵：凸起＝語音關（vol_off 圖示）、按下＝語音開（vol_on），兩種圖示分別烘在 shell 與 down 格子。"
+ ],
+ "atlas": {
+  "files": {
+   "amber": {
+    "1x": "r1_amber_1x.png",
+    "2x": "r1_amber_2x.png"
+   },
+   "green": {
+    "1x": "r1_green_1x.png",
+    "2x": "r1_green_2x.png"
+   },
+   "white": {
+    "1x": "r1_white_1x.png",
+    "2x": "r1_white_2x.png"
+   },
+   "ivory": {
+    "1x": "r1_ivory_1x.png",
+    "2x": "r1_ivory_2x.png"
+   }
+  },
+  "w": 1024,
+  "h": 512,
+  "gap": 2,
+  "cells": {
+   "bl_door": [
+    849,
+    301,
+    30,
+    30
+   ],
+   "bl_heat": [
+    881,
+    301,
+    30,
+    30
+   ],
+   "bl_lamp": [
+    913,
+    301,
+    30,
+    30
+   ],
+   "bl_radio": [
+    945,
+    301,
+    30,
+    30
+   ],
+   "bl_trunk": [
+    977,
+    301,
+    30,
+    30
+   ],
+   "ccIcon": [
+    157,
+    338,
+    14,
+    14
+   ],
+   "dnF_fold": [
+    201,
+    301,
+    34,
+    35
+   ],
+   "dn_animal": [
+    237,
+    301,
+    34,
+    35
+   ],
+   "dn_auto": [
+    273,
+    301,
+    34,
+    35
+   ],
+   "dn_chain": [
+    89,
+    301,
+    64,
+    35
+   ],
+   "dn_corpse": [
+    309,
+    301,
+    34,
+    35
+   ],
+   "dn_door": [
+    345,
+    301,
+    34,
+    35
+   ],
+   "dn_eng": [
+    1,
+    301,
+    86,
+    35
+   ],
+   "dn_fold": [
+    381,
+    301,
+    34,
+    35
+   ],
+   "dn_g1": [
+    417,
+    301,
+    34,
+    35
+   ],
+   "dn_g2": [
+    453,
+    301,
+    34,
+    35
+   ],
+   "dn_g3": [
+    489,
+    301,
+    34,
+    35
+   ],
+   "dn_g4": [
+    155,
+    301,
+    44,
+    35
+   ],
+   "dn_heat": [
+    525,
+    301,
+    34,
+    35
+   ],
+   "dn_home": [
+    561,
+    301,
+    34,
+    35
+   ],
+   "dn_lamp": [
+    597,
+    301,
+    34,
+    35
+   ],
+   "dn_main": [
+    797,
+    151,
+    106,
+    35
+   ],
+   "dn_radio": [
+    633,
+    301,
+    34,
+    35
+   ],
+   "dn_speed": [
+    669,
+    301,
+    34,
+    35
+   ],
+   "dn_theme": [
+    705,
+    301,
+    34,
+    35
+   ],
+   "dn_trunk": [
+    741,
+    301,
+    34,
+    35
+   ],
+   "dn_vol": [
+    777,
+    301,
+    34,
+    35
+   ],
+   "dn_zombie": [
+    813,
+    301,
+    34,
+    35
+   ],
+   "face_kmh": [
+    149,
+    151,
+    132,
+    132
+   ],
+   "face_mph": [
+    283,
+    151,
+    132,
+    132
+   ],
+   "foldR": [
+    1,
+    151,
+    146,
+    148
+   ],
+   "hubM": [
+    173,
+    338,
+    12,
+    12
+   ],
+   "hubS": [
+    19,
+    338,
+    18,
+    18
+   ],
+   "hubT": [
+    139,
+    338,
+    16,
+    16
+   ],
+   "ign_EMPTY": [
+    417,
+    151,
+    80,
+    62
+   ],
+   "ign_OFF": [
+    499,
+    151,
+    80,
+    62
+   ],
+   "ign_ON": [
+    581,
+    151,
+    80,
+    62
+   ],
+   "ign_WIRE": [
+    663,
+    151,
+    80,
+    62
+   ],
+   "knob": [
+    1,
+    338,
+    16,
+    24
+   ],
+   "mainDanger": [
+    905,
+    151,
+    106,
+    35
+   ],
+   "shellL": [
+    1,
+    1,
+    540,
+    148
+   ],
+   "shellR": [
+    543,
+    1,
+    420,
+    148
+   ],
+   "soft": [
+    745,
+    151,
+    50,
+    44
+   ],
+   "st_dot": [
+    187,
+    338,
+    9,
+    9
+   ],
+   "st_ring": [
+    198,
+    338,
+    9,
+    9
+   ],
+   "st_sq": [
+    209,
+    338,
+    9,
+    9
+   ],
+   "st_tri": [
+    220,
+    338,
+    9,
+    9
+   ],
+   "triL": [
+    231,
+    338,
+    6,
+    8
+   ],
+   "triR": [
+    239,
+    338,
+    6,
+    8
+   ],
+   "wl_batt": [
+    39,
+    338,
+    18,
+    18
+   ],
+   "wl_bulb": [
+    59,
+    338,
+    18,
+    18
+   ],
+   "wl_door": [
+    79,
+    338,
+    18,
+    18
+   ],
+   "wl_engine": [
+    99,
+    338,
+    18,
+    18
+   ],
+   "wl_fuel": [
+    119,
+    338,
+    18,
+    18
+   ]
+  }
+ },
+ "singles": {
+  "needle": {
+   "file": "r_needle.png",
+   "size": [
+    16,
+    128
+   ]
+  },
+  "needleEdge": {
+   "file": "r_needle_edge.png",
+   "size": [
+    16,
+    128
+   ]
+  },
+  "captri": {
+   "file": "r_captri.png",
+   "size": [
+    49,
+    38
+   ]
+  }
+ },
+ "edgeInk": {
+  "amber": [
+   "lampBg",
+   0.78
+  ],
+  "green": [
+   "lampBg",
+   0.78
+  ],
+  "white": [
+   "lampBg",
+   0.78
+  ],
+  "ivory": [
+   "face",
+   1.0
+  ]
+ },
+ "variants": {
+  "full": {
+   "faces": {
+    "kmh": {
+     "cell": "face_kmh",
+     "at": [
+      138,
+      8
+     ]
+    },
+    "mph": {
+     "cell": "face_mph",
+     "at": [
+      138,
+      8
+     ]
+    }
+   },
+   "lamps": [
+    {
+     "id": "engine",
+     "rect": [
+      368,
+      12,
+      18,
+      18
+     ],
+     "cell": "wl_engine",
+     "on": "danger",
+     "off": "inkDim",
+     "offAlpha": 0.32
+    },
+    {
+     "id": "batt",
+     "rect": [
+      402,
+      12,
+      18,
+      18
+     ],
+     "cell": "wl_batt",
+     "on": "warn",
+     "off": "inkDim",
+     "offAlpha": 0.32
+    },
+    {
+     "id": "door",
+     "rect": [
+      436,
+      12,
+      18,
+      18
+     ],
+     "cell": "wl_door",
+     "on": "warn",
+     "off": "inkDim",
+     "offAlpha": 0.32
+    },
+    {
+     "id": "bulb",
+     "rect": [
+      470,
+      12,
+      18,
+      18
+     ],
+     "cell": "wl_bulb",
+     "on": "warn",
+     "off": "inkDim",
+     "offAlpha": 0.32
+    },
+    {
+     "id": "fuel",
+     "rect": [
+      504,
+      12,
+      18,
+      18
+     ],
+     "cell": "wl_fuel",
+     "on": "warn",
+     "off": "inkDim",
+     "offAlpha": 0.32
+    }
+   ],
+   "needles": [
+    {
+     "id": "rpm",
+     "pivot": [
+      78,
+      76
+     ],
+     "len": 47,
+     "tail": 10,
+     "base": 3.2,
+     "a0": -120,
+     "a1": 120,
+     "max": 7,
+     "quad": {
+      "w": 5.12,
+      "u0": -11.9,
+      "u1": 48.9
+     },
+     "tex": "needle",
+     "edge": "needleEdge",
+     "ink": "needle",
+     "shadow": [
+      1.2,
+      1.8,
+      0.35
+     ]
+    },
+    {
+     "id": "spd",
+     "pivot": [
+      204,
+      74
+     ],
+     "len": 58,
+     "tail": 9,
+     "base": 3.2,
+     "a0": -120,
+     "a1": 120,
+     "max": {
+      "kmh": 120,
+      "mph": 80
+     },
+     "quad": {
+      "w": 5.12,
+      "u0": -11.233,
+      "u1": 60.233
+     },
+     "tex": "needle",
+     "edge": "needleEdge",
+     "ink": "needle",
+     "shadow": [
+      1.2,
+      1.8,
+      0.35
+     ]
+    },
+    {
+     "id": "fuel",
+     "pivot": [
+      310,
+      50
+     ],
+     "len": 19,
+     "tail": 5,
+     "base": 2.6,
+     "a0": -55,
+     "a1": 55,
+     "max": 1,
+     "quad": {
+      "w": 4.16,
+      "u0": -5.8,
+      "u1": 19.8
+     },
+     "tex": "needle",
+     "edge": "needleEdge",
+     "ink": "needle",
+     "shadow": [
+      1.2,
+      1.8,
+      0.35
+     ]
+    },
+    {
+     "id": "bat",
+     "pivot": [
+      310,
+      114
+     ],
+     "len": 19,
+     "tail": 5,
+     "base": 2.6,
+     "a0": -55,
+     "a1": 55,
+     "max": 1,
+     "quad": {
+      "w": 4.16,
+      "u0": -5.8,
+      "u1": 19.8
+     },
+     "tex": "needle",
+     "edge": "needleEdge",
+     "ink": "needle",
+     "shadow": [
+      1.2,
+      1.8,
+      0.35
+     ]
+    }
+   ],
+   "caps": [
+    {
+     "id": "cap",
+     "pivot": [
+      204,
+      74
+     ],
+     "a0": -120,
+     "a1": 120,
+     "max": {
+      "kmh": 120,
+      "mph": 80
+     },
+     "tex": "captri",
+     "quad": {
+      "w": 12.208,
+      "u0": 58.0,
+      "u1": 67.5
+     },
+     "ink": "ink"
+    }
+   ],
+   "hubs": [
+    {
+     "cell": "hubT",
+     "pivot": [
+      78,
+      76
+     ]
+    },
+    {
+     "cell": "hubS",
+     "pivot": [
+      204,
+      74
+     ]
+    },
+    {
+     "cell": "hubM",
+     "pivot": [
+      310,
+      50
+     ]
+    },
+    {
+     "cell": "hubM",
+     "pivot": [
+      310,
+      114
+     ]
+    }
+   ],
+   "size": [
+    960,
+    148
+   ],
+   "base": [
+    {
+     "cell": "shellL",
+     "at": [
+      0,
+      0
+     ]
+    },
+    {
+     "cell": "shellR",
+     "at": [
+      540,
+      0
+     ]
+    }
+   ],
+   "targets": [
+    {
+     "id": "key",
+     "rect": [
+      360,
+      40,
+      80,
+      62
+     ],
+     "states": {
+      "ON": {
+       "cell": "ign_ON",
+       "at": [
+        360,
+        40
+       ]
+      },
+      "OFF": {
+       "cell": "ign_OFF",
+       "at": [
+        360,
+        40
+       ]
+      },
+      "EMPTY": {
+       "cell": "ign_EMPTY",
+       "at": [
+        360,
+        40
+       ]
+      },
+      "WIRE": {
+       "cell": "ign_WIRE",
+       "at": [
+        360,
+        40
+       ]
+      }
+     },
+     "tip": true
+    },
+    {
+     "id": "eng",
+     "rect": [
+      448,
+      56,
+      82,
+      30
+     ],
+     "down": {
+      "cell": "dn_eng",
+      "at": [
+       446,
+       56
+      ]
+     },
+     "lamp": [
+      482,
+      59,
+      14,
+      3
+     ]
+    },
+    {
+     "id": "door",
+     "rect": [
+      360,
+      108,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_door",
+      "at": [
+       358,
+       108
+      ]
+     },
+     "lamp": [
+      368,
+      111,
+      14,
+      3
+     ],
+     "blind": {
+      "cell": "bl_door",
+      "at": [
+       360,
+       108
+      ]
+     }
+    },
+    {
+     "id": "lamp",
+     "rect": [
+      395,
+      108,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_lamp",
+      "at": [
+       393,
+       108
+      ]
+     },
+     "lamp": [
+      403,
+      111,
+      14,
+      3
+     ],
+     "blind": {
+      "cell": "bl_lamp",
+      "at": [
+       395,
+       108
+      ]
+     }
+    },
+    {
+     "id": "radio",
+     "rect": [
+      430,
+      108,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_radio",
+      "at": [
+       428,
+       108
+      ]
+     },
+     "lamp": [
+      438,
+      111,
+      14,
+      3
+     ],
+     "blind": {
+      "cell": "bl_radio",
+      "at": [
+       430,
+       108
+      ]
+     }
+    },
+    {
+     "id": "heat",
+     "rect": [
+      465,
+      108,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_heat",
+      "at": [
+       463,
+       108
+      ]
+     },
+     "lamp": [
+      473,
+      111,
+      14,
+      3
+     ],
+     "blind": {
+      "cell": "bl_heat",
+      "at": [
+       465,
+       108
+      ]
+     }
+    },
+    {
+     "id": "trunk",
+     "rect": [
+      500,
+      108,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_trunk",
+      "at": [
+       498,
+       108
+      ]
+     },
+     "lamp": [
+      508,
+      111,
+      14,
+      3
+     ],
+     "blind": {
+      "cell": "bl_trunk",
+      "at": [
+       500,
+       108
+      ]
+     }
+    },
+    {
+     "id": "main",
+     "rect": [
+      546,
+      68,
+      102,
+      30
+     ],
+     "down": {
+      "cell": "dn_main",
+      "at": [
+       544,
+       68
+      ]
+     },
+     "lamp": [
+      590,
+      71,
+      14,
+      3
+     ],
+     "label": {
+      "rect": [
+       555,
+       79,
+       84,
+       14
+      ],
+      "size": 14,
+      "ink": "keyInk",
+      "align": "c",
+      "downDy": 2
+     },
+     "alt": {
+      "danger": {
+       "cell": "mainDanger",
+       "at": [
+        544,
+        68
+       ],
+       "ink": "danger",
+       "lampInk": "danger"
+      }
+     }
+    },
+    {
+     "id": "g1",
+     "rect": [
+      688,
+      68,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_g1",
+      "at": [
+       686,
+       68
+      ]
+     },
+     "lamp": [
+      696,
+      71,
+      14,
+      3
+     ],
+     "label": {
+      "rect": [
+       694,
+       79,
+       18,
+       14
+      ],
+      "size": 14,
+      "ink": "keyInk",
+      "align": "c",
+      "downDy": 2
+     }
+    },
+    {
+     "id": "g2",
+     "rect": [
+      722,
+      68,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_g2",
+      "at": [
+       720,
+       68
+      ]
+     },
+     "lamp": [
+      730,
+      71,
+      14,
+      3
+     ],
+     "label": {
+      "rect": [
+       728,
+       79,
+       18,
+       14
+      ],
+      "size": 14,
+      "ink": "keyInk",
+      "align": "c",
+      "downDy": 2
+     }
+    },
+    {
+     "id": "g3",
+     "rect": [
+      756,
+      68,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_g3",
+      "at": [
+       754,
+       68
+      ]
+     },
+     "lamp": [
+      764,
+      71,
+      14,
+      3
+     ],
+     "label": {
+      "rect": [
+       762,
+       79,
+       18,
+       14
+      ],
+      "size": 14,
+      "ink": "keyInk",
+      "align": "c",
+      "downDy": 2
+     }
+    },
+    {
+     "id": "g4",
+     "rect": [
+      790,
+      68,
+      40,
+      30
+     ],
+     "down": {
+      "cell": "dn_g4",
+      "at": [
+       788,
+       68
+      ]
+     },
+     "lamp": [
+      803,
+      71,
+      14,
+      3
+     ],
+     "label": {
+      "rect": [
+       796,
+       79,
+       28,
+       14
+      ],
+      "size": 14,
+      "ink": "keyInk",
+      "align": "c",
+      "downDy": 2
+     }
+    },
+    {
+     "id": "chain",
+     "rect": [
+      850,
+      68,
+      60,
+      30
+     ],
+     "down": {
+      "cell": "dn_chain",
+      "at": [
+       848,
+       68
+      ]
+     },
+     "label": {
+      "rect": [
+       876,
+       79,
+       28,
+       14
+      ],
+      "size": 14,
+      "ink": "keyInk",
+      "align": "l",
+      "downDy": 2
+     }
+    },
+    {
+     "id": "home",
+     "rect": [
+      914,
+      68,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_home",
+      "at": [
+       912,
+       68
+      ]
+     }
+    },
+    {
+     "id": "zombie",
+     "rect": [
+      546,
+      103,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_zombie",
+      "at": [
+       544,
+       103
+      ]
+     },
+     "lamp": [
+      554,
+      106,
+      14,
+      3
+     ]
+    },
+    {
+     "id": "corpse",
+     "rect": [
+      580,
+      103,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_corpse",
+      "at": [
+       578,
+       103
+      ]
+     },
+     "lamp": [
+      588,
+      106,
+      14,
+      3
+     ]
+    },
+    {
+     "id": "auto",
+     "rect": [
+      614,
+      103,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_auto",
+      "at": [
+       612,
+       103
+      ]
+     },
+     "lamp": [
+      622,
+      106,
+      14,
+      3
+     ]
+    },
+    {
+     "id": "animal",
+     "rect": [
+      648,
+      103,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_animal",
+      "at": [
+       646,
+       103
+      ]
+     },
+     "lamp": [
+      656,
+      106,
+      14,
+      3
+     ]
+    },
+    {
+     "id": "speed",
+     "rect": [
+      682,
+      103,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_speed",
+      "at": [
+       680,
+       103
+      ]
+     },
+     "lamp": [
+      690,
+      106,
+      14,
+      3
+     ]
+    },
+    {
+     "id": "vol",
+     "rect": [
+      747,
+      103,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_vol",
+      "at": [
+       745,
+       103
+      ]
+     },
+     "lamp": [
+      755,
+      106,
+      14,
+      3
+     ]
+    },
+    {
+     "id": "volume",
+     "rect": [
+      781,
+      103,
+      64,
+      30
+     ]
+    },
+    {
+     "id": "theme",
+     "rect": [
+      880,
+      103,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_theme",
+      "at": [
+       878,
+       103
+      ]
+     }
+    },
+    {
+     "id": "fold",
+     "rect": [
+      914,
+      103,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_fold",
+      "at": [
+       912,
+       103
+      ]
+     }
+    },
+    {
+     "id": "detour",
+     "rect": [
+      890,
+      17,
+      48,
+      42
+     ],
+     "when": "blocked",
+     "cell": {
+      "cell": "soft",
+      "at": [
+       889,
+       16
+      ]
+     },
+     "label": {
+      "rect": [
+       894,
+       38,
+       40,
+       16
+      ],
+      "size": 12,
+      "ink": "lcdInk",
+      "align": "c",
+      "downDy": 0
+     }
+    },
+    {
+     "id": "status",
+     "rect": [
+      573,
+      17,
+      361,
+      20
+     ],
+     "tip": true
+    },
+    {
+     "id": "cap",
+     "rect": [
+      556,
+      39,
+      89,
+      20
+     ],
+     "tip": true
+    },
+    {
+     "id": "eta",
+     "rect": [
+      786,
+      39,
+      109,
+      20
+     ],
+     "tip": true
+    },
+    {
+     "id": "bat",
+     "rect": [
+      282,
+      78,
+      56,
+      56
+     ],
+     "tip": true
+    },
+    {
+     "id": "fuel",
+     "rect": [
+      282,
+      14,
+      56,
+      56
+     ],
+     "tip": true
+    },
+    {
+     "id": "gear",
+     "rect": [
+      173,
+      102,
+      22,
+      22
+     ],
+     "tip": true
+    },
+    {
+     "id": "cc",
+     "rect": [
+      195,
+      102,
+      40,
+      22
+     ],
+     "tip": true
+    }
+   ],
+   "glyphs": [
+    {
+     "id": "status",
+     "rect": [
+      556,
+      22,
+      9,
+      9
+     ],
+     "cells": {
+      "dot": "st_dot",
+      "ring": "st_ring",
+      "sq": "st_sq",
+      "tri": "st_tri"
+     },
+     "ink": "lcdInk"
+    },
+    {
+     "id": "cc",
+     "rect": [
+      197,
+      106,
+      14,
+      14
+     ],
+     "cell": "ccIcon",
+     "on": "lcdInk",
+     "off": "lcdInkDim"
+    },
+    {
+     "id": "fside",
+     "ink": "ink",
+     "left": {
+      "cell": "triL",
+      "at": [
+       302,
+       57
+      ]
+     },
+     "right": {
+      "cell": "triR",
+      "at": [
+       315,
+       57
+      ]
+     }
+    }
+   ],
+   "texts": [
+    {
+     "id": "status",
+     "rect": [
+      573,
+      17,
+      361,
+      20
+     ],
+     "size": 16,
+     "ink": "lcdInk",
+     "align": "l"
+    },
+    {
+     "id": "trip",
+     "follow": "status",
+     "gap": 14,
+     "size": 16,
+     "ink": "lcdInk",
+     "align": "l"
+    },
+    {
+     "id": "cap",
+     "rect": [
+      556,
+      39,
+      89,
+      20
+     ],
+     "size": 14,
+     "ink": "lcdInk",
+     "labelInk": "lcdInkDim",
+     "gap": 5,
+     "align": "l"
+    },
+    {
+     "id": "time",
+     "rect": [
+      665,
+      39,
+      101,
+      20
+     ],
+     "size": 14,
+     "ink": "lcdInk",
+     "labelInk": "lcdInkDim",
+     "gap": 5,
+     "align": "l"
+    },
+    {
+     "id": "eta",
+     "rect": [
+      786,
+      39,
+      109,
+      20
+     ],
+     "size": 14,
+     "ink": "lcdInk",
+     "labelInk": "lcdInkDim",
+     "gap": 5,
+     "align": "l"
+    },
+    {
+     "id": "tag",
+     "rect": [
+      656,
+      73,
+      28,
+      20
+     ],
+     "size": 14,
+     "ink": "keyInk",
+     "alpha": 0.7,
+     "align": "l"
+    },
+    {
+     "id": "gear",
+     "rect": [
+      178,
+      106,
+      14,
+      14
+     ],
+     "size": 14,
+     "ink": "lcdInk",
+     "align": "l"
+    },
+    {
+     "id": "ccv",
+     "rect": [
+      212,
+      106,
+      18,
+      14
+     ],
+     "size": 14,
+     "ink": "lcdInk",
+     "off": "lcdInkDim",
+     "align": "r"
+    }
+   ],
+   "volume": {
+    "rect": [
+     781,
+     103,
+     64,
+     30
+    ],
+    "track": [
+     781,
+     116,
+     64,
+     4
+    ],
+    "x0": 781,
+    "x1": 845,
+    "fillInk": "lamp",
+    "mutedInk": "lampBg",
+    "knob": {
+     "cell": "knob",
+     "ax": 8,
+     "y": 106
+    }
+   },
+   "clipWhenDetour": 884
+  },
+  "fold": {
+   "faces": {
+    "kmh": {
+     "cell": "face_kmh",
+     "at": [
+      138,
+      8
+     ]
+    },
+    "mph": {
+     "cell": "face_mph",
+     "at": [
+      138,
+      8
+     ]
+    }
+   },
+   "lamps": [
+    {
+     "id": "engine",
+     "rect": [
+      368,
+      12,
+      18,
+      18
+     ],
+     "cell": "wl_engine",
+     "on": "danger",
+     "off": "inkDim",
+     "offAlpha": 0.32
+    },
+    {
+     "id": "batt",
+     "rect": [
+      402,
+      12,
+      18,
+      18
+     ],
+     "cell": "wl_batt",
+     "on": "warn",
+     "off": "inkDim",
+     "offAlpha": 0.32
+    },
+    {
+     "id": "door",
+     "rect": [
+      436,
+      12,
+      18,
+      18
+     ],
+     "cell": "wl_door",
+     "on": "warn",
+     "off": "inkDim",
+     "offAlpha": 0.32
+    },
+    {
+     "id": "bulb",
+     "rect": [
+      470,
+      12,
+      18,
+      18
+     ],
+     "cell": "wl_bulb",
+     "on": "warn",
+     "off": "inkDim",
+     "offAlpha": 0.32
+    },
+    {
+     "id": "fuel",
+     "rect": [
+      504,
+      12,
+      18,
+      18
+     ],
+     "cell": "wl_fuel",
+     "on": "warn",
+     "off": "inkDim",
+     "offAlpha": 0.32
+    }
+   ],
+   "needles": [
+    {
+     "id": "rpm",
+     "pivot": [
+      78,
+      76
+     ],
+     "len": 47,
+     "tail": 10,
+     "base": 3.2,
+     "a0": -120,
+     "a1": 120,
+     "max": 7,
+     "quad": {
+      "w": 5.12,
+      "u0": -11.9,
+      "u1": 48.9
+     },
+     "tex": "needle",
+     "edge": "needleEdge",
+     "ink": "needle",
+     "shadow": [
+      1.2,
+      1.8,
+      0.35
+     ]
+    },
+    {
+     "id": "spd",
+     "pivot": [
+      204,
+      74
+     ],
+     "len": 58,
+     "tail": 9,
+     "base": 3.2,
+     "a0": -120,
+     "a1": 120,
+     "max": {
+      "kmh": 120,
+      "mph": 80
+     },
+     "quad": {
+      "w": 5.12,
+      "u0": -11.233,
+      "u1": 60.233
+     },
+     "tex": "needle",
+     "edge": "needleEdge",
+     "ink": "needle",
+     "shadow": [
+      1.2,
+      1.8,
+      0.35
+     ]
+    },
+    {
+     "id": "fuel",
+     "pivot": [
+      310,
+      50
+     ],
+     "len": 19,
+     "tail": 5,
+     "base": 2.6,
+     "a0": -55,
+     "a1": 55,
+     "max": 1,
+     "quad": {
+      "w": 4.16,
+      "u0": -5.8,
+      "u1": 19.8
+     },
+     "tex": "needle",
+     "edge": "needleEdge",
+     "ink": "needle",
+     "shadow": [
+      1.2,
+      1.8,
+      0.35
+     ]
+    },
+    {
+     "id": "bat",
+     "pivot": [
+      310,
+      114
+     ],
+     "len": 19,
+     "tail": 5,
+     "base": 2.6,
+     "a0": -55,
+     "a1": 55,
+     "max": 1,
+     "quad": {
+      "w": 4.16,
+      "u0": -5.8,
+      "u1": 19.8
+     },
+     "tex": "needle",
+     "edge": "needleEdge",
+     "ink": "needle",
+     "shadow": [
+      1.2,
+      1.8,
+      0.35
+     ]
+    }
+   ],
+   "caps": [
+    {
+     "id": "cap",
+     "pivot": [
+      204,
+      74
+     ],
+     "a0": -120,
+     "a1": 120,
+     "max": {
+      "kmh": 120,
+      "mph": 80
+     },
+     "tex": "captri",
+     "quad": {
+      "w": 12.208,
+      "u0": 58.0,
+      "u1": 67.5
+     },
+     "ink": "ink"
+    }
+   ],
+   "hubs": [
+    {
+     "cell": "hubT",
+     "pivot": [
+      78,
+      76
+     ]
+    },
+    {
+     "cell": "hubS",
+     "pivot": [
+      204,
+      74
+     ]
+    },
+    {
+     "cell": "hubM",
+     "pivot": [
+      310,
+      50
+     ]
+    },
+    {
+     "cell": "hubM",
+     "pivot": [
+      310,
+      114
+     ]
+    }
+   ],
+   "size": [
+    686,
+    148
+   ],
+   "base": [
+    {
+     "cell": "shellL",
+     "at": [
+      0,
+      0
+     ]
+    },
+    {
+     "cell": "foldR",
+     "at": [
+      540,
+      0
+     ]
+    }
+   ],
+   "targets": [
+    {
+     "id": "key",
+     "rect": [
+      360,
+      40,
+      80,
+      62
+     ],
+     "states": {
+      "ON": {
+       "cell": "ign_ON",
+       "at": [
+        360,
+        40
+       ]
+      },
+      "OFF": {
+       "cell": "ign_OFF",
+       "at": [
+        360,
+        40
+       ]
+      },
+      "EMPTY": {
+       "cell": "ign_EMPTY",
+       "at": [
+        360,
+        40
+       ]
+      },
+      "WIRE": {
+       "cell": "ign_WIRE",
+       "at": [
+        360,
+        40
+       ]
+      }
+     },
+     "tip": true
+    },
+    {
+     "id": "eng",
+     "rect": [
+      448,
+      56,
+      82,
+      30
+     ],
+     "down": {
+      "cell": "dn_eng",
+      "at": [
+       446,
+       56
+      ]
+     },
+     "lamp": [
+      482,
+      59,
+      14,
+      3
+     ]
+    },
+    {
+     "id": "door",
+     "rect": [
+      360,
+      108,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_door",
+      "at": [
+       358,
+       108
+      ]
+     },
+     "lamp": [
+      368,
+      111,
+      14,
+      3
+     ],
+     "blind": {
+      "cell": "bl_door",
+      "at": [
+       360,
+       108
+      ]
+     }
+    },
+    {
+     "id": "lamp",
+     "rect": [
+      395,
+      108,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_lamp",
+      "at": [
+       393,
+       108
+      ]
+     },
+     "lamp": [
+      403,
+      111,
+      14,
+      3
+     ],
+     "blind": {
+      "cell": "bl_lamp",
+      "at": [
+       395,
+       108
+      ]
+     }
+    },
+    {
+     "id": "radio",
+     "rect": [
+      430,
+      108,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_radio",
+      "at": [
+       428,
+       108
+      ]
+     },
+     "lamp": [
+      438,
+      111,
+      14,
+      3
+     ],
+     "blind": {
+      "cell": "bl_radio",
+      "at": [
+       430,
+       108
+      ]
+     }
+    },
+    {
+     "id": "heat",
+     "rect": [
+      465,
+      108,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_heat",
+      "at": [
+       463,
+       108
+      ]
+     },
+     "lamp": [
+      473,
+      111,
+      14,
+      3
+     ],
+     "blind": {
+      "cell": "bl_heat",
+      "at": [
+       465,
+       108
+      ]
+     }
+    },
+    {
+     "id": "trunk",
+     "rect": [
+      500,
+      108,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dn_trunk",
+      "at": [
+       498,
+       108
+      ]
+     },
+     "lamp": [
+      508,
+      111,
+      14,
+      3
+     ],
+     "blind": {
+      "cell": "bl_trunk",
+      "at": [
+       500,
+       108
+      ]
+     }
+    },
+    {
+     "id": "fold",
+     "rect": [
+      640,
+      104,
+      30,
+      30
+     ],
+     "down": {
+      "cell": "dnF_fold",
+      "at": [
+       638,
+       104
+      ]
+     }
+    },
+    {
+     "id": "status",
+     "rect": [
+      546,
+      13,
+      124,
+      86
+     ],
+     "tip": true
+    },
+    {
+     "id": "bat",
+     "rect": [
+      282,
+      78,
+      56,
+      56
+     ],
+     "tip": true
+    },
+    {
+     "id": "fuel",
+     "rect": [
+      282,
+      14,
+      56,
+      56
+     ],
+     "tip": true
+    },
+    {
+     "id": "gear",
+     "rect": [
+      173,
+      102,
+      22,
+      22
+     ],
+     "tip": true
+    },
+    {
+     "id": "cc",
+     "rect": [
+      195,
+      102,
+      40,
+      22
+     ],
+     "tip": true
+    }
+   ],
+   "glyphs": [
+    {
+     "id": "status",
+     "rect": [
+      556,
+      36,
+      9,
+      9
+     ],
+     "cells": {
+      "dot": "st_dot",
+      "ring": "st_ring",
+      "sq": "st_sq",
+      "tri": "st_tri"
+     },
+     "ink": "lcdInk"
+    },
+    {
+     "id": "cc",
+     "rect": [
+      197,
+      106,
+      14,
+      14
+     ],
+     "cell": "ccIcon",
+     "on": "lcdInk",
+     "off": "lcdInkDim"
+    },
+    {
+     "id": "fside",
+     "ink": "ink",
+     "left": {
+      "cell": "triL",
+      "at": [
+       302,
+       57
+      ]
+     },
+     "right": {
+      "cell": "triR",
+      "at": [
+       315,
+       57
+      ]
+     }
+    }
+   ],
+   "texts": [
+    {
+     "id": "status",
+     "rect": [
+      572,
+      30,
+      88,
+      20
+     ],
+     "size": 16,
+     "ink": "lcdInk",
+     "align": "l"
+    },
+    {
+     "id": "time",
+     "rect": [
+      556,
+      62,
+      104,
+      20
+     ],
+     "size": 14,
+     "ink": "lcdInk",
+     "labelInk": "lcdInkDim",
+     "gap": 5,
+     "align": "l"
+    },
+    {
+     "id": "gear",
+     "rect": [
+      178,
+      106,
+      14,
+      14
+     ],
+     "size": 14,
+     "ink": "lcdInk",
+     "align": "l"
+    },
+    {
+     "id": "ccv",
+     "rect": [
+      212,
+      106,
+      18,
+      14
+     ],
+     "size": 14,
+     "ink": "lcdInk",
+     "off": "lcdInkDim",
+     "align": "r"
+    }
+   ]
+  }
+ }
+}

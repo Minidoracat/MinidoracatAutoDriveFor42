@@ -1,11 +1,12 @@
 """一次跑全部離線閘門，逐支判綠並印表；任一不綠 exit 1。repo 根目錄執行：
 
-    python scripts/gates.py              # 全部 14 支（並行）
+    python scripts/gates.py              # 全部 15 支（並行）
     python scripts/gates.py -v           # 不綠的那支另印最後 40 行
     python scripts/gates.py --self-test  # 判讀規則自測
 
 判綠＝rc 0、輸出最末端是這支自己的摘要行、摘要的失敗數為 0、全文沒有 FAIL 行；verify 的 SKIP 只准 VERIFY_SKIP_OK 列的項
-（模板第 9b／13 項：repo 沒有那個輸入就 SKIP），其他 SKIP（缺 luac、找不到遊戲字型）一樣算紅。
+（模板第 9b／13 項：repo 沒有那個輸入就 SKIP），其他 SKIP（缺 luac、找不到遊戲字型）一樣算紅；Lua 測試印的 `[SKIP]` 行
+（test_hud／test_dash_picker 找不到遊戲字型，16 語字寬沒量）也算紅。
 只數 FAIL 不夠：harness 中途 crash 時 FAIL 數也是 0，所以摘要行缺席本身就是紅。
 """
 import os
@@ -35,11 +36,13 @@ GATES = [
     ("lua scripts/test_trailer.lua", re.compile(r"test_trailer: \d+ 項斷言、(?P<fail>\d+) 項失敗$")),
     ("lua scripts/test_upload.lua", TALLY),
     ("lua scripts/test_relay.lua", TALLY),
+    ("lua scripts/test_dash_picker.lua", re.compile(r"test_dash_picker: \d+ 項斷言、(?P<fail>\d+) 項失敗$")),
 ]
 FAIL_LINE = re.compile(r"(?:^|[\s\[])FAIL(?:\]|:|\s|$)")
 SUMMARY_LINE = re.compile(r"/ FAIL \d+ /")   # verify 的摘要行本身含 FAIL
 # 家族模板 verify_mod.py 在 repo 缺少對應輸入時印的 SKIP：AutoDrive 沒有 PACKS/；指南稿現在有，刪了也不算壞
 VERIFY_SKIP_OK = re.compile(r"^  SKIP  (?:PACKS 使用者包範本|Steam 指南稿：)")
+SKIP_LINE = re.compile(r"^\[SKIP\]")  # Lua 測試缺外部輸入時印的：那幾項等於沒跑
 
 
 def fail_lines(text):
@@ -56,6 +59,7 @@ def judge(rx, rc, out, err=""):
     n = int(m.group("fail")) if "fail" in rx.groupindex and m.group("fail") else 0
     skip = int(m.group("skip")) - sum(1 for l in out.splitlines() if VERIFY_SKIP_OK.match(l)) \
         if "skip" in rx.groupindex else 0
+    skip += sum(1 for l in (out + "\n" + err).splitlines() if SKIP_LINE.match(l))
     ok = rc == 0 and n == 0 and skip == 0 and not fails
     return ok, m.group(0).replace("\n", " / "), f"rc={rc} 失敗={n} SKIP={skip} FAIL行={len(fails)}"
 
@@ -98,6 +102,8 @@ def self_test():
     check(not hud[0] and "failures 1" in hud[1], "FAIL 寫 stderr 時仍讀得到 stdout 摘要的失敗數＝紅")
     check(judge(GATES[2][1], 0, "HUD assertions 9, failures 0\n", "warning: x\n")[0], "stderr 無 FAIL 的雜訊不影響 stdout 摘要")
     check(not judge(GATES[2][1], 0, "HUD assertions 9, failures 0\n", "  FAIL x\n")[0], "stderr 有 FAIL 行＝紅")
+    check(not judge(GATES[2][1], 0, "[SKIP] (dash-width) game fonts not found\nHUD assertions 9, failures 0\n")[0],
+          "Lua 測試印 [SKIP]（找不到遊戲字型）＝紅")
     print(f"self-test：{len(bad)} 項失敗")
     return 1 if bad else 0
 
@@ -115,7 +121,7 @@ def main(argv):
         print(f"{'OK ' if ok else 'BAD'}  {cmd:40s} {detail:22s} {summary}")
         if not ok:
             bad += 1
-            for l in fail_lines(text)[:15]:
+            for l in (fail_lines(text) + [l for l in text.splitlines() if SKIP_LINE.match(l)])[:15]:
                 print("       " + l.strip()[:240])
             if "-v" in argv:
                 for l in text.splitlines()[-40:]:

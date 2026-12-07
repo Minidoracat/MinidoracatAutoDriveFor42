@@ -197,6 +197,7 @@ local texts = {
     UI_MinidoracatAutoDrive_TripNoRoad = "NO ROUTE SENTENCE",
     UI_MinidoracatAutoDrive_HUDTripSkipped = "SKIPPED %1 NEXT %2",
     UI_MinidoracatAutoDrive_HUDTripSkippedEnd = "SKIPPED %1 DONE",
+    UI_MinidoracatAutoDrive_DashRpmUnit = "rpm",
 }
 
 local getTextCalls = 0
@@ -494,6 +495,9 @@ function getPlayerVehicleDashboard(playerNum) return dashboards[playerNum] end
 -- 原版 getPlayerMiniMap（ISPlayerData.lua）；預設沒有小地圖，側掛避開小地圖的情境自己放。
 TestMiniMaps = {}
 function getPlayerMiniMap(playerNum) return TestMiniMaps[playerNum] end
+-- 原版 getPlayerData（ISPlayerData.lua:3）；預設沒有左側欄，新儀表避開側欄的情境自己放 equipped。
+TestPlayerData = {}
+function getPlayerData(playerNum) return TestPlayerData[playerNum] end
 local escapeVisible = false
 MainScreen = { instance = {
     inGame = true,
@@ -1461,6 +1465,656 @@ do
     tick()
 end
 
+-- 新儀表（1207，MDAD_Dash.lua／MDAD_DashModern.lua／MDAD_DashSpec.lua）：HUDTheme 5–11 換掉原版儀表。
+-- 違規證明（temp/vp_dash1207.py）：D.sync 不設 mdadHidden、油量警告門檻改 25、按鍵不看暫停、提示不上移、
+-- 實例不設 onRightMouseDown，各自讓下面對應的段落紅。標準 Lua 的短字串會內部化，每幀拼字串量不到配置，只有 Kahlua 會。
+do
+    local client = "MOD/MinidoracatAutoDriveFor42/Contents/mods/MinidoracatAutoDriveFor42/42/media/lua/client/"
+    local dash = dashboards[0]
+    local opts = optionSets.MinidoracatAutoDrive
+    local themeOpt = opts:getOption("HUDTheme")
+    -- 字型：Small 19、Large 33＝設計行高的 1 倍；字寬＝半個字高（大字時速也用 Large 放大）
+    local savedFH, savedMS, savedTex, savedCore = textManager.getFontHeight, textManager.MeasureStringX, getTexture, getCore
+    local fh = { small = 19, large = 33, medium = 24 }
+    local function fontProfile(n)
+        fh.small, fh.large = n, math.floor(n * 33 / 19 + 0.5)
+    end
+    UIFont.Large = "large"
+    textManager.getFontHeight = function(_, f) return fh[f] or fh.small end
+    textManager.MeasureStringX = function(_, f, t) return #t * math.floor((fh[f] or fh.small) / 2) end
+    -- 原版儀表：還在 UIManager（inManager）與可見（visible）分開；UIManager.getUI():contains 只認它的 javaObject
+    dash.javaObject = {}
+    function dash:isVisible() return self.visible end
+    function dash:setVisible(v) self.visible = v == true end
+    local uiList = { contains = function(_, o) return o == dash.javaObject and dash.inManager end }
+    UIManager = { getUI = function() return uiList end }
+    -- 車輛：每個 getter 計數（prerender 必須是 0）
+    local V = {}
+    local function resetV()
+        V.run, V.started, V.starting, V.keys, V.hot = true, true, false, true, false
+        V.cond, V.battery, V.allLocked, V.anyLocked = 80, 0.78, false, false
+        V.lights, V.lightOk, V.radio, V.radioOn, V.heater, V.heatOn = false, true, true, false, true, false
+        V.bed, V.trunkLocked, V.reg, V.regSpeed = true, false, false, 0
+        V.tank, V.amount, V.capacity, V.pct, V.left, V.right = true, 30, 60, 50, true, false
+        V.gear, V.rpm, V.speed, V.engOk, V.tcl, V.haveKey = "2", 2400, 47.4, true, nil, true
+    end
+    resetV()
+    local vcalls = 0
+    local function g(f) return function(...) vcalls = vcalls + 1 return f(...) end end
+    local dv = { _module = true }
+    dv.isDriver = function(_, pl) return pl._vehicle == dv end
+    dv.getMaxSpeed = function() return 120 end
+    dv.getKeyId = function() return 7 end
+    dv.setKeysInIgnition = function(_, on) V.keys = on end
+    dv.getCurrentSpeedKmHour = g(function() return V.speed end)
+    dv.getBatteryCharge = g(function() return V.battery end)
+    dv.getRemainingFuelPercentage = g(function() return V.pct end)
+    dv.isEngineRunning = g(function() return V.run end)
+    dv.isEngineStarted = g(function() return V.started end)
+    dv.isStarting = g(function() return V.starting end)
+    dv.isKeysInIgnition = g(function() return V.keys end)
+    dv.isHotwired = g(function() return V.hot end)
+    dv.areAllDoorsLocked = g(function() return V.allLocked end)
+    dv.isAnyDoorLocked = g(function() return V.anyLocked end)
+    dv.getHeadlightsOn = g(function() return V.lights end)
+    dv.getHeadlightCanEmmitLight = g(function() return V.lightOk end)
+    dv.isTrunkLocked = g(function() return V.trunkLocked end)
+    dv.isRegulator = g(function() return V.reg end)
+    dv.getRegulatorSpeed = g(function() return V.regSpeed end)
+    dv.leftSideFuel = g(function() return V.left end)
+    dv.rightSideFuel = g(function() return V.right end)
+    dv.getTransmissionNumberLetter = g(function() return V.gear end)
+    dv.getEngineSpeed = g(function() return V.rpm end)
+    dv.getPartCount = function() return 1 end
+    local checkPart = { getLuaFunction = function() return "checkEngine" end }
+    dv.getPartByIndex = function() return checkPart end
+    local script4 = { getGearRatioCount = function() return 4 end }
+    dv.getScript = function() return script4 end
+    VehicleUtils = { callLua = function() return V.engOk end }
+    local radioDD = { getIsTurnedOn = function() return V.radioOn end, setIsTurnedOn = function(_, on) V.radioOn = on end }
+    local parts = {
+        Engine = { getCondition = function() return V.cond end },
+        Radio = { getInventoryItem = function() return {} end, getDeviceData = function() return radioDD end },
+        TruckBed = {},
+        GasTank = { isContainer = function() return true end, getContainerContentType = function() return "Gasoline" end,
+            getContainerCapacity = function() return V.capacity end,
+            getContainerContentAmount = function() return V.amount end, getArea = function() return "GasTank" end },
+        TCLConfig = { getTable = function() return V.tcl end },
+    }
+    local present = { Radio = "radio", TruckBed = "bed", GasTank = "tank", TCLConfig = "tcl" }
+    dv.getPartById = g(function(_, id)
+        local flag = present[id]
+        if flag and not V[flag] then return nil end
+        return parts[id]
+    end)
+    local heaterPart = { getModData = function() return { active = V.heatOn } end }
+    dv.getHeater = g(function() return V.heater and heaterPart or nil end)
+    local sounds, calls = {}, {}
+    player.getInventory = function() return { haveThisKeyId = function() return V.haveKey end } end
+    player.playSound = function(_, s) sounds[#sounds + 1] = s end
+    local function rec(name) return function() calls[#calls + 1] = name end end
+    ISVehicleMenu = { onShutOff = rec("shutoff"), onStartEngine = rec("start"), onToggleHeadlights = rec("lights"),
+        onToggleTrunkLocked = rec("trunk"), onToggleHeater = rec("heater"), onSignalDevice = rec("radio") }
+    ISVehiclePartMenu = { onLockDoors = function(_, _, lock) calls[#calls + 1] = "doors:" .. tostring(lock) end }
+    ISRadioWindow = { isActive = function() return false end, closeIfActive = rec("closeRadio") }
+    local gameSpeed = 1
+    function getGameSpeed() return gameSpeed end
+    function setGameSpeed(v) gameSpeed = v calls[#calls + 1] = "speed:" .. v end
+    local soundMgr = { playUISound = function(_, s) calls[#calls + 1] = "ui:" .. s end }
+    getSoundManager = function() return soundMgr end
+    BaseVehicle = { getFakeSpeedModifier = function() return 1 end }
+    local perf = { getUIRenderFPS = function() return 60 end }
+    getPerformance = function() return perf end
+    Keyboard, KeybindId = { KEY_LSHIFT = 42 }, { FORWARD = 17, BACKWARD = 31 }
+    getKeyName = function(k) return "K" .. tostring(k) end
+    local core = { getKey = function(_, id) return id end }
+    getCore = function() return core end
+    local texture = { paths = {} } -- paths：要過的貼圖路徑，段末逐一查檔案在不在
+    getTexture = function(path) texture.paths[path] = true return texture end
+    ISButton.isButton = true
+    function ISButton:updateTooltip() self.tipUpdates = (self.tipUpdates or 0) + 1 end
+    function ISButton:getAbsoluteY() return (self.parent and self.parent.y or 0) + self.y end
+    function ISPanel:drawTextureScaled() self.texDraws = (self.texDraws or 0) + 1 end
+    function ISPanel:getMouseY() return self.mouseY or 0 end
+    local savedDrawText = panel.javaObject.DrawText
+    panel.javaObject.DrawText = function() panel.dashTexts = (panel.dashTexts or 0) + 1 end
+    panel.javaObject.setConsumeMouseEvents = function(_, v) panel.consume = v end
+    panel.javaObject.DrawSubTextureRGBA = function() panel.subDraws = (panel.subDraws or 0) + 1 end
+    require = function() return true end
+    -- 遊戲的載入順序（檔名不分大小寫排序，LuaManager.java:1188）：Dash → Modern → Retro → Spec
+    dofile(client .. "MDAD_Dash.lua")
+    dofile(client .. "MDAD_DashModern.lua")
+    dofile(client .. "MDAD_DashRetro.lua")
+    dofile(client .. "MDAD_DashSpec.lua")
+    -- (dash-loadfail) MDAD_Dash.lua 載入到一半出錯（這裡藏掉它載入時 derive 的 ISButton）：後面三檔不建半套
+    -- MDADDash，全域留 nil，HUD 才退回四主題、不會每次 applyLayout 呼叫缺的函式
+    local failEnv = setmetatable({}, { __index = function(_, k)
+        if k ~= "ISButton" and k ~= "MDADDash" then return _G[k] end
+    end })
+    local failOk = pcall(assert(loadfile(client .. "MDAD_Dash.lua", "t", failEnv)))
+    for _, f in ipairs({ "MDAD_DashModern.lua", "MDAD_DashRetro.lua", "MDAD_DashSpec.lua" }) do
+        assert(loadfile(client .. f, "t", failEnv))()
+    end
+    check(not failOk and rawget(failEnv, "MDADDash") == nil,
+        "(dash-loadfail) MDAD_Dash.lua failing halfway leaves MDADDash unset and the later dashboard files skip themselves")
+    require = realRequire
+    MDAD.HUD.addDashToneOptions()
+    local D = MDADDash
+    local savedVeh = player._vehicle
+    player._vehicle = dv
+    local function tick() nowMs = nowMs + 300 panel:update() end
+    local function frames(n) for _ = 1, n do panel:prerender() panel:render() end end
+    local function read() panel._dv.nextMs = 0 D.update(panel, nowMs) return panel._dv end
+    local function useTheme(i) themeOpt:setValue(i) opts:apply() tick() end
+    -- 面板內所有可見熱區：都在面板裡、彼此不重疊
+    local function zonesOk()
+        local vis = {}
+        for i = 1, #panel._dKids do
+            local c = panel._dKids[i]
+            if c.visible then vis[#vis + 1] = c end
+        end
+        for i = 1, #vis do
+            local a = vis[i]
+            if a.x < 0 or a.y < 0 or a.x + a.width > panel.width + 0.5 or a.y + a.height > panel.height + 0.5 then
+                return false, "outside " .. tostring(a.internal or a.title) .. " " .. a.x .. "," .. a.y .. " " .. a.width
+            end
+            for j = i + 1, #vis do
+                local b = vis[j]
+                if a.x < b.x + b.width and b.x < a.x + a.width and a.y < b.y + b.height and b.y < a.y + a.height then
+                    return false, "overlap " .. tostring(a.internal or a.title) .. "/" .. tostring(b.internal or b.title)
+                end
+            end
+        end
+        return true, #vis .. " zones"
+    end
+
+    dash.visible, dash.inManager = true, true
+    useTheme(1)
+    local metalY, zombiePre = panel.y, panel.zombieButton.prerender
+    useTheme(5)
+    check(panel._dash == true and panel._dId == "A" and panel._dVar == "full" and dash.visible == false
+        and dash.mdadHidden == true and panel.visible,
+        "(dash-takeover) choosing dashboard A hides the vanilla dashboard and shows the new one")
+    check(panel.width == 960 and panel.height == 132 and panel.x == 480 and panel.y == 1080 - 132,
+        "(dash-takeover) A is 960x132 at 1x, bottom-centred (" .. panel.x .. "," .. panel.y .. " " .. panel.width
+            .. "x" .. panel.height .. ")")
+    local ok, why = zonesOk()
+    check(ok, "(dash-layout-A) every hot zone sits inside the panel without overlap (" .. why .. ")")
+    check(panel._dKeys.eng.visible and panel._dKeys.radio.visible and panel._dKeys.heat.visible
+        and panel.zombieButton.visible and panel.actionButton.visible and panel.themeButton.visible
+        and not panel.cycleButton.visible and not panel.wingButton.visible and not panel._dKeys.more.visible
+        and not panel.detourButton.visible,
+        "(dash-layout-A) A shows the vanilla keys and the autodrive controls; gear cycle, wing chevron and E's more key stay hidden")
+    check(panel.zombieButton.prerender == D.zonePre and panel.volumeSlider.prerender == D.noop
+        and rawget(panel, "onRightMouseDown") == nil and panel.consume == true,
+        "(dash-takeover) children become transparent hot zones; right clicks on A are eaten like on the vanilla dashboard")
+    -- 提示改放按鈕上方（原版放下方，會掉出畫面底）
+    local eng = panel._dKeys.eng
+    eng.tooltipUI = { desiredX = 10, desiredY = 2000, isVisible = function() return true end,
+        getHeight = function() return 40 end }
+    eng:prerender()
+    checkEq(eng.tooltipUI.desiredY, panel.y + eng.y - 48, "(dash-tip) a key's tooltip moves above the key")
+    eng.tooltipUI = nil
+
+    -- 車況（V1–V13）
+    local s = read()
+    check(s.eng == "ok" and s.key == "on" and s.keyIcon == "key" and s.bat == "ok" and s.batIcon == "bat_full"
+        and s.door == "off" and s.doorIcon == "lock_open" and s.lamp == "off" and s.radio == "off" and s.hasRadio
+        and s.heat == "off" and s.hasHeat and s.trunk == "off" and s.hasTrunk and s.hasDoor
+        and s.fuel == 0.5 and s.fuelGrade == "ok" and s.fuelText == "50%" and s.fside == "fuel_l"
+        and s.gear == "2" and s.rpmText == "2400 rpm" and s.spdText == "47",
+        "(dash-v-read) a running car reads as in the vanilla dashboard")
+    V.cond = 40 s = read()
+    local warnEng = s.eng
+    V.cond = 20 s = read()
+    check(warnEng == "warn" and s.eng == "bad", "(dash-v-read) engine condition <50 warns and <25 fails")
+    V.cond, V.run = 80, false
+    s = read()
+    check(s.eng == "warn0" and s.key == "acc" and s.gear == "P" and s.rpmText == "0 rpm",
+        "(dash-v-read) started but not running: amber engine without a badge, key in accessory, park")
+    V.started, V.engOk = false, false
+    s = read()
+    check(s.eng == "bad", "(dash-v-read) key in but a part check fails: engine shows the failure")
+    V.keys, V.engOk = false, true
+    s = read()
+    check(s.eng == "off" and s.key == "off" and s.keyIcon == "keyhole" and s.bat == "off" and s.fuelGrade == "off"
+        and s.fuelText == "--" and s.fuel == 0,
+        "(dash-v-read) no key and engine off: engine, battery and fuel are dark")
+    V.keys, V.run, V.started, V.hot = true, true, true, true
+    s = read()
+    check(s.keyIcon == "cable" and s.key == "on", "(dash-v-read) hotwired and running: the wire icon is lit")
+    V.hot, V.battery = false, 0.2
+    s = read()
+    local lowBat = s.bat == "warn" and s.batIcon == "bat_low"
+    V.battery = 0
+    s = read()
+    check(lowBat and s.bat == "bad" and s.batIcon == "bat_dead", "(dash-v-read) battery <25% warns, empty fails")
+    V.battery, V.anyLocked = 0.78, true
+    s = read()
+    local half = s.door == "half" and s.doorIcon == "lock"
+    V.allLocked = true
+    s = read()
+    check(half and s.door == "on", "(dash-v-read) some doors locked is half, all locked is on")
+    V.allLocked, V.anyLocked, V.lights = false, false, true
+    s = read()
+    local lit = s.lamp == "on"
+    V.lightOk = false
+    s = read()
+    check(lit and s.lamp == "bad", "(dash-v-read) headlights on but unable to light are a failure")
+    V.lights, V.lightOk, V.pct = false, true, 20
+    s = read()
+    local okFuel = s.fuelGrade == "ok"
+    V.pct = 10
+    s = read()
+    local lowFuel = s.fuelGrade == "warn" and s.fuelText == "10%"
+    V.pct = 3
+    s = read()
+    check(okFuel and lowFuel and s.fuelGrade == "bad", "(dash-v-read) fuel 20% is fine, <15% warns and <5% fails")
+    V.pct, V.reg, V.regSpeed = 50, true, 60
+    s = read()
+    check(s.cc == true and s.ccText == "60", "(dash-v-read) speed regulator on shows its set speed")
+    V.reg, V.radio, V.heater, V.bed, V.tcl = false, false, false, false, { disableDoorLocker = "1" }
+    read()
+    tick()
+    ok, why = zonesOk()
+    check(not panel._dKeys.radio.visible and not panel._dKeys.heat.visible and not panel._dKeys.trunk.visible
+        and not panel._dKeys.door.visible and panel._dKeys.lamp.visible and ok,
+        "(dash-v-read) no radio, heater, truck bed or door lock: those keys disappear and the rest reflow (" .. why .. ")")
+    resetV()
+    read()
+    tick()
+
+    -- 點擊照原版（ISVehicleDashboard.lua:502-565）
+    calls = {}
+    click(panel._dKeys.eng)
+    V.run = false
+    click(panel._dKeys.eng)
+    click(panel._dKeys.door)
+    click(panel._dKeys.lamp)
+    click(panel._dKeys.trunk)
+    click(panel._dKeys.heat)
+    click(panel._dKeys.radio)
+    check(table.concat(calls, ",") == "shutoff,start,doors:true,lights,trunk,heater,ui:VehicleRadioButton,radio",
+        "(dash-v-click) each key calls the vanilla action (" .. table.concat(calls, ",") .. ")")
+    calls, V.radioOn = {}, true
+    click(panel._dKeys.radio)
+    check(V.radioOn == false and calls[1] == "ui:VehicleRadioButton", "(dash-v-click) a playing radio is switched off")
+    V.started = false
+    click(panel._dKeys.key)
+    local keyOut = V.keys == false
+    V.run, V.started = true, true
+    calls, gameSpeed = {}, 0
+    click(panel._dKeys.eng)
+    local paused = #calls == 0
+    gameSpeed = 3
+    click(panel._dKeys.eng)
+    check(keyOut and paused and calls[1] == "speed:1" and calls[2] == "shutoff",
+        "(dash-v-click) key toggles while off; paused game ignores keys; fast-forward drops to 1x first")
+    resetV()
+    gameSpeed = 1
+
+    -- 插拔鑰匙音效：接管當下不出聲，之後照原版
+    dash.wasKeyInIgnition, sounds = nil, {}
+    read()
+    V.keys, V.run, V.started = false, false, false
+    read()
+    V.keys = true
+    read()
+    check(#sounds == 2 and sounds[1] == "VehicleRemoveIgnitionKey" and sounds[2] == "VehicleInsertIgnitionKey",
+        "(dash-keysound) no sound on takeover, then remove/insert sounds (" .. table.concat(sounds, ",") .. ")")
+    resetV()
+    read()
+
+    -- 受損閃爍：讀走原版的計時器並自己倒數
+    dash.flickingTimer = 3
+    read()
+    check(dash.flickingTimer == 0 and panel._dFlick == 3, "(dash-flick) the vanilla flicker timer is taken over")
+    frames(1)
+    local a1 = panel._dFA
+    frames(3)
+    check(a1 == 0.2 and panel._dFA == 1 and panel._dFlick == 0, "(dash-flick) lamps blink, then return to full alpha")
+
+    -- 色調
+    opts:getOption("DashToneA"):setValue(2)
+    opts:apply()
+    check(panel._dTone == D.SPEC.tones.modern.ice, "(dash-tone) DashToneA 2 paints A in the ice tone")
+    opts:getOption("DashToneA"):setValue(1)
+    opts:apply()
+    tick()
+
+    -- prerender 不讀車、不翻譯、不配置
+    frames(2)
+    vcalls, getTextCalls = 0, 0
+    collectgarbage("stop")
+    local kb = collectgarbage("count")
+    frames(200)
+    local grown = collectgarbage("count") - kb
+    collectgarbage("restart")
+    check(vcalls == 0 and getTextCalls == 0 and grown < 1,
+        "(dash-prerender-pure) 200 frames: 0 vehicle getters, 0 getText, " .. string.format("%.2f", grown) .. " KB")
+    check((panel.texDraws or 0) > 0 and (panel.dashTexts or 0) > 0, "(dash-prerender-pure) frames actually draw")
+
+    -- 收合
+    panel._collapsed = true
+    panel:applyLayout()
+    tick()
+    ok, why = zonesOk()
+    check(panel._dVar == "fold" and panel.width < 960 and not panel.zombieButton.visible and panel.collapseButton.visible
+        and panel._dKeys.eng.visible and ok,
+        "(dash-fold) folded A keeps the vanilla keys and the status pill (" .. panel.width .. ", " .. why .. ")")
+    panel._collapsed = false
+    panel:applyLayout()
+    tick()
+
+    -- 沒裝自駕模組的車：只有收合版面、展開鈕停用
+    dv._module = false
+    tick()
+    local collapsedBefore = panel._collapsed
+    click(panel.collapseButton)
+    check(panel.visible and panel._dBare and panel._dVar == "fold" and not panel.collapseButton.enable
+        and panel._collapsed == collapsedBefore and panel._statusText == "UI_MinidoracatAutoDrive_DashNoModule",
+        "(dash-bare) a car without the module still gets the folded dashboard, expand disabled")
+    dv._module = true
+    tick()
+    check(not panel._dBare and panel._dVar == "full" and panel.collapseButton.enable,
+        "(dash-bare) back in a car with the module: full layout again")
+
+    -- 每一款 × 展開／收合 × 字高 × 畫面寬：放得下、不重疊（規格還沒有的款式跳過）
+    for style = D.FIRST, D.FIRST + #D.IDS - 1 do
+        local id = D.idOf(style)
+        if D.usable(id) then
+            themeOpt:setValue(style)
+            opts:apply()
+            local bad = nil
+            for _, folded in ipairs({ false, true }) do
+                panel._collapsed = folded
+                for _, n in ipairs({ 16, 19, 26, 38 }) do
+                    for _, w in ipairs({ 960, 1366, 1920, 3840 }) do
+                        fontProfile(n)
+                        viewportWidth = w
+                        panel:applyLayout()
+                        tick()
+                        ok, why = zonesOk()
+                        local over = panel._dSide and panel._dSide > panel._dW
+                        if not ok or over or panel._dId ~= id or panel.width > w - 8 or panel.x < 0 then
+                            bad = bad or (tostring(panel._dVar) .. " " .. n .. "px@" .. w .. ": " .. tostring(why)
+                                .. (over and (" D pods " .. panel._dSide .. " > " .. panel._dW) or "") .. " w=" .. panel.width)
+                        end
+                    end
+                end
+            end
+            check(bad == nil, "(dash-layout-" .. id .. ") full and folded, 16/19/26/38 px fonts on 960..3840 wide"
+                .. " screens fit without overlap (" .. tostring(bad) .. ")")
+            panel._collapsed = false
+            fontProfile(19)
+            viewportWidth = 1920
+        end
+    end
+
+    -- (dash-b-narrow) B 款畫面不夠寬（左右各留不到 8 px）改走三列窄版，夠寬回 full
+    useTheme(6)
+    viewportWidth = 960
+    panel:applyLayout()
+    local bNarrow = panel._dVar
+    viewportWidth = 1920
+    panel:applyLayout()
+    check(panel._dId == "B" and bNarrow == "narrow" and panel._dVar == "full",
+        "(dash-b-narrow) B uses the narrow variant on a 960 wide screen and the full one at 1920 ("
+            .. tostring(bNarrow) .. "/" .. tostring(panel._dVar) .. ")")
+
+    -- (dash-d-minimap) D 款右塊碰到小地圖就整塊移到它左邊（相隔 MM_GAP）；小地圖寬到兩塊相撞，右塊收成藥丸、
+    -- 藥丸也在小地圖左邊；小地圖關掉，下一輪 update 就回右下角。違規證明（temp 鏡像）：mmAvoid 不設 _dShift、
+    -- 或拿掉 refresh 的小地圖比對，都是前兩條紅。
+    do
+        local function pod(at)
+            for _, b in ipairs(panel._dTree) do if b.at == (at or "br") then return b.node end end
+        end
+        useTheme(8)
+        tick()
+        -- (dash-d-gap) 兩塊之間的空隙：右鍵回 false 穿透到世界；塊上的右鍵回 true，照原版儀表吃掉
+        local lp = pod("bl")
+        local gy = lp.y + lp.H / 2
+        local rd, ru = panel.onRightMouseDown, panel.onRightMouseUp
+        check(rd ~= nil and ru ~= nil and rd(panel, lp.x + lp.W + 10, gy) == false and rd(panel, lp.x + 5, gy) == true
+            and ru(panel, pod().x + 5, pod().y + 5) == true,
+            "(dash-d-gap) right clicks in the gap between D's pods reach the world; on a pod they are eaten")
+        local home = panel.x + pod().x + pod().W
+        local mm = { x = 1920 - 8 - 260, y = 1080 - 8 - 260, w = 260, h = 260, shown = true }
+        function mm:isReallyVisible() return self.shown end
+        function mm:getAbsoluteX() return self.x end
+        function mm:getAbsoluteY() return self.y end
+        function mm:getWidth() return self.w end
+        function mm:getHeight() return self.h end
+        TestMiniMaps[0] = mm
+        tick()
+        local gap = D.MM_GAP * panel._dS
+        local r = pod()
+        local edge = panel.x + r.x + r.W
+        check(panel._dId == "D" and panel._dVar == "full" and panel._dShift > 0 and math.abs(edge - (mm.x - gap)) < 1,
+            "(dash-d-minimap) D's right pod moves left of the minimap, MM_GAP apart (right edge " .. edge
+                .. ", minimap x " .. mm.x .. ")")
+        mm.x, mm.w = 700, 1212
+        tick()
+        r = pod()
+        edge = r and (panel.x + r.x + r.W)
+        check(panel._dVar == "fold" and edge and math.abs(edge - (mm.x - gap)) < 1 and not D.sideOverlap(panel),
+            "(dash-d-minimap) a minimap too wide for both pods folds the right pod into the pill, left of the minimap ("
+                .. tostring(panel._dVar) .. " " .. tostring(edge) .. ")")
+        mm.x, mm.w = 200, 1712
+        tick()
+        r, lp = pod(), pod("bl")
+        check(panel._dVar == "fold" and r.x >= lp.x + lp.W + gap - 1,
+            "(dash-d-minimap) a minimap wider still: the pill stops right of the left pod instead of covering it ("
+                .. r.x .. " vs " .. (lp.x + lp.W) .. ")")
+        mm.shown = false
+        tick()
+        r = pod()
+        check(panel._dVar == "full" and panel._dShift == 0 and panel.x + r.x + r.W == home,
+            "(dash-d-minimap) closing the minimap puts the right pod back in the corner")
+        TestMiniMaps[0] = nil
+        tick()
+        useTheme(5)
+        check(rawget(panel, "onRightMouseDown") == nil and panel.consume == true,
+            "(dash-d-gap) back on A: right clicks are eaten again and the whole panel takes the mouse")
+    end
+
+    -- (dash-sidebar) 原版左側欄長到儀表的高度（小畫面、大字級）：置中款左右各讓出側欄寬，D 款左塊從側欄右邊開始；
+    -- 側欄短或藏起來就照舊。違規證明（temp 鏡像）：sideBarInset 回 0 前兩條紅、arrange 不加 lx 第二條紅。
+    do
+        local sb = { x = 10, y = 10, w = 64, h = 1060, shown = true }
+        function sb:isVisible() return self.shown end
+        function sb:getX() return self.x end
+        function sb:getY() return self.y end
+        function sb:getWidth() return self.w end
+        function sb:getHeight() return self.h end
+        TestPlayerData[0] = { equipped = sb }
+        viewportWidth = 1000
+        useTheme(5)
+        local clear = sb.x + sb.w + D.MM_GAP * panel._dS
+        check(panel._dInset > 0 and panel.x >= clear - 1 and panel.x + panel.width <= 1000 - clear + 1,
+            "(dash-sidebar) A on a 1000 wide screen stays clear of a full-height vanilla sidebar (x " .. panel.x
+                .. ", clear " .. clear .. ")")
+        useTheme(8)
+        local lp
+        for _, b in ipairs(panel._dTree) do if b.at == "bl" then lp = b.node end end
+        clear = sb.x + sb.w + D.MM_GAP * panel._dS
+        check(panel._dInset > 0 and panel.x + lp.x >= clear - 1 and not D.sideOverlap(panel) and panel._dVar == "full",
+            "(dash-sidebar) D's left pod starts right of the vanilla sidebar and, with no minimap, both pods stay full"
+                .. " and scale to fit (" .. (panel.x + lp.x) .. " vs " .. clear .. ", " .. tostring(panel._dVar) .. ")")
+        sb.h = 500
+        useTheme(5)
+        local shortX = panel.x
+        sb.h, sb.shown = 1060, false
+        panel:applyLayout()
+        check(panel._dInset == 0 and shortX == panel.x and panel.x < clear,
+            "(dash-sidebar) a short or hidden sidebar leaves the layout alone (x " .. shortX .. "/" .. panel.x .. ")")
+        TestPlayerData[0] = nil
+        viewportWidth = 1920
+        panel:applyLayout()
+    end
+
+    -- 復古款：鍵的按下／盲蓋、R2 檔位排、長字縮短、每幀不讀車不配置
+    local function rIdx(id)
+        for i, t in ipairs(panel._rVar.targets) do if t.id == id then return i end end
+    end
+    useTheme(10)
+    frames(1)
+    local engI, radioI = rIdx("eng"), rIdx("radio")
+    local downRun = panel._rDn[engI] == true and panel._rLit[engI] == true
+    V.run, V.started = false, false
+    read()
+    frames(1)
+    local upOff = panel._rDn[engI] == false
+    V.radio = false
+    read()
+    tick()
+    frames(1)
+    check(panel._dId == "R1" and downRun and upOff and panel._rOn[radioI] == "blind" and not panel._dKeys.radio.visible,
+        "(dash-r1-keys) R1: engine key down and lit while running, up when off; no radio = blind cap, not clickable")
+    resetV()
+    read()
+    useTheme(11)
+    local row = table.concat(panel._rG or {}, "")
+    check(panel._dId == "R2" and row == "PRN1234", "(dash-r2-gears) R2 gear row shows P R N and the car's 4 forward gears ("
+        .. row .. ")")
+    local cut = D.Retro.fit(textManager, UIFont.Small, "abcdefghijklmnopqrstuvwxyz", 100, 1)
+    local cutZh = D.Retro.fit(textManager, UIFont.Small, "自動駕駛中請稍候", 100, 1)
+    check(cut == "abcdefghij..." and cutZh == "自動駕...",
+        "(dash-r-fit) long LCD text shrinks to 0.8 then cuts on a UTF-8 boundary with ... (" .. tostring(cut) .. ", "
+            .. tostring(cutZh) .. ")")
+    -- 主鈕：完整字放不下時改用短字，不截尾（啟動與停止兩種都換）
+    local mainI = rIdx("main")
+    local keep = {}
+    for _, k in ipairs({ "Start", "Stop", "HUDActionStart", "HUDActionStop" }) do
+        keep[k] = texts["UI_MinidoracatAutoDrive_" .. k]
+        texts["UI_MinidoracatAutoDrive_" .. k] = k:find("HUDAction") and "GO" or "START AUTODRIVE ON THIS ROUTE"
+    end
+    tick()
+    check(panel._rLb[mainI].str == "GO", "(dash-r-fit) the main key falls back to the short action word instead of"
+        .. " cutting the full one (" .. tostring(panel._rLb[mainI].str) .. ")")
+    for k, v in pairs(keep) do texts["UI_MinidoracatAutoDrive_" .. k] = v end
+    tick()
+    for _, st in ipairs({ 10, 11 }) do
+        useTheme(st)
+        frames(2)
+        vcalls, getTextCalls, panel.subDraws = 0, 0, 0
+        collectgarbage("stop")
+        local kb2 = collectgarbage("count")
+        frames(200)
+        local grew = collectgarbage("count") - kb2
+        collectgarbage("restart")
+        check(vcalls == 0 and getTextCalls == 0 and grew < 1 and panel.subDraws > 0,
+            "(dash-prerender-pure) " .. panel._dId .. " 200 frames: 0 vehicle getters, 0 getText, "
+                .. string.format("%.2f", grew) .. " KB, atlas drawn")
+    end
+
+    -- E 抽屜：預設打開；按「更多」收起並存進 modData，重建面板後讀回；收著時「更多」只看電池與車頭燈
+    player._md = player._md or {}
+    player._md.MDADDashDrawerShut = nil
+    panel._dDrawer = nil
+    useTheme(9)
+    local openFirst = panel._dId == "E" and panel._dVar == "full"
+    D.onKey(panel, panel._dKeys.more)
+    local shut = panel._dVar == "drawer" and player._md.MDADDashDrawerShut == true
+    panel._dDrawer = nil
+    panel:applyLayout()
+    local kept = panel._dVar == "drawer"
+    D.onKey(panel, panel._dKeys.more)
+    check(openFirst and shut and kept and panel._dVar == "full" and player._md.MDADDashDrawerShut == false,
+        "(dash-e-drawer) E drawer opens by default, More closes it into modData, a rebuilt panel keeps it, More reopens")
+    local G = D.Modern.moreGrade
+    check(G({ bat = "warn", lamp = "bad" }) == "bad" and G({ bat = "bad", lamp = "on" }) == "bad"
+        and G({ bat = "warn", lamp = "on" }) == "warn" and G({ bat = "ok", lamp = "off", door = "off" }) == nil,
+        "(dash-e-more) closed-drawer More badge: headlight fault or dead battery = fault, low battery = warn, doors ignored")
+    useTheme(5)
+
+    -- Tesla 儀表顯示中：新儀表讓位給 FSD 卡片路徑，原版儀表不被設回可見
+    MinidoracatTeslaAPI = { hudRect = function() return 684, 968, 506, 112, true end }
+    dash.visible = false
+    tick()
+    check(not panel._dash and dash.mdadHidden == nil and dash.visible == false,
+        "(dash-tesla) a Tesla dashboard takes over; leaving the new dashboard does not show the vanilla one")
+    MinidoracatTeslaAPI = nil
+    dash.visible = true -- 原版上車處理器（setVehicle）把原版儀表設回可見
+    fire(Events.OnEnterVehicle, player)
+    check(panel._dash and dash.visible == false,
+        "(dash-tesla) from a Tesla into a regular car: the enter-vehicle event hides the vanilla dashboard on the spot")
+    -- 實際流程：下了 Tesla 走一段（10Hz 已清掉 _tsX、原版儀表不在場）才上一般車；原版 addToUIManager 延到下一幀，
+    -- 上車事件當下原版儀表還不在 UIManager（Java UIManager.AddUI 只排進 toAdd）
+    MinidoracatTeslaAPI = { hudRect = function() return 684, 968, 506, 112, true end }
+    tick()
+    local inFsd = panel._tsX ~= nil and not panel._dash
+    MinidoracatTeslaAPI = nil
+    player._vehicle, dash.vehicle, dash.inManager = nil, nil, false
+    tick()
+    tick()
+    local walked = panel._tsX == nil
+    player._vehicle, dash.vehicle, dash.visible = dv, true, true
+    fire(Events.OnEnterVehicle, player)
+    dash.inManager = true
+    check(inFsd and walked and panel._dash and dash.visible == false,
+        "(dash-tesla) out of a Tesla, on foot, then into a regular car: the enter-vehicle event hides the vanilla dashboard")
+
+    -- 隱藏全部 UI／手把開物品欄（原版儀表被移出 UIManager）
+    ISUIHandler.allUIVisible = false
+    tick()
+    local hidden = not panel.visible and dash.visible == false
+    ISUIHandler.allUIVisible = true
+    dash.visible = true
+    tick()
+    check(hidden and panel.visible and dash.visible == false, "(dash-uihide) hidden with the UI, back without the vanilla one")
+    -- 別人直接藏（ISUIHandler.setVisibleAllUI(false) 只逐一 setVisible(false)、不改 allUIVisible）：新儀表模式下
+    -- 原版儀表本來就藏著、沒有別的訊號，HUD 不得自己打開；別人設回可見後照常更新
+    panel:setVisible(false)
+    tick()
+    tick()
+    local stayed = not panel.visible
+    panel:setVisible(true)
+    tick()
+    check(stayed and panel.visible and dash.visible == false,
+        "(dash-uihide) hidden directly by someone else stays hidden until they show it again")
+    dash.inManager = false
+    tick()
+    local gone = not panel.visible
+    dash.inManager = true
+    tick()
+    check(gone and panel.visible, "(dash-joypad) vanilla dashboard out of UIManager hides the new one; back shows it")
+
+    -- 16 語字寬：換成遊戲字型與真翻譯再排一次（scripts/dash_width.lua）
+    dofile("scripts/dash_width.lua").gate({ panel = panel, D = D, tm = textManager, check = check, tick = tick,
+        zonesOk = zonesOk, useTheme = useTheme, setViewport = function(w) viewportWidth = w end })
+    fontProfile(19)
+    -- 畫過的每一張貼圖都在 MOD 樹裡（假 getTexture 什麼路徑都回一張圖，打錯名字離線看不出來）
+    local missing = {}
+    for path in pairs(texture.paths) do
+        local f = io.open("MOD/MinidoracatAutoDriveFor42/Contents/mods/MinidoracatAutoDriveFor42/42/" .. path, "rb")
+        if f then f:close() else missing[#missing + 1] = path end
+    end
+    table.sort(missing)
+    check(#missing == 0 and next(texture.paths) ~= nil, "(dash-tex) every texture the dashboards asked for exists ("
+        .. #missing .. " missing: " .. table.concat(missing, ", ") .. ")")
+
+    -- 選回金屬：原版還原、熱區還原
+    useTheme(1)
+    check(not panel._dash and dash.visible and dash.mdadHidden == nil and panel.y == metalY
+        and panel.zombieButton.prerender == zombiePre and panel.onRightMouseDown == nil and not panel._dKeys.eng.visible,
+        "(dash-takeover) back to metal restores the vanilla dashboard, the 7px inset and the children")
+
+    player._vehicle = savedVeh
+    player.getInventory, player.playSound = nil, nil
+    panel.javaObject.DrawText, panel.javaObject.setConsumeMouseEvents = savedDrawText, nil
+    panel.javaObject.DrawSubTextureRGBA = nil
+    textManager.getFontHeight, textManager.MeasureStringX, getTexture, getCore = savedFH, savedMS, savedTex, savedCore
+    UIFont.Large = nil
+    ISButton.isButton, ISButton.updateTooltip, ISButton.getAbsoluteY = nil, nil, nil
+    ISPanel.drawTextureScaled, ISPanel.getMouseY = nil, nil
+    dash.javaObject, dash.isVisible, dash.setVisible = nil, nil, nil
+    UIManager, VehicleUtils, ISVehicleMenu, ISVehiclePartMenu, ISRadioWindow = nil, nil, nil, nil, nil
+    getGameSpeed, setGameSpeed, getSoundManager, BaseVehicle, getPerformance = nil, nil, nil, nil, nil
+    Keyboard, KeybindId, getKeyName = nil, nil, nil
+    MDADDash, MDADDashKey = nil, nil
+    tick()
+end
 check(panel._capLabelY < panel._capValueY and panel._capValueX == panel._capX
     and panel._timeLabelY == panel._capLabelY and panel._timeValueY == panel._capValueY
     and panel._timeValueX == panel._timeX and panel._timeX > panel._capX
@@ -2209,7 +2863,7 @@ do
             "combo " .. i .. " (" .. id .. ") mirrors the ESC default and item count")
     end
     check(section.combos[9].label == "UI_MinidoracatAutoDrive_HUDTheme"
-        and #section.combos[9].items == 4
+        and #section.combos[9].items == 11
         and section.combos[9].items[1] == "UI_MinidoracatAutoDrive_HUDThemeMetal"
         and section.combos[10].label == "UI_MinidoracatAutoDrive_HUDLayout"
         and section.combos[10].items[2] == "UI_MinidoracatAutoDrive_HUDLayoutCompact"
@@ -2777,10 +3431,10 @@ do
         and theme.get() == 3 and layout.get() == 2 and scale.get() == 3
         and options:getOption("HUDScale"):getValue() == 3 and optionSaveCalls == saves + 3,
         "MiniMap HUD combos write the shared options and re-apply the panel layout")
-    check(not theme.set(5) and not theme.set(0) and not layout.set(1.5) and not scale.set(0 / 0)
+    check(not theme.set(12) and not theme.set(0) and not layout.set(1.5) and not scale.set(0 / 0)
         and optionSaveCalls == saves + 3 and theme.get() == 3,
         "invalid HUD combo indices do not overwrite preferences")
-    options:getOption("HUDTheme"):setValue(9)
+    options:getOption("HUDTheme"):setValue(12)
     checkEq(theme.get(), 1, "corrupt theme option reads back as the default")
     theme.set(1)
     layout.set(1)
@@ -4090,7 +4744,7 @@ do
         and iconPanel.y + iconPanel.height == dashboards[0].y + 7,
         "CH 4x wings fallback docks above the dashboard at full font size instead of overflowing it")
     click(iconPanel.themeButton)
-    checkEq(themeOption:getValue(), 1, "fallback keeps the saved Wings-to-Metal cycle")
+    checkEq(themeOption:getValue(), 5, "theme button cycles from Wings on to the first new dashboard")
     useFontProfile(19, 29)
     viewportWidth = 1920
     iconPanel:applyLayout()

@@ -56,7 +56,7 @@ local STYLE_METAL = 1
 local STYLE_GLASS = 2
 local STYLE_FAMILY = 3
 local STYLE_WINGS = 4
-local STYLE_COUNT = 4
+local STYLE_COUNT = 11 -- 5..11＝新儀表（MDAD_Dash.lua：現代 A–E、復古 R1／R2）
 local LAYOUT_FULL = 1
 local LAYOUT_COMPACT = 2
 local OPTION_ID = "MinidoracatAutoDrive"
@@ -298,6 +298,13 @@ local THEME_KEYS = {
     "UI_MinidoracatAutoDrive_HUDThemeMinimal",
     "UI_MinidoracatAutoDrive_HUDThemeFamily",
     "UI_MinidoracatAutoDrive_HUDThemeWings",
+    "UI_MinidoracatAutoDrive_HUDThemeDashA",
+    "UI_MinidoracatAutoDrive_HUDThemeDashB",
+    "UI_MinidoracatAutoDrive_HUDThemeDashC",
+    "UI_MinidoracatAutoDrive_HUDThemeDashD",
+    "UI_MinidoracatAutoDrive_HUDThemeDashE",
+    "UI_MinidoracatAutoDrive_HUDThemeDashR1",
+    "UI_MinidoracatAutoDrive_HUDThemeDashR2",
 }
 
 -- 色票字面值留在 consumer：框架缺席時顏色仍完整（MiniMap_Skin.lua:27-42）。
@@ -493,11 +500,18 @@ local function trajectoryWidth()
     return optionIndex("TrajectoryWidth", TRAJECTORY_WIDTH_DEFAULT, 3)
 end
 
-local function setClientOption(id, value)
+-- 只設值、先不套用與存檔：一次改好幾項時前面幾項用它，最後一項用 setClientOption（ModOptions.ini 只寫一次）。
+-- 不做成 setClientOption 的選填參數：Kahlua 不把少傳的參數補成 nil。掛在 HUD 表上，不開 chunk local。
+function HUD.stageClientOption(id, value)
     if not modOptions then return false end
     local option = modOptions:getOption(id)
     if not option then return false end
     option:setValue(value)
+    return true
+end
+
+local function setClientOption(id, value)
+    if not HUD.stageClientOption(id, value) then return false end
     modOptions:apply()
     PZAPI.ModOptions:save()
     return true
@@ -892,7 +906,9 @@ local function escapeMenuVisible()
     return screen and screen.inGame == true and screen:isReallyVisible() or false
 end
 
+-- 新儀表把原版儀表藏起來（mdadHidden，MDAD_Dash.lua D.sync）：那時改看它還在不在 UIManager。
 local function dashboardVisible(dashboard)
+    if dashboard and dashboard.mdadHidden then return MDADDash.present(dashboard) end
     return dashboard and dashboard.vehicle ~= nil
         and (not dashboard.isReallyVisible or dashboard:isReallyVisible()) or false
 end
@@ -1799,7 +1815,8 @@ function MDADHUDPanel:syncMiniMapAvoid()
 end
 
 function MDADHUDPanel:applyLayout()
-    self._style = optionIndex("HUDTheme", STYLE_METAL, STYLE_COUNT)
+    local saved = optionIndex("HUDTheme", STYLE_METAL, STYLE_COUNT)
+    self._style = MDADDash and MDADDash.styleIndex(saved) or saved
     self._wingsFallback, self._tz = false, nil
     self._layout = optionIndex("HUDLayout", LAYOUT_FULL, 2)
     local scale = optionScale()
@@ -1824,11 +1841,16 @@ function MDADHUDPanel:applyLayout()
     self._fsd = false
     self.capTip.fsd = nil
     if self._tsX and MDADFSD then
+        if self._dash then MDADDash.leave(self) end
         self._style = STYLE_METAL
         return MDADFSD.layout(self, m)
     end
     -- 充電卡逼 FSD 卡片收成晶片（_fForced，不寫 modData）時下車或換車：回到玩家原本的展開狀態
     if self._fForced then self._collapsed, self._fForced = false, nil end
+    -- 新儀表（HUDTheme 5–11）：版面、繪製與原版儀表接管都在 MDAD_Dash.lua；用不了（規格或圖集缺）就退回金屬。
+    if MDADDash and MDADDash.wants(self) then return MDADDash.layout(self, m) end
+    if self._dash then MDADDash.leave(self) end
+    if self._style > STYLE_WINGS then self._style = STYLE_METAL end
     -- 側掛的量測與擺位自成一套（無精簡單行／收合徽章分支），共用上面四個標籤字串；
     -- 儀表板讓出的框放不下側翼時，它自己退回下面這套上掛版面。
     if self._style == STYLE_WINGS then return self:layoutWings(scale, m) end
@@ -2330,7 +2352,7 @@ function MDADHUDPanel:buildPinRows(n, vmax, sandMax, gearCap, cruise, target, wh
     self._pinW = maximum(labelW + valueW + 30, textWidth(UIFont.Small, self._pinLegend) + pad * 2)
     self._pinH = lineH * (#rows + 1) + pad * 2 + 6
     -- 預設停靠：對齊巡航上限欄、夾在面板寬內、貼面板上緣外（拖曳過就改用記住的位置；FSD 卡片改放側邊，見 placeSpeedPin）
-    local anchor = (self._capX or 0) + textWidth(UIFont.Small, self._capLabel or "", self._tz) / 2
+    local anchor = self._dPinX or ((self._capX or 0) + textWidth(UIFont.Small, self._capLabel or "", self._tz) / 2)
     self._pinX = math.max(0, math.min(self.width - self._pinW, math.floor(anchor - self._pinW / 2)))
     self._pinY = -self._pinH - 4
 end
@@ -2770,7 +2792,10 @@ function MDADHUDPanel:placeControlTrio(x, y, w, h, gap, controlsOn)
     if controlsOn then setButtonRect(self.voiceButton, x, y, w, h) end
 end
 
+-- _selfShown：最後一次是 HUD 自己打開的。新儀表模式下原版儀表本來就藏著，外部直接 setVisible(false)
+-- （ISUIHandler.setVisibleAllUI(false) 只逐一藏、不改 allUIVisible）沒有別的訊號，refresh 靠它不自己打開。
 function MDADHUDPanel:setHudVisible(visible)
+    self._selfShown = visible
     self:setVisible(visible)
     if not visible and self.pinBox then self.pinBox:setVisible(false) end
     if not visible and self.diagBox then self.diagBox:setVisible(false) end
@@ -2800,7 +2825,13 @@ function MDADHUDPanel:syncDashboardBeforeRefresh()
         end
         return true
     end
-    if self._tsX then self._tsX, self._dashboard, self._ccY = nil, nil, nil end
+    -- Tesla 儀表不在了（多半是下車）：當場離開 FSD 版面、回到玩家的主題。等到原版儀表重新在場才重排的話，
+    -- 走一段再上一般車時 _dash 還是舊的，上車事件就藏不了原版儀表（原版 addToUIManager 要下一幀才生效）
+    if self._tsX then
+        self._tsX, self._dashboard, self._ccY = nil, nil, nil
+        self:applyLayout()
+    end
+    if MDADDash then MDADDash.sync(self) end
     local dashboard = getPlayerVehicleDashboard(self.playerNum)
     if not dashboardVisible(dashboard) then
         self:setHudVisible(false)
@@ -2829,6 +2860,7 @@ function MDADHUDPanel:reposition()
     local width = getPlayerScreenWidth(playerNum)
     local height = getPlayerScreenHeight(playerNum)
     self._dashboard = getPlayerVehicleDashboard(playerNum)
+    if self._dash then return MDADDash.reposition(self) end
     local _, dashboardH, _, dashboardY, inset = self:dashboardGeometry()
     -- 側掛：左翼右緣貼儀表板左緣、右翼左緣貼右緣，高度與可見儀表板同高。
     if self._style == STYLE_WINGS then
@@ -2862,9 +2894,21 @@ function MDADHUDPanel:refresh(now)
     local passive = type(MDADOverlay) == "table" and type(MDADOverlay.updatePassive) == "function"
         and not Drive.isActive(self.playerNum)
     if passive then MDADOverlay.updatePassive(self.playerNum, playerObj, vehicle) end
+    -- 新儀表：沒裝自駕模組的車也換掉原版儀表（只用收合版面、展開鈕停用；MDAD_Dash.lua D.bareVehicle）
+    local bare = nil
+    if not vehicle and self._dash then
+        vehicle = MDADDash.bareVehicle(self, playerObj)
+        bare = vehicle ~= nil or nil
+    end
+    if bare ~= self._dBare then
+        self._dBare = bare
+        self:applyLayout()
+    end
     if not vehicle then
         self.vehicle = nil
         self:setHudVisible(false)
+        -- 下車、換到乘客座：樣式選擇視窗等同取消
+        if MDADDashPicker then MDADDashPicker.close(self.playerNum) end
         return
     end
     self:loadCollapsed(playerObj)
@@ -2876,6 +2920,8 @@ function MDADHUDPanel:refresh(now)
         self._forceRefresh = true
         return
     end
+    -- 新儀表：自己打開過、現在卻不可見＝別人藏的（見 setHudVisible），等它設回可見
+    if self._dash and self._selfShown and not self:isVisible() then return end
     self:setHudVisible(true)
     if self._style == STYLE_WINGS then self:syncMiniMapAvoid() end
     self:reposition()
@@ -2979,6 +3025,7 @@ function MDADHUDPanel:refresh(now)
     self.volumeSlider.valueText = tostring(self.volumeSlider.value)
     self:updateButtons()
     if self._fsd then MDADFSD.refresh(self, token, now) end
+    if self._dash then MDADDash.refresh(self, token, now, cap) end
 end
 
 function MDADHUDPanel:updateButtons()
@@ -3064,17 +3111,19 @@ function MDADHUDPanel:updateButtons()
             or "UI_MinidoracatAutoDrive_Stop")
         or "UI_MinidoracatAutoDrive_Start"))
     local actionTitle = fullAction
+    self._actionFull = fullAction -- 新儀表的主鈕照完整字畫；現代款放不下由版面決定，復古鍵改用 _actionShort
+    local shortKey = "UI_MinidoracatAutoDrive_HUDActionStart"
+    if self._active then
+        shortKey = self._prep and "UI_MinidoracatAutoDrive_HUDActionCancel"
+            or "UI_MinidoracatAutoDrive_HUDActionStop"
+    elseif tripKey and self._tripPhase == "approach" then
+        shortKey = "UI_MinidoracatAutoDrive_HUDActionWalk"
+    elseif tripKey and self._tripPhase ~= "draft" then
+        shortKey = "UI_MinidoracatAutoDrive_HUDActionContinue"
+    end
+    self._actionShort = getText(shortKey)
     if textWidth(UIFont.Small, fullAction, self._tz) > self.actionButton.width - 12 then
-        local shortKey = "UI_MinidoracatAutoDrive_HUDActionStart"
-        if self._active then
-            shortKey = self._prep and "UI_MinidoracatAutoDrive_HUDActionCancel"
-                or "UI_MinidoracatAutoDrive_HUDActionStop"
-        elseif tripKey and self._tripPhase == "approach" then
-            shortKey = "UI_MinidoracatAutoDrive_HUDActionWalk"
-        elseif tripKey and self._tripPhase ~= "draft" then
-            shortKey = "UI_MinidoracatAutoDrive_HUDActionContinue"
-        end
-        actionTitle = getText(shortKey)
+        actionTitle = self._actionShort
     end
     self.actionButton:setTitle(actionTitle)
     -- tooltip＝完整可讀的行程提示（第 N/M 站、站名、階段）＋當下的拒絕／停用原因。
@@ -3142,6 +3191,7 @@ function MDADHUDPanel:update()
     local now = getTimestampMs()
     -- FSD 卡片的場景快照 0.1 秒一份（2026-10-24 裁定的 10 Hz；MDAD_Scene.lua），不受下面 250ms 閘門限制。
     if self._fsd and self.vehicle and self:isVisible() then MDADFSD.update(self, now) end
+    if self._dash and self.vehicle and self:isVisible() then MDADDash.update(self, now) end
     if not self._forceRefresh and now < self._nextMs then return end
     self:refresh(now)
 end
@@ -3259,6 +3309,7 @@ function MDADHUDPanel:prerender()
         return
     end
     if self._fsd then return MDADFSD.draw(self) end
+    if self._dash then return MDADDash.draw(self) end
     self:drawBackground()
     if self._style == STYLE_WINGS then return self:renderWings() end
     dot(self, self._dotX, self._dotY, 8, self._statusColor)
@@ -3313,6 +3364,7 @@ end
 -- 子元件之後（UIElement.java:1615-1635）：FSD 卡片的選中底線要蓋在按鈕上。
 function MDADHUDPanel:render()
     if self._fsd then MDADFSD.overlay(self) end
+    if self._dash then MDADDash.overlay(self) end
 end
 
 function MDADHUDPanel:onGear(button)
@@ -3476,6 +3528,7 @@ function MDADHUDPanel:saveSpeedBox(x, y)
 end
 
 function MDADHUDPanel:onCollapse()
+    if self._dBare then return end -- 沒裝自駕模組：新儀表只有收合版面
     if self._style == STYLE_WINGS then
         if self._wingRBlocked then return end
         return self:setWing("right", not self._wingR)
@@ -3489,6 +3542,8 @@ end
 
 function MDADHUDPanel:onTheme()
     if not modOptions then return end
+    -- 樣式有 11 款：有 UI 框架時開選擇視窗（MDAD_DashPicker.lua），沒有才照舊按一下換下一款
+    if MDADDashPicker and MDADDashPicker.available() then return MDADDashPicker.open(self) end
     local nextStyle = optionIndex("HUDTheme", STYLE_METAL, STYLE_COUNT) + 1
     if nextStyle > STYLE_COUNT then nextStyle = 1 end
     setClientOption("HUDTheme", nextStyle)
@@ -3543,11 +3598,14 @@ local function destroyPanel(playerNum)
     local panel = panels[playerNum]
     if not panel then return end
     panel:setHudVisible(false)
+    if panel._dash then MDADDash.leave(panel) end
     panel._dashboard = nil
     panel:removeFromUIManager()
     if panel.pinBox then panel.pinBox:removeFromUIManager() end
     if panel.diagBox then panel.diagBox:removeFromUIManager() end
     panels[playerNum] = nil
+    -- 預覽跟著清掉（等同取消）；面板先拿掉，取消時的 relayout 才不會重排正在拆的面板
+    if MDADDashPicker then MDADDashPicker.close(playerNum) end
 end
 
 local function destroyAll()
@@ -3557,8 +3615,12 @@ end
 local function refreshCharacter(character)
     if not (character and instanceof(character, "IsoPlayer") and character:isLocalPlayer()) then return end
     local panel = ensurePanel(character:getPlayerNum())
+    -- 從 Tesla 換到一般車：當場離開 FSD 版面、接上新儀表（不等下一個 UI tick），原版儀表不閃一下
+    if panel._tsX and not HUD.teslaRect(panel.playerNum) then panel:syncDashboardBeforeRefresh() end
     panel._forceRefresh = true
     panel:refresh(getTimestampMs())
+    -- 原版的上下車處理器（setVehicle）先跑、會把原版儀表設回可見：新儀表模式下當場再藏起來
+    if MDADDash then MDADDash.sync(panel) end
 end
 
 local function applyAllOptions()
@@ -3668,10 +3730,20 @@ if PZAPI and PZAPI.ModOptions then
     end
     local theme = modOptions:addComboBox("HUDTheme", "UI_MinidoracatAutoDrive_HUDTheme")
     for i = 1, #THEME_KEYS do theme:addItem(THEME_KEYS[i], i == 1) end
+    -- 新儀表各款的色調（DashToneA..R2；P2 選擇視窗也寫這裡），緊接在 HUD 主題後面。掛在 HUD 表上呼叫，不開區塊 local。
+    function HUD.addDashToneOptions()
+        for i = 1, #MDADDash.IDS do
+            local id = MDADDash.IDS[i]
+            local names = MDADDash.TONE_NAMES[MDADDash.family(id)]
+            local combo = modOptions:addComboBox("DashTone" .. id, "UI_MinidoracatAutoDrive_DashTone" .. id)
+            for j = 1, #names do combo:addItem("UI_MinidoracatAutoDrive_DashTone_" .. names[j], j == 1) end
+        end
+    end
+    if MDADDash then HUD.addDashToneOptions() end
     local layout = modOptions:addComboBox("HUDLayout", "UI_MinidoracatAutoDrive_HUDLayout")
     layout:addItem("UI_MinidoracatAutoDrive_HUDLayoutFull", true)
     layout:addItem("UI_MinidoracatAutoDrive_HUDLayoutCompact", false)
-    local scale = modOptions:addComboBox("HUDScale", "UI_MinidoracatAutoDrive_HUDScale")
+    local scale = modOptions:addComboBox("HUDScale", "UI_MinidoracatAutoDrive_HUDScale", "UI_MinidoracatAutoDrive_HUDScale_tooltip")
     scale:addItem("UI_MinidoracatAutoDrive_HUDScale75", false)
     scale:addItem("UI_MinidoracatAutoDrive_HUDScale100", true)
     scale:addItem("UI_MinidoracatAutoDrive_HUDScale125", false)
@@ -3767,6 +3839,11 @@ HUD.pauseOnArrival = pauseOnArrival
 HUD.uturnMode = uturnMode
 HUD.uturnIndex = uturnIndex
 HUD.setUTurnIndex = setUTurnIndex
+HUD.optionIndex = optionIndex -- 新儀表（MDAD_Dash.lua）讀色調、P2 選擇視窗寫款式與色調
+HUD.relayout = applyAllOptions -- P2 選擇視窗預覽：重排所有面板、不寫選項
+HUD.THEME_KEYS = THEME_KEYS -- P2 選擇視窗的款名（HUDTheme 1..11）
+HUD.setClientOption = setClientOption
+function HUD.hasModOptions() return modOptions ~= nil end
 MDAD.HUD = HUD
 
 -- MiniMap 齒輪視窗的 addon section：值與 ESC MOD Options 共用同一 option 物件，
@@ -3893,7 +3970,7 @@ local function registerMiniMapSettings()
                 "UI_MinidoracatAutoDrive_HUDScale75",
                 "UI_MinidoracatAutoDrive_HUDScale100",
                 "UI_MinidoracatAutoDrive_HUDScale125",
-            }, 2),
+            }, 2, "UI_MinidoracatAutoDrive_HUDScale_tooltip"),
             hudCombo("FSDOpacity", {
                 "UI_MinidoracatAutoDrive_FSDOpacity100",
                 "UI_MinidoracatAutoDrive_FSDOpacity80",

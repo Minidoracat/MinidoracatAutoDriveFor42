@@ -55,6 +55,7 @@
                            除了 Drive.addImpulse 的退路（行尾註記 impulse-guard-ok）一律改走 Drive.addImpulse
  16-20. 意圖層階段 2／0902 結構契約、33. 語音資產契約 — 見各段註解
 """
+import importlib.util
 import json
 import os
 import re
@@ -1725,5 +1726,54 @@ else:
 fail("語音資產契約", voice_errs) if voice_errs else ok(
     f"語音資產契約（{len(events)} 事件 × {len(packs)} 語言 × {len(actors)} 聲音，"
     f"扣掉只錄部分語言的聲音共 {cells} 句＝sound script／wav／翻譯鍵齊全）")
+
+# ---- 34. 新儀表資產契約（2026-12-07）----
+# MDAD_DashSpec.lua 由 scripts/dash/spec 產生、圖示由 icons.py 畫：兩邊不一致時遊戲照舊版面畫、或缺圖靜默不畫。
+# 規格引用的圖集與單張貼圖都要在 dash/；新儀表的旋轉一律用 drawPolygon 帶貼圖（實證 1），
+# DrawTextureAngle 只能繞貼圖中心轉、指針樞紐會跑掉，Dash 檔不准用。
+# 16 語字寬由 test_hud (dash-width) 與 test_dash_picker (dash-pick-width) 用遊戲字型量，畫過的貼圖由 (dash-tex) 查。
+dash_errs = []
+for _cmd in (["build_dash.py", "--check"], ["icons.py", "--check"]):
+    # icons.py 重畫圖示比對要 Pillow；commit hook 用 uv run 跑、環境沒有 Pillow 時記 SKIP（gates.py 的 python 有裝就照查）
+    if _cmd[0] == "icons.py" and importlib.util.find_spec("PIL") is None:
+        skip("新儀表圖示與 icons.py 一致", "這個 Python 沒有 Pillow")
+        continue
+    _r = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "dash", _cmd[0])] + _cmd[1:], cwd=REPO,
+                        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if _r.returncode:
+        dash_errs.append(f"{_cmd[0]} --check：" + (_r.stdout + _r.stderr).strip()[-400:])
+dash_dir = os.path.join(MEDIA, "ui", "MinidoracatAutoDrive", "dash")
+dash_lua = [f for f in LUA_FILES if os.path.basename(f).startswith("MDAD_Dash")]
+for f in dash_lua:
+    with open(f, encoding="utf-8") as fh:
+        _src = fh.read()
+    if "DrawTextureAngle" in _src:
+        dash_errs.append(f"{os.path.basename(f)} 用了 DrawTextureAngle（旋轉改用 drawPolygon 帶貼圖）")
+    if os.path.basename(f) == "MDAD_DashSpec.lua":
+        for _png in sorted(set(re.findall(r'"([\w.-]+\.png)"', _src))):
+            if not os.path.exists(os.path.join(dash_dir, _png)):
+                dash_errs.append(f"MDAD_DashSpec.lua 引用的 dash/{_png} 不存在")
+    if os.path.basename(f) == "MDAD_DashPicker.lua":
+        # 選擇視窗缺縮圖不報錯、只是不畫（getTexture(...) or false），所以每款的 thumb_<sid>.png 由這裡擋
+        _sids = re.search(r"P\.SIDS\s*=\s*\{([^}]*)\}", _src)
+        _sids = re.findall(r'"(\w+)"', _sids.group(1)) if _sids else []
+        if not _sids:
+            dash_errs.append("MDAD_DashPicker.lua 找不到 P.SIDS")
+        for _sid in _sids:
+            if not os.path.exists(os.path.join(dash_dir, f"thumb_{_sid}.png")):
+                dash_errs.append(f"選擇視窗縮圖 dash/thumb_{_sid}.png 不存在")
+        n_thumbs = len(_sids)
+for _need in ("MDAD_DashSpec.lua", "MDAD_DashPicker.lua"):
+    if not any(os.path.basename(f) == _need for f in dash_lua):
+        dash_errs.append(f"缺 {_need}")
+# UIFont.Sdf* 要先套 SDF shader 才清楚；一般 UI 元件畫字不套（只有世界地圖與 AtomUI 會，UIWorldMap.java:795-806、
+# AtomUIText.java:52-55），Lua 也碰不到 IndieGL，畫出來是糊成一團的距離場（2026-12-07 新儀表大字時速實機截圖）。
+for f in LUA_FILES:
+    with open(f, encoding="utf-8") as fh:
+        if "UIFont.Sdf" in fh.read():
+            dash_errs.append(f"{os.path.basename(f)} 用了 UIFont.Sdf*（一般 UI 畫字不套 SDF shader 會糊，大字改用 UIFont.Large 放大）")
+fail("新儀表資產契約", dash_errs) if dash_errs else ok(
+    f"新儀表資產契約（spec 與 Lua 一致、圖示齊全、規格貼圖都在、{n_thumbs} 張選擇視窗縮圖都在、"
+    f"{len(dash_lua)} 個 Dash 檔沒有 DrawTextureAngle、沒有 Lua 檔用 SDF 字型）")
 
 sys.exit(1 if failed else 0)

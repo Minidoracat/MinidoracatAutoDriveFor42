@@ -1,0 +1,78 @@
+{
+ "_note": "A dual-ring cockpit. Source: temp/stitch-dash-1206/a-states.html (CSS :20-431, markup :434-533). Schema: scripts/dash/spec/SCHEMA.md",
+ "id": "A",
+ "kind": "modern",
+ "variants": {
+  "full": {"blocks": [{"at": "bc", "node":
+   {"k": "row", "w": 960, "h": 132, "pad": 10, "gap": 12, "bg": "bg", "bd": "border", "r": 6, "kids": [
+    {"k": "ring", "d": 112, "src": "rpm", "hot": "gear"},
+    {"k": "col", "grow": 1, "gap": 8, "kids": [
+     {"k": "row", "h": 29, "jc": "b", "gap": 8, "kids": [
+      {"k": "row", "gap": 4, "kids": [
+       {"k": "row", "gap": 4, "kids": [{"k": "ib", "v": "eng"}, {"k": "ib", "v": "key"}]},
+       {"k": "row", "gap": 4, "ml": 8, "kids": [{"k": "ib", "v": "door"}, {"k": "ib", "v": "lamp"}, {"k": "ib", "v": "trunk"}]},
+       {"k": "row", "gap": 4, "ml": 8, "kids": [{"k": "ib", "v": "radio"}, {"k": "ib", "v": "heat"}]},
+       {"k": "ib", "v": "bat", "b": 0, "ml": 8},
+       {"k": "row", "gap": 6, "ml": 8, "hot": "fuel", "when": "fuel", "kids": [
+        {"k": "ic", "v": "fside", "s": 10}, {"k": "ic", "v": "fuel"},
+        {"k": "bar", "src": "fuel", "w": 90, "h": 5}, {"k": "t", "src": "fuelpct", "c": "auto"}]},
+       {"k": "row", "gap": 4, "ml": 8, "hot": "cc", "kids": [{"k": "ic", "v": "cc"}, {"k": "t", "src": "ccv", "c": "auto"}]}
+      ]},
+      {"k": "row", "gap": 4, "kids": [
+       {"k": "ib", "v": "vol"}, {"k": "slider", "w": 64, "h": 28, "ml": 2},
+       {"k": "ib", "v": "theme", "ml": 2}, {"k": "ib", "v": "fold"}]}
+     ]},
+     {"k": "row", "h": 29, "jc": "b", "gap": 8, "kids": [
+      {"k": "row", "gap": 8, "kids": [
+       {"k": "dot"}, {"k": "t", "src": "status", "c": "text", "hot": "status"},
+       {"k": "btn", "v": "detour", "h": 28, "px": 8},
+       {"k": "t", "src": "trip", "c": "accent", "shrink": 1}]},
+      {"k": "row", "gap": 12, "kids": [
+       {"k": "row", "h": 28, "pad": [0, 6], "gap": 4, "bg": "bg", "bd": "border", "r": 6, "hot": "cap", "kids": [
+        {"k": "t", "src": "lbl:cap", "c": "muted"}, {"k": "t", "src": "capv", "c": "text"}]},
+       {"k": "row", "gap": 4, "kids": [{"k": "t", "src": "lbl:time", "c": "muted"}, {"k": "t", "src": "time", "c": "text"}]},
+       {"k": "row", "gap": 4, "hot": "eta", "kids": [{"k": "t", "src": "lbl:eta", "c": "muted"}, {"k": "t", "src": "eta", "c": "text"}]}
+      ]}
+     ]},
+     {"k": "row", "h": 29, "jc": "b", "gap": 8, "kids": [
+      {"k": "row", "gap": 8, "kids": [
+       {"k": "btn", "v": "main", "h": 29, "px": 10},
+       {"k": "t", "src": "lbl:gear", "c": "muted"},
+       {"k": "seg", "h": 29, "px": 8}]},
+      {"k": "row", "gap": 4, "kids": [
+       {"k": "ib", "v": "zombie"}, {"k": "ib", "v": "corpse"}, {"k": "ib", "v": "auto"},
+       {"k": "ib", "v": "animal"}, {"k": "ib", "v": "speed"},
+       {"k": "row", "h": 28, "pad": [0, 8], "gap": 4, "ml": 4, "bg": "bg", "bd": "border", "r": 10, "hot": "chain", "kids": [
+        {"k": "ic", "v": "chain"}, {"k": "t", "src": "chain", "c": "auto"}]},
+       {"k": "ib", "v": "home", "ml": 4}]}
+     ]}
+    ]},
+    {"k": "ring", "d": 112, "src": "spd", "hot": "spd"}
+   ]}}]},
+  "fold": {"blocks": [{"at": "bc", "node":
+   {"k": "row", "h": 132, "pad": 10, "gap": 12, "bg": "bg", "bd": "border", "r": 6, "kids": [
+    {"k": "ring", "d": 112, "src": "rpm", "hot": "gear"},
+    {"k": "col", "gap": 8, "kids": [
+     {"k": "row", "h": 29, "gap": 4, "kids": [
+      {"k": "row", "gap": 4, "kids": [{"k": "ib", "v": "eng"}, {"k": "ib", "v": "key"}]},
+      {"k": "row", "gap": 4, "ml": 8, "kids": [{"k": "ib", "v": "door"}, {"k": "ib", "v": "lamp"}, {"k": "ib", "v": "trunk"}]},
+      {"k": "row", "gap": 4, "ml": 8, "kids": [{"k": "ib", "v": "radio"}, {"k": "ib", "v": "heat"}]}
+     ]},
+     {"k": "row", "h": 29, "gap": 0, "kids": [
+      {"k": "ib", "v": "bat", "b": 0},
+      {"k": "row", "gap": 6, "ml": 8, "hot": "fuel", "when": "fuel", "kids": [
+       {"k": "ic", "v": "fside", "s": 10}, {"k": "ic", "v": "fuel"},
+       {"k": "bar", "src": "fuel", "w": 70, "h": 5}, {"k": "t", "src": "fuelpct", "c": "auto"}]},
+      {"k": "row", "gap": 4, "ml": 8, "hot": "cc", "kids": [{"k": "ic", "v": "cc"}, {"k": "t", "src": "ccv", "c": "auto"}]}
+     ]},
+     {"k": "row", "h": 32, "kids": [
+      {"k": "row", "h": 32, "pad": [0, 4, 0, 10], "gap": 8, "bg": "surface", "bd": "border", "r": 10, "kids": [
+       {"k": "dot"}, {"k": "t", "src": "status", "c": "text", "hot": "status"},
+       {"k": "vsep", "h": 16}, {"k": "t", "src": "time", "c": "text"},
+       {"k": "ib", "v": "unfold"}]}
+     ]}
+    ]},
+    {"k": "ring", "d": 112, "src": "spd", "hot": "spd"}
+   ]}}]}
+ }
+}
