@@ -174,6 +174,10 @@ Plus a screwdriver.
 [*] [b]Left-side buttons[/b]: on a small screen with a large font, the game's vertical button bar on the left reaches the bottom of the screen; the new dashboards make room so they don't cover its last buttons.
 [*] [b]Tesla Collection cars[/b]: still show the FSD card instead of a new dashboard.
 [/list]
+[b]Modern dashboards[/b]
+{{img:10-dash-modern-en.jpg}}
+[b]Retro dashboards[/b]
+{{img:11-dash-retro-en.jpg}}
 [h3]Style picker[/h3]
 [list]
 [*] [b]Open[/b]: press the "Style" button on the HUD to open the "Dashboard style" window, with all 11 styles (the 4 HUD themes plus the 7 new dashboards) as thumbnails.
@@ -181,6 +185,7 @@ Plus a screwdriver.
 [*] [b]Apply to keep[/b]: only "Apply" keeps it; "Cancel", closing the window, leaving the vehicle or moving to a passenger seat switches back to your previous style.
 [*] [b]Controllers[/b]: the picker is mouse-only; on a controller, change "HUD theme" and each dashboard's color on the "Minidoracat Autodrive" page in ESC → Options → Mods.
 [/list]
+{{img:12-dash-picker-en.jpg}}
 [h3]Colors[/h3]
 [list]
 [*] [b]Modern dashboards[/b]: Amber gold, Ice blue, Teal, Violet, Pure white.

@@ -179,6 +179,10 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3792675881
 [*] [b]左側直排按鈕[/b]：小畫面配大字級時，遊戲左側的直排按鈕會長到畫面底部；新儀表會讓開它，不蓋住最下面幾顆按鈕。
 [*] [b]Tesla Collection 的車[/b]：照舊顯示 FSD 卡片，不換成新儀表。
 [/list]
+[b]現代儀表[/b]
+{{img:10-dash-modern.jpg}}
+[b]復古儀表[/b]
+{{img:11-dash-retro.jpg}}
 [h3]選擇視窗[/h3]
 [list]
 [*] [b]打開[/b]：按 HUD 上的「樣式」鈕，開出「儀表板樣式」視窗，11 款（原本 4 個 HUD 主題加 7 款新儀表）列成縮圖。
@@ -186,6 +190,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3792675881
 [*] [b]套用才換[/b]：按「套用」才會換；按「取消」、關掉視窗、下車或換到乘客座，就換回原本的樣式。
 [*] [b]手把[/b]：選擇視窗只支援滑鼠；手把玩家在 ESC →「選項」→「MOD」的「Minidoracat 自動駕駛」頁換「HUD 主題」與各款色調。
 [/list]
+{{img:12-dash-picker.jpg}}
 [h3]色調[/h3]
 [list]
 [*] [b]現代儀表[/b]：琥珀金、冰藍、青綠、紫羅蘭、純白。

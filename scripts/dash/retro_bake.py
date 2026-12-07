@@ -360,7 +360,7 @@ def r1_spec(M, plan, cap):
               {"id": "cap", "rect": ri(s["txt:cap"]), "size": 14, "ink": "lcdInk", "labelInk": "lcdInkDim", "gap": 5, "align": "l"},
               {"id": "time", "rect": ri(s["txt:time"]), "size": 14, "ink": "lcdInk", "labelInk": "lcdInkDim", "gap": 5, "align": "l"},
               {"id": "eta", "rect": ri(s["txt:eta"]), "size": 14, "ink": "lcdInk", "labelInk": "lcdInkDim", "gap": 5, "align": "l"},
-              # 檔位標籤靠右、往左吃掉到主鈕的空隙（英、法、西、葡、日的四字標籤才放得下；中文位置不變）
+              # 檔位標籤靠右、往左吃掉到主鈕的空隙（英、法、西、葡、日的四字標籤才放得下；中文「檔位」右移約 2 px）
               {"id": "tag", "rect": grow_left(ri(s["txt:tag"]), 6), "size": 14, "ink": "keyInk", "alpha": 0.7, "align": "r"}] + mini
     fold_x = [{"id": "status", "rect": ri(fo["txt:status"]), "size": 16, "ink": "lcdInk", "align": "l"},
               {"id": "time", "rect": ri(fo["txt:time"]), "size": 14, "ink": "lcdInk", "labelInk": "lcdInkDim", "gap": 5, "align": "l"}] + mini
