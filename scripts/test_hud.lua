@@ -197,7 +197,7 @@ local texts = {
     UI_MinidoracatAutoDrive_TripNoRoad = "NO ROUTE SENTENCE",
     UI_MinidoracatAutoDrive_HUDTripSkipped = "SKIPPED %1 NEXT %2",
     UI_MinidoracatAutoDrive_HUDTripSkippedEnd = "SKIPPED %1 DONE",
-    UI_MinidoracatAutoDrive_DashRpmUnit = "rpm",
+    UI_MinidoracatAutoDrive_DashRpmUnit = "r/min", -- 和舊的寫死 " rpm" 不同，退回寫死會被 (dash-v-read) 抓到
 }
 
 local getTextCalls = 0
@@ -1662,7 +1662,7 @@ do
         and s.door == "off" and s.doorIcon == "lock_open" and s.lamp == "off" and s.radio == "off" and s.hasRadio
         and s.heat == "off" and s.hasHeat and s.trunk == "off" and s.hasTrunk and s.hasDoor
         and s.fuel == 0.5 and s.fuelGrade == "ok" and s.fuelText == "50%" and s.fside == "fuel_l"
-        and s.gear == "2" and s.rpmText == "2400 rpm" and s.spdText == "47",
+        and s.gear == "2" and s.rpmText == "2400 r/min" and s.spdText == "47",
         "(dash-v-read) a running car reads as in the vanilla dashboard")
     V.cond = 40 s = read()
     local warnEng = s.eng
@@ -1670,7 +1670,7 @@ do
     check(warnEng == "warn" and s.eng == "bad", "(dash-v-read) engine condition <50 warns and <25 fails")
     V.cond, V.run = 80, false
     s = read()
-    check(s.eng == "warn0" and s.key == "acc" and s.gear == "P" and s.rpmText == "0 rpm",
+    check(s.eng == "warn0" and s.key == "acc" and s.gear == "P" and s.rpmText == "0 r/min",
         "(dash-v-read) started but not running: amber engine without a badge, key in accessory, park")
     V.started, V.engOk = false, false
     s = read()
@@ -2054,6 +2054,17 @@ do
     dash.inManager = true
     check(inFsd and walked and panel._dash and dash.visible == false,
         "(dash-tesla) out of a Tesla, on foot, then into a regular car: the enter-vehicle event hides the vanilla dashboard")
+
+    -- 樣式選擇視窗開著時換到乘客座（不發 OnExitVehicle）：HUD 不在駕駛座那支替它關窗＝取消
+    local closedPn
+    MDADDashPicker = { close = function(pn) closedPn = pn end }
+    dv.isDriver = function() return false end
+    tick()
+    MDADDashPicker = nil
+    dv.isDriver = function(_, pl) return pl._vehicle == dv end
+    tick()
+    check(closedPn == panel.playerNum,
+        "(dash-pick-seat) moving to a passenger seat with the style picker open closes it (= cancel)")
 
     -- 隱藏全部 UI／手把開物品欄（原版儀表被移出 UIManager）
     ISUIHandler.allUIVisible = false
