@@ -26894,6 +26894,161 @@ function drive.scenarioBrakeFault()
     drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
 end
 drive.scenarioBrakeFault()
+-- 1209b Trucksmith 駐車煞車相容（Drive.parkHook／parkBrake／parkDriving；卡 #233 RKC Abrams）：假 Trucksmith.Park 表。
+--   (tp-absent)  沒裝 Trucksmith：不包、不換、沒有 compat 事件（原有行為不變）。
+--   (tp-held)    啟動時被抓著（讀數 0.0025、held.found 30）：側寫換成 30、照常駕駛、compat park 一筆（why held、raw）。
+--   (tp-drive)   自駕中 K.driving(本車, 駕駛) 回 true 且不呼叫原函式；無駕駛／別台車走原函式、回傳原樣透傳。
+--   (tp-yield)／(tp-stop) 讓位中、停止後走原函式。(tp-tail) 放開後尾段（讀數 0、tail.base 30）過得了啟動守門。
+--   (tp-once)    重複啟動不疊包；換一張新 Park 表才重包。(tp-nonpark) 沒被抓的車讀數照舊。(tp-bad) 壞資料不換、照舊 BrakeFault。
+--   違規證明：拿掉 startSession 那行＝(tp-held) 紅；拿掉 `drv and`＝(tp-drive) 紅；拿掉 stash 讀取＝(tp-once) 紅。
+function drive.scenarioTrucksmithPark()
+    scenario("1209b Trucksmith 駐車煞車：啟動時換回放開後的煞車力、自駕中讓它當作有人在開")
+    local Dr, DG = MDAD.Drive, MDADDiagnostics
+    local sStart, sEvent, sStop, sTel = DG.start, DG.event, DG.stop, MDAD.HUD.telemetryEnabled
+    local sShould, sSample = DG.shouldSample, DG.sample
+    local oldSandbox, oldVeh, oldTS, oldParkK = SandboxVars, dveh, Trucksmith, Dr.parkK
+    local oldRoute, oldTx, oldTy, oldState = drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state
+    local ev = {}
+    MDAD.HUD.telemetryEnabled = function() return true end
+    DG.start = function() return true end
+    DG.stop = function() end
+    DG.event = function(_, name, a) ev[#ev + 1] = { name = name, a = type(a) == "table" and a or {} } end
+    DG.shouldSample, DG.sample = function() return false end, function() return true end
+    drive.fillWorld(-10, 620, -12, 12)
+    drive.putRoad(-10, 620, -3, 3)
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 60, RightLaneBias = 0 })
+    drive.nav.route = { pts = { 0, 0, 600, 0 }, segSurface = { "paved" }, segWidth = { 6 }, len = 600, cost = 600,
+        avoidPenalty = 0 }
+    drive.nav.tx, drive.nav.ty, drive.nav.state = 600, 0, "ok"
+    local function try(force, setup)
+        local veh = newVehicle({
+            battery = newItem("Base.CarBattery", { uses = 0.8 }),
+            engineRunning = true, mass = 1200, speed = 20, maxSpeed = 90,
+            bodyW = 2.0, bodyL = 5.2, profileFull = true, brakingForce = force,
+        })
+        Dr.stop(0, nil)
+        dveh = veh
+        veh._x, veh._y = 20, 0
+        setHeading(veh, 0)
+        veh._driver, dp._vehicle = dp, veh
+        clearList(halos)
+        if setup then setup(veh) end
+        ev = {}
+        local started = Dr.start(dp)
+        local stop = nowMs + 3000
+        while nowMs < stop do
+            nowMs = nowMs + 50
+            driveTick(dp, veh)
+        end
+        return started, veh
+    end
+    local function count(name, phase)
+        local n, last = 0, nil
+        for _, e in ipairs(ev) do
+            if e.name == name and (phase == nil or e.a.phase == phase) then n, last = n + 1, e.a end
+        end
+        return n, last
+    end
+    local function brakeBad()
+        for i = 1, #halos do if halos[i].kind == "bad" and halos[i].text == DKEY.BRAKE then return true end end
+        return false
+    end
+    local function profBrake()
+        local s = Dr.debugSession(0)
+        return s and s.vehicleProfile and s.vehicleProfile.brakingForce
+    end
+
+    Trucksmith = nil
+    local started = try(80)
+    checkTrue(started and Dr.isActive(0) and Dr.parkK == oldParkK and profBrake() == 80 and count("compat", "park") == 0,
+        "(tp-absent) 沒裝 Trucksmith：照常駕駛、不包、煞車力 80 不換、沒有 compat park（" .. tostring(profBrake()) .. "）")
+
+    local origCalls, origRet = 0, false
+    local function origDriving() origCalls = origCalls + 1 return origRet end
+    local K = { driving = origDriving, held = {}, tail = {} }
+    Trucksmith = { Park = K }
+    local veh
+    started, veh = try(0.0025, function(v) K.held[v] = { found = 30, base = 30 } end)
+    local pn, pe = count("compat", "park")
+    checkTrue(started and Dr.isActive(0) and count("state-error") == 0 and not brakeBad() and profBrake() == 30,
+        "(tp-held) 被駐車煞車抓著也起得來：3 秒仍在開、沒有 state-error、側寫煞車力 " .. tostring(profBrake()))
+    checkTrue(pn == 1 and pe.why == "held" and pe.raw == 0.0025,
+        "(tp-held) compat park 一筆、why held、raw 0.0025（" .. pn .. "、" .. tostring(pe and pe.why) .. "、"
+        .. tostring(pe and pe.raw) .. "）")
+    local wrapped = K.driving
+    origCalls = 0
+    local mine = wrapped(veh, dp)
+    checkTrue(wrapped ~= origDriving and mine == true and origCalls == 0,
+        "(tp-drive) 自駕中 driving(本車, 駕駛) 回 true、不問原函式（" .. tostring(mine) .. "、" .. origCalls .. "）")
+    local other = newVehicle({ engineRunning = true, mass = 1000, speed = 0 })
+    origRet = true
+    local a, b = wrapped(veh, nil), wrapped(other, dp)
+    origRet = false
+    local c = wrapped(other, dp)
+    checkTrue(a == true and b == true and c == false and origCalls == 3,
+        "(tp-drive) 無駕駛／別台車走原函式、回傳原樣（" .. tostring(a) .. tostring(b) .. tostring(c) .. "、" .. origCalls .. "）")
+    local s = Dr.debugSession(0)
+    local mode0 = s.mode
+    s.mode = "yield"
+    origCalls = 0
+    local y = wrapped(veh, dp)
+    s.mode = mode0
+    checkTrue(y == false and origCalls == 1, "(tp-yield) 讓位中走原函式（" .. tostring(y) .. "、" .. origCalls .. "）")
+    Dr.stop(0, nil)
+    origCalls = 0
+    local st = wrapped(veh, dp)
+    checkTrue(st == false and origCalls == 1, "(tp-stop) 停止後走原函式（" .. tostring(st) .. "、" .. origCalls .. "）")
+
+    started = try(0, function(v) K.tail[v] = { base = 30 } end)
+    pn, pe = count("compat", "park")
+    checkTrue(started and Dr.isActive(0) and profBrake() == 30 and pn == 1 and pe.why == "tail" and pe.raw == 0,
+        "(tp-tail) 放開後尾段讀數 0：過啟動守門、採用 tail.base 30、why tail（" .. tostring(profBrake()) .. "、"
+        .. tostring(pe and pe.why) .. "）")
+    checkTrue(K.driving == wrapped and rawget(K, "MinidoracatAutoDrive_driving") == origDriving,
+        "(tp-once) 第二趟啟動不疊包：同一個包裝、原函式不變")
+    local function orig2() return false end
+    local K2 = { driving = orig2, held = {}, tail = {} }
+    Trucksmith.Park = K2
+    try(80)
+    checkTrue(K2.driving ~= orig2 and rawget(K2, "MinidoracatAutoDrive_driving") == orig2 and Dr.parkK == K2,
+        "(tp-once) 換一張新 Park 表＝重包新表、記新表的原函式")
+    local w2 = K2.driving
+    Dr.parkK = nil -- 模擬 MDAD Lua 重載：Drive 表重建、Trucksmith 的表還留著上次的包裝
+    try(80)
+    local again = K2.driving
+    checkTrue(rawget(K2, "MinidoracatAutoDrive_driving") == orig2 and again(dveh, nil) == false,
+        "(tp-once) MDAD 重載不疊包：原函式仍是 Trucksmith 的，不是上次的包裝")
+
+    started = try(80)
+    checkTrue(started and Dr.isActive(0) and profBrake() == 80 and count("compat", "park") == 0,
+        "(tp-nonpark) Trucksmith 在、車沒被抓：煞車力 80 不換、沒有 compat park")
+    try(0.0025)
+    checkTrue(not Dr.isActive(0) and brakeBad(), "(tp-nonpark) 沒被抓、讀數 0.0025：照舊 BrakeFault")
+
+    local badCases = {
+        { "found 字串", function(v) K2.held[v] = { found = "30" } end },
+        { "found NaN", function(v) K2.held[v] = { found = 0 / 0 } end },
+        { "found 0", function(v) K2.held[v] = { found = 0, base = 30 } end },
+        { "driving 不是函式", function(v) Trucksmith.Park = { driving = 5, held = { [v] = { found = 30 } } } end },
+        { "Park 不是表", function() Trucksmith.Park = 5 end },
+    }
+    for _, bc in ipairs(badCases) do
+        Trucksmith.Park = K2
+        local ok, err = pcall(try, 0.0025, bc[2])
+        checkTrue(ok and not Dr.isActive(0) and brakeBad() and count("compat", "park") == 0,
+            "(tp-bad) " .. bc[1] .. "：不丟錯、不換、照舊 BrakeFault（" .. tostring(err) .. "）")
+    end
+
+    Dr.stop(0, nil)
+    Trucksmith, Dr.parkK = oldTS, oldParkK
+    dveh = oldVeh
+    oldVeh._driver, dp._vehicle = dp, oldVeh
+    DG.start, DG.event, DG.stop, MDAD.HUD.telemetryEnabled = sStart, sEvent, sStop, sTel
+    DG.shouldSample, DG.sample = sShould, sSample
+    SandboxVars = oldSandbox
+    drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
+end
+drive.scenarioTrucksmithPark()
 -- 1123b 傾斜停止輸出（Drive.tiltHold；正式服 1114r Silverado 擦樹後 vup 0.81 時 AVOID 飽和側推，0.11 秒內翻覆）：
 --   (tilt-hold) 朝上低於 TILT_HOLD_DOT：當幀起不推（impulse 不增）、regulator 關、tilt start（vup／attempt），不交還。
 --   (tilt-end)  回到門檻以上連續 TILT_CLEAR_MS：tilt end（ms／vmin）、之後照常輸出。(tilt-blip) 不到 TILT_CLEAR_MS 又傾斜＝同一段。

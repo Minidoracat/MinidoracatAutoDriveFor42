@@ -261,6 +261,8 @@ local EK = {
     -- 1123b shy phase=arc（Driver Drive.keepArcNote）：弧上外漂預算 m、該弧最大側向加速度 m/s²、收完的靠右目標；
     -- tilt phase=end（Drive.tiltHold）：停輸出期間最低朝上程度；1126 krr＝S 彎相加的放回量 m（Drive.shyBudget）
     "kra", "alat", "want", "vmin", "krr",
+    -- 1209b compat phase=park（Driver Drive.parkBrake）：Trucksmith 駐車煞車抓著時的煞車力原讀數（採用值在 header brakingForce）
+    "raw",
 }
 
 local function logOnce(msg)
