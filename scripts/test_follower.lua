@@ -1575,6 +1575,25 @@ do
     checkTrue(edge.oversize == nil, "剛好 3.5 m 不算超寬")
     checkEq(edge.segKind[ie], MDADDynamics.SEG_FALLBACK, "3.5 m：最低速在 fallback 頂點段")
     checkNear(ve, math.sqrt(9.0 * 5.22), 1e-9, "3.5 m 車寬照舊 sqrt(aLat·rMin)")
+    -- 1209e：實機 1209d 頂點已 12、放行點的前看帽仍 sqrt(look·rMin)≈22 km/h，3/3 輪照撞。超寬車在放行點前
+    -- OVERSIZE_HOLD_M 就要到 MIN_SPEED；3.5 m 車同一點照舊（不受影響）。
+    local relK = 5.22 - F.KINK_PIVOT_WB * 4.575
+    local function targetAt(p, x)
+        local st = F.newState()
+        F.setRuntimeLimits(st, 3, 6, 9, 3)
+        local qi = 1
+        while qi < p.n - 1 and p.s[qi + 1] < x do qi = qi + 1 end
+        st.idx = qi
+        local _, tgt = F.control(p, st, x, 0, 0, 25, DT)
+        return tgt, st.profileWhy
+    end
+    local xHold = 60 - relK - F.OVERSIZE_HOLD_M
+    local tTank, why = targetAt(tank, xHold)
+    checkNear(tTank, 12, 1e-6, "超寬車放行點前 OVERSIZE_HOLD_M：目標已是 MIN_SPEED（" .. tostring(why) .. "）")
+    local tEdge = targetAt(edge, xHold)
+    checkTrue(tEdge > 18, string.format("3.5 m 車同一點照舊 sqrt(look·rMin) 包絡（%.1f km/h）", tEdge))
+    local tFar = targetAt(tank, 60 - relK - F.OVERSIZE_HOLD_M - 10)
+    checkTrue(tFar > 20, string.format("超寬車再往前 10 m 照常收油、不提早爬（%.1f km/h）", tFar))
 end
 
 scenario("adaptive v4 fillet is C1/band-safe with aligned metadata and explicit fallback")

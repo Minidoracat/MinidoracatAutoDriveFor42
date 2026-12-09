@@ -244,8 +244,11 @@ MDADFollower.TURN_GEOM_MIN_RAD = TURN_GEOM_MIN_RAD -- Driver 證明線小折點�
 -- 超寬車（車寬 > OVERSIZE_W_M，1209d，卡 #233）的 fallback 頂點一律壓到 MIN_SPEED：RKC Abrams 3.72×8 m 在 8 m 路右轉進
 -- 5 m 路，rMin 的圓塞不進 band＝fallback 頂點，sqrt(aLat·rMin) 給 19.5 km/h，實測 22–26 km/h 進角、滿舵側推讓長車橫滑
 -- （vt 2.7 m/s）撞轉角路邊物 3/3 輪（損傷 6）；同轉角 10.8 km/h 那輪損傷 0。界線取 0.40.0 以前 VehicleProfile 的車寬上限
--- 3.5：以前能開的車一律不受影響，放寬上限才進來的車用保守轉角。
+-- 3.5：以前能開的車一律不受影響，放寬上限才進來的車用保守轉角。1209e：真正綁速的是 arcLookaheadMs 在放行點的帽
+-- （E2E 1209d 頂點已是 12，放行點仍給 sqrt(look·rMin)≈22、3/3 輪照撞），超寬車在放行點前 OVERSIZE_HOLD_M 就要到 MIN_SPEED。
+-- 只管折角 ≥ turnHard（55°）的 fallback 頂點：緩折照舊，坦克不必每個小折都爬。
 MDADFollower.OVERSIZE_W_M = 3.5
+MDADFollower.OVERSIZE_HOLD_M = 2 -- 0.2 s 取樣×25 km/h≈1.4 m 的追速落後
 local SEARCH_FWD = 12         -- 往前 12 段
 local REWIND_MAX = 1          -- 單幀最多允許倒退 1 段
 local OV_STEP = 1.0           -- M6 世界 offset 折線的取樣步距（公尺）
@@ -800,7 +803,7 @@ local function geometryStep(p, i)
                 if pp > geom then geom = pp end
             end
             if geom < lim then lim = geom end
-            if fallback and p.oversize then lim = MIN_SPEED_MS end
+            if fallback and p.oversize and dth >= p.turnHard then lim = MIN_SPEED_MS end
         end
         if lim < MIN_SPEED_MS then lim = MIN_SPEED_MS end
         if lim > p.maxSpeedMs then lim = p.maxSpeedMs end
@@ -1854,7 +1857,8 @@ local function arcLookaheadMs(profile, state, from, sNow, target, coast, skipRun
     while j <= n - 1 and steps < ARC_LOOK_STEPS do
         local dist = s[j] - sNow
         -- 髮夾彎內側的放行點再提前 b·tan(θ/2)（θ<150° → ≤3.73·|b|，kinkRelease）
-        if dist - HAIRPIN_APEX_MAX - 3.8 * (rawBias < 0 and -rawBias or rawBias) > reach then break end
+        local hold = profile.oversize and MDADFollower.OVERSIZE_HOLD_M or 0
+        if dist - hold - HAIRPIN_APEX_MAX - 3.8 * (rawBias < 0 and -rawBias or rawBias) > reach then break end
         if segKind[j] == SEG_ARC then
             local sj, lat = s[j], nil
             if ovN >= 2 and isFinite(ovS0) and isFinite(ovEndS) and sj >= ovS0 and sj <= ovEndS then
@@ -1884,8 +1888,9 @@ local function arcLookaheadMs(profile, state, from, sNow, target, coast, skipRun
                     and (segKind[j - 1] == SEG_FALLBACK or segKind[j] == SEG_FALLBACK) then
                     local rel, shift = kinkRelease(profile, state, j - 1, dth)
                     local cap = sqrt(look * rMin)
-                    if dth > HAIRPIN_RAD or cap < MIN_SPEED_MS then cap = MIN_SPEED_MS end
-                    local d = dist + shift - rel
+                    local crawl = profile.oversize and dth >= profile.turnHard
+                    if dth > HAIRPIN_RAD or cap < MIN_SPEED_MS or crawl then cap = MIN_SPEED_MS end
+                    local d = dist + shift - rel - (crawl and hold or 0)
                     if d < 0 then d = 0 end
                     local lim = sqrt(cap * cap + 2 * coast * d)
                     if lim < target then
