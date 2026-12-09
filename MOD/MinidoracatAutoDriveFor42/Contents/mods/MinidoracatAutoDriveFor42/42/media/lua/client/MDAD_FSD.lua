@@ -164,15 +164,149 @@ local function hideAll(p)
     p.collapseButton:setVisible(true)
 end
 
--- 卡片貼在儀表上方 CARD_GAP×S、水平置中；儀表 MOD 的充電卡開著（_ccY＝它的頂邊，HUD.chargeCardTop）就疊在充電卡上方。
--- 收合成晶片時同一位置。
+-- 卡片位置（2026-12-09 issue #12，選項 FSDCardPos＝HUD.fsdCardPos）：1 儀表上方（預設，2026-10-24 裁定）、2 左側、3 右側、
+-- 4 自訂（玩家拖過的位置，見下方拖動）。卡片與晶片共用一套：底邊是錨、往上長；側邊時底邊對齊儀表底、靠儀表那一緣離儀表
+-- CARD_GAP×S。側邊出畫面或壓到充電卡／小地圖／原版左側欄就換另一側，再不行退上方；自訂位置夾回畫面，壓到儀表或充電卡
+-- 也退上方。上方＝貼儀表上方 CARD_GAP×S、水平置中，充電卡開著（_ccY＝它的頂邊，HUD.chargeCardTop）就疊在它上方，是無條件退路。
+-- 只假設儀表矩形在哪（hudRect），不假設它貼底或置中。
+local function hit(x, y, w, h, rx, ry, rw, rh)
+    return rx ~= nil and x < rx + rw and rx < x + w and y < ry + rh and ry < y + h
+end
+
+-- side＝側邊候選（另外避開小地圖與原版左側欄；自訂位置是玩家自己放的，不管這兩個）
+local function usable(p, x, y, w, h, side)
+    local pn = p.playerNum
+    local left, top = getPlayerScreenLeft(pn), getPlayerScreenTop(pn)
+    if x < left or y < top or x + w > left + getPlayerScreenWidth(pn) or y + h > top + getPlayerScreenHeight(pn) then
+        return false
+    end
+    if hit(x, y, w, h, p._tsX, p._tsY, p._tsW, p._tsH) then return false end
+    if p._ccY then
+        local cy, cx, cw, ch = MDAD.HUD.chargeCardTop(pn)
+        if hit(x, y, w, h, cx, cy, cw, ch) then return false end
+    end
+    if not side then return true end
+    local mx, my, mw, mh = p:miniMapRect()
+    if hit(x, y, w, h, mx, my, mw, mh) then return false end
+    local pd = getPlayerData(pn)
+    local eq = pd and pd.equipped -- ISEquippedItem（ISPlayerDataObject.lua:98），先例 MDAD_Dash.lua D.sideBarInset
+    return not (eq and eq:isVisible() and hit(x, y, w, h, eq:getX(), eq:getY(), eq:getWidth(), eq:getHeight()))
+end
+
+function F.posMode()
+    local hud = MDAD.HUD
+    return type(hud.fsdCardPos) == "function" and hud.fsdCardPos() or 1
+end
+
+-- 自訂位置存本機檔（每位分割畫面玩家一檔，跨存檔與角色）：一行「dx dy」＝卡片底邊中點相對儀表底邊中點的偏移，以 S 為單位，
+-- 換解析度、字級時跟著儀表走。不存角色 modData：MP 伺服器存的是自己那份玩家（GameServer.java:3062），客戶端寫的到不了；
+-- 不用 layout.ini：它依解析度分組，換解析度就變成「選項是自訂、位置卻回預設」。cdx[pn]＝false：讀過、沒存過。
+F.cdx, F.cdy = F.cdx or {}, F.cdy or {}
+function F.posFile(pn) return "MinidoracatAutoDrive/fsd-card-" .. tostring(pn) .. ".txt" end
+function F.customOffset(pn)
+    local dx = F.cdx[pn]
+    if dx == nil then
+        dx = false
+        local ok, r = pcall(getFileReader, F.posFile(pn), false)
+        if ok and r then
+            local line = r:readLine()
+            r:close()
+            local a, b = tostring(line or ""):match("^(%-?[%d%.]+) (%-?[%d%.]+)")
+            a, b = tonumber(a), tonumber(b)
+            if a and b then dx, F.cdy[pn] = a, b end
+        end
+        F.cdx[pn] = dx
+    end
+    if dx then return dx, F.cdy[pn] end
+end
+
 function F.reposition(p)
-    local x = p._tsX + floor((p._tsW - p.width) / 2)
-    local y = (p._ccY or p._tsY) - p.height - floor(CARD_GAP * (p._fS or 1) + 0.5)
-    local top = getPlayerScreenTop(p.playerNum)
-    if y < top + 4 then y = top + 4 end
+    if p._fDrag then
+        -- 拖動中不拉回（refresh 每 250ms 呼叫）；放開被上層別的介面吃掉時在這裡收尾
+        if not isMouseButtonDown(0) then return F.dragEnd(p, nil) end
+        if p._fDragMoved then return end
+    end
+    local pn, S = p.playerNum, p._fS or 1
+    local gap = floor(CARD_GAP * S + 0.5)
+    local w, h = p.width, p.height
+    local mode = F.posMode()
+    local x, y, at
+    if mode == 2 or mode == 3 then
+        local by = p._tsY + p._tsH - h
+        local a, b = p._tsX - gap - w, p._tsX + p._tsW + gap
+        if mode == 3 then a, b = b, a end
+        if usable(p, a, by, w, h, true) then
+            x, y, at = a, by, mode
+        elseif usable(p, b, by, w, h, true) then
+            x, y, at = b, by, 5 - mode
+        end
+    elseif mode == 4 then
+        local dx, dy = F.customOffset(pn)
+        if dx then
+            local left, top = getPlayerScreenLeft(pn), getPlayerScreenTop(pn)
+            x = floor(p._tsX + p._tsW / 2 + dx * S - w / 2 + 0.5)
+            y = floor(p._tsY + p._tsH + dy * S - h + 0.5)
+            x = max(left, math.min(left + getPlayerScreenWidth(pn) - w, x))
+            y = max(top, math.min(top + getPlayerScreenHeight(pn) - h, y))
+            if usable(p, x, y, w, h, false) then at = 4 else x = nil end
+        end
+    end
+    p._fPosAt = at or 1 -- 實際用到的位置（側邊換邊時是另一側）：E2E 與 test_hud 讀
+    if not x then
+        x = p._tsX + floor((p._tsW - w) / 2)
+        y = (p._ccY or p._tsY) - h - gap
+        local top = getPlayerScreenTop(pn)
+        if y < top + 4 then y = top + 4 end
+    end
     p:setX(x)
     p:setY(y)
+end
+
+-- 拖動（只在「自訂」）：卡片空白處按下（MDADHUDPanel:onMouseDown；按在按鈕上引擎先派給子元件，UIElement.java:1069-1093）
+-- 或晶片／收合鍵按下（collapseButton.onmousedown，ISButton.lua:55-64）開始。capture 放在頂層面板（UIManager 只看頂層的
+-- isCapture，UIManager.java:470-490）。位移用絕對游標（getMouseX）算、不累加 dx：上層別的介面吃掉某幀移動時不漂。
+-- 移動超過 4px 才動，同時清掉收合鍵的 pressed，放開就不展開／收合（ISButton.lua:33-49）。
+function F.dragBegin(p)
+    if not (p._fsd and F.posMode() == 4) then return false end
+    p._fDrag, p._fDragMoved = true, false
+    p._fDragMX, p._fDragMY, p._fDragPX, p._fDragPY = getMouseX(), getMouseY(), p:getX(), p:getY()
+    p:setCapture(true)
+    return true
+end
+
+function F.dragMove(p)
+    if not p._fDrag then return end
+    if not isMouseButtonDown(0) then return F.dragEnd(p, nil) end
+    local dx, dy = getMouseX() - p._fDragMX, getMouseY() - p._fDragMY
+    if not p._fDragMoved then
+        if dx * dx + dy * dy <= 16 then return end
+        p._fDragMoved = true
+        p.collapseButton.pressed = false
+    end
+    local pn = p.playerNum
+    local left, top = getPlayerScreenLeft(pn), getPlayerScreenTop(pn)
+    p:setX(max(left, math.min(left + getPlayerScreenWidth(pn) - p.width, p._fDragPX + dx)))
+    p:setY(max(top, math.min(top + getPlayerScreenHeight(pn) - p.height, p._fDragPY + dy)))
+end
+
+-- 放開：有動過就存偏移再排一次（壓到儀表或充電卡會退上方，見 reposition）。cancel＝隱藏或離開 FSD 版面，不存。
+function F.dragEnd(p, cancel)
+    if not p._fDrag then return end
+    p._fDrag = false
+    p:setCapture(false)
+    if p._fDragMoved and not cancel and p._tsX then
+        local pn, S = p.playerNum, p._fS or 1
+        local dx = (p:getX() + p.width / 2 - p._tsX - p._tsW / 2) / S
+        local dy = (p:getY() + p.height - p._tsY - p._tsH) / S
+        F.cdx[pn], F.cdy[pn] = dx, dy
+        local ok, w = pcall(getFileWriter, F.posFile(pn), true, false)
+        if ok and w then
+            w:write(string.format("%.2f %.2f", dx, dy))
+            w:close()
+        end
+    end
+    p._fDragMoved = false
+    if p._fsd then F.reposition(p) end
 end
 
 function F.sizePill(p)
@@ -190,6 +324,7 @@ function F.layout(p, m)
     p._speedX, p._capX, p._etaX = nil, nil, nil
     p.capTip.fsd = true
     hideAll(p)
+    p.collapseButton.onmousedown = F.dragBegin -- 晶片也能拖（只在自訂位置生效，見 F.dragBegin）
     local S = p._tsW / DESIGN_W
     local fontH = m.fontH
     local pad, gap = max(6, floor(12 * S + 0.5)), max(4, floor(CARD_GAP * S + 0.5))
@@ -554,8 +689,10 @@ local function dot(p, x, y, s, c)
     p:drawRect(x, y, s, s, c.a, c.r, c.g, c.b)
 end
 
--- HUD prerender（每幀）：只畫 refresh／layout 算好的欄位與場景快照。
+-- HUD prerender（每幀）：只畫 refresh／layout 算好的欄位與場景快照。拖動中每幀跟游標（不靠 onMouseMove：游標在上層別的
+-- 介面上時，capture 中的面板收不到移動事件，UIManager.java updateMouseMove）。
 function F.draw(p)
+    if p._fDrag then F.dragMove(p) end
     local fontH = p._fontH or 16
     local pad = p._fPad or 8
     local dotS = p._fDotS or 8
