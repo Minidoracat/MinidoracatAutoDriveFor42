@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1209b"
+Drive.REV = "1209c"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -2637,7 +2637,7 @@ local function commitSession(playerObj, playerNum, s)
     -- 1024a：坐的是換掉原版儀表、會顯示 FSD 卡片的車（HUD.teslaRect 可見）＝hud "fsd"，復盤分得出玩家看的是哪種面板
     local hud = MDADFSD and MDAD.HUD and MDAD.HUD.teslaRect and MDAD.HUD.teslaRect(playerNum) and "fsd" or nil
     diagEvent(s, playerNum, "start", (s.gainSeeded or hud) and { seed = s.gainSeeded and s.gainKey or nil, hud = hud } or nil)
-    if s.vehicleProfile.parkRaw then -- 1209b：啟動時 Trucksmith 駐車煞車抓著車，側寫煞車力換成它放開後寫回的值（Drive.parkBrake）
+    if s.vehicleProfile.parkRaw then -- 1209c：啟動時 Trucksmith 駐車煞車抓著車，側寫煞車力換成它的腳煞車值（Drive.parkBrake）
         diagEvent(s, playerNum, "compat", { phase = "park", why = s.vehicleProfile.parkWhy, raw = s.vehicleProfile.parkRaw })
         if getDebug() then
             print(LOG .. "pn=" .. playerNum .. " trucksmith park brake " .. tostring(s.vehicleProfile.parkWhy) .. " raw="
@@ -4190,7 +4190,7 @@ function Drive.installImpulseGuard()
     return true
 end
 
--- Trucksmith 駐車煞車相容（1209b，卡 #233；Trucksmith 2.7.4 驗過）：向 Trucksmith 註冊 park.always 的車（RKC Abrams／Bradley）
+-- Trucksmith 駐車煞車相容（1209c，卡 #233；Trucksmith 2.7.4 驗過）：向 Trucksmith 註冊 park.always 的車（RKC Abrams／Bradley）
 -- 停著、有駕駛、發動時被它每幀 setForceBrake＋煞車力壓到黏滯值（≈0.002），只有方向鍵或 |getCurrentSteering|>0.02 才放開
 -- （Trucksmith_Park.lua K.driving／wantsDrive），自駕兩者都不碰 → 啟動即 BrakeFault 或鎖在原地 StopStuck。
 -- 本機 session 在開這台車、不在讓位（判定同 Drive.impulseGuard）

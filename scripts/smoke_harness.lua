@@ -26894,15 +26894,16 @@ function drive.scenarioBrakeFault()
     drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
 end
 drive.scenarioBrakeFault()
--- 1209b Trucksmith 駐車煞車相容（Drive.parkHook／parkBrake／parkDriving；卡 #233 RKC Abrams）：假 Trucksmith.Park 表。
+-- 1209c Trucksmith 駐車煞車相容（Drive.parkHook／parkBrake／parkDriving；卡 #233 RKC Abrams）：假 Trucksmith.Park 表。
 --   (tp-absent)  沒裝 Trucksmith：不包、不換、沒有 compat 事件（原有行為不變）。
 --   (tp-held)    啟動時被抓著（讀數 0.0025、held.found 30）：側寫換成 30、照常駕駛、compat park 一筆（why held、raw）。
 --   (tp-drive)   自駕中 K.driving(本車, 駕駛) 回 true 且不呼叫原函式；無駕駛／別台車走原函式、回傳原樣透傳。
 --   (tp-yield)／(tp-stop) 讓位中、停止後走原函式。(tp-tail) 放開後尾段（讀數 0、tail.base 30）過得了啟動守門。
+--   (tp-hand)    手煞車停住（held.found 7.2、base 56；tail.base 7.2、cap 56）：採用腳煞車值 56，不取 found。
 --   (tp-once)    重複啟動不疊包；換一張新 Park 表才重包。(tp-nonpark) 沒被抓的車讀數照舊。(tp-bad) 壞資料不換、照舊 BrakeFault。
---   違規證明：拿掉 startSession 那行＝(tp-held) 紅；拿掉 `drv and`＝(tp-drive) 紅；拿掉 stash 讀取＝(tp-once) 紅。
+--   違規證明：拿掉 startSession 那行＝(tp-held) 紅；拿掉 `drv and`＝(tp-drive) 紅；拿掉 stash 讀取＝(tp-once) 紅；改回 found 優先＝(tp-hand) 紅。
 function drive.scenarioTrucksmithPark()
-    scenario("1209b Trucksmith 駐車煞車：啟動時換回放開後的煞車力、自駕中讓它當作有人在開")
+    scenario("1209c Trucksmith 駐車煞車：啟動時換回腳煞車值、自駕中讓它當作有人在開")
     local Dr, DG = MDAD.Drive, MDADDiagnostics
     local sStart, sEvent, sStop, sTel = DG.start, DG.event, DG.stop, MDAD.HUD.telemetryEnabled
     local sShould, sSample = DG.shouldSample, DG.sample

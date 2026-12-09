@@ -269,6 +269,8 @@ function ISPanel:getX() return self.x end
 function ISPanel:getY() return self.y end
 function ISPanel:onMouseUp() self.moving = false end
 function ISPanel:onMouseUpOutside() self.moving = false end
+-- ISPanel.lua:49-50：moveWithMouse=false 時回 isWantMouseEvents()（HUD 面板＝false，按下穿透到世界）
+function ISPanel:onMouseDown() return false end
 function ISPanel:getYScroll() return 0 end
 function ISPanel:setCapture(value) self.captured = value == true end
 function ISPanel:getMouseX() return self.mouseX or 0 end
@@ -1447,11 +1449,307 @@ do
         and player._md.MDADHudSpeedBoxX == 40,
         "(fsd-pin-drag) dragging on the FSD card remembers its own spot and leaves the other cars' spot alone")
 
+    -- 2026-12-09 issue #12 卡片位置（FSDCardPos：1 上方、2 左側、3 右側、4 自訂可拖）。側邊底邊對齊儀表底、間距 8×S，放不下
+    -- 換另一側再退上方；自訂存「卡片底邊中點相對儀表底邊中點、S 單位」到本機檔，拖動只在自訂生效。違規證明在 temp/vp_1209.py。
+    do
+        cc.visible = false
+        pinOpt:setValue(false)
+        local files, savedW, savedR = {}, getFileWriter, getFileReader
+        local wargs = {}
+        getFileWriter = function(path, create, append)
+            wargs.create, wargs.append = create, append
+            local f = {}
+            function f:write(s) files[path] = s end
+            function f:close() end
+            return f
+        end
+        getFileReader = function(path)
+            local s = files[path]
+            if not s then return nil end
+            return { readLine = function() return s end, close = function() end }
+        end
+        local mouse = { x = 0, y = 0, down = false }
+        getMouseX = function() return mouse.x end
+        getMouseY = function() return mouse.y end
+        isMouseButtonDown = function() return mouse.down end
+        local path = MDADFSD.posFile(0)
+        local function pos(v)
+            check(MDAD.HUD.setFsdCardPos(v), "(fsd-pos) FSDCardPos " .. v .. " is accepted")
+            tick()
+        end
+        local function bottom() return panel.y + panel.height end
+        local function overTs(b)
+            return b.x < ts.x + ts.w and ts.x < b.x + b.width and b.y < ts.y + ts.h and ts.y < b.y + b.height
+        end
+        tick()
+        check(not panel._collapsed and MDAD.HUD.fsdCardPos() == 1 and panel._fPosAt == 1 and bottom() + 8 == ts.y,
+            "(fsd-pos) the card still defaults to above the dashboard")
+        check(not MDAD.HUD.setFsdCardPos(5) and not MDAD.HUD.setFsdCardPos(1.5), "(fsd-pos) out-of-range values are refused")
+        pos(3)
+        check(panel._fPosAt == 3 and panel.x == ts.x + ts.w + 8 and bottom() == ts.y + ts.h,
+            "(fsd-pos-right) right: 8px right of the dashboard, bottoms aligned (" .. panel.x .. "," .. panel.y .. ")")
+        pos(2)
+        check(panel._fPosAt == 2 and panel.x + panel.width == ts.x - 8 and bottom() == ts.y + ts.h,
+            "(fsd-pos-left) left: 8px left of the dashboard, bottoms aligned (" .. panel.x .. "," .. panel.y .. ")")
+        local tsX = ts.x
+        viewportWidth, ts.x = 1280, 387
+        tick()
+        check(panel._fPosAt == 1 and bottom() + 8 == ts.y and panel.x == ts.x,
+            "(fsd-pos-narrow) 1280 wide: neither side fits, back above the dashboard (" .. panel.x .. "," .. panel.y .. ")")
+        viewportWidth, ts.x = 1920, tsX
+        tick()
+        -- 小地圖壓到右側：換左側；移開回右側。只靠 refresh 的 reposition，不整版重排
+        pos(3)
+        local mm = { x = 1300, y = 800, w = 300, h = 280, shown = true }
+        function mm:isReallyVisible() return self.shown end
+        function mm:getAbsoluteX() return self.x end
+        function mm:getAbsoluteY() return self.y end
+        function mm:getWidth() return self.w end
+        function mm:getHeight() return self.h end
+        local layouts, realLayout = 0, MDADHUDPanel.applyLayout
+        panel.applyLayout = function(s) layouts = layouts + 1 return realLayout(s) end
+        TestMiniMaps[0] = mm
+        tick()
+        check(panel._fPosAt == 2 and panel.x + panel.width == ts.x - 8,
+            "(fsd-pos-minimap) a minimap over the right spot moves the card to the left (" .. panel.x .. ")")
+        mm.shown = false
+        tick()
+        check(panel._fPosAt == 3 and panel.x == ts.x + ts.w + 8 and layouts == 0,
+            "(fsd-pos-minimap) minimap gone: back to the right without a relayout (" .. layouts .. ")")
+        panel.applyLayout = nil
+        TestMiniMaps[0] = nil
+        -- 原版左側欄擋到左側：換右側
+        pos(2)
+        local eq = { visible = true }
+        function eq:isVisible() return self.visible end
+        function eq:getX() return 0 end
+        function eq:getY() return 600 end
+        function eq:getWidth() return 200 end
+        function eq:getHeight() return 480 end
+        TestPlayerData[0] = { equipped = eq }
+        tick()
+        check(panel._fPosAt == 3 and panel.x == ts.x + ts.w + 8,
+            "(fsd-pos-sidebar) the vanilla left sidebar over the left spot moves the card to the right")
+        TestPlayerData[0] = nil
+        tick()
+        -- 儀表的提醒膠囊長高（hudRect 往上長、底邊不動）：側邊卡片不動
+        local y0 = panel.y
+        ts.y, ts.h = 900, 180
+        tick()
+        check(panel._fPosAt == 2 and panel.y == y0, "(fsd-pos-alert) the dashboard growing upward leaves a side card in place")
+        ts.y, ts.h = 968, 112
+        tick()
+        -- 儀表不貼底（Tesla 之後若可拖）：照矩形算，不假設貼底
+        pos(3)
+        ts.y = 500
+        tick()
+        check(panel._fPosAt == 3 and panel.x == ts.x + ts.w + 8 and bottom() == ts.y + ts.h,
+            "(fsd-pos-nobottom) a dashboard off the screen bottom: bottoms still aligned to it (" .. panel.y .. ")")
+        ts.y = 968
+        tick()
+        -- 晶片：靠儀表那一緣是錨
+        click(panel.collapseButton)
+        tick()
+        check(panel._collapsed and panel.x == ts.x + ts.w + 8 and bottom() == ts.y + ts.h,
+            "(fsd-pos-pill) right: the chip's left edge is 8px from the dashboard, bottoms aligned")
+        pos(2)
+        check(panel._collapsed and panel.x + panel.width == ts.x - 8 and bottom() == ts.y + ts.h,
+            "(fsd-pos-pill) left: the chip's right edge is 8px from the dashboard, bottoms aligned")
+        click(panel.collapseButton)
+        tick()
+        -- 充電卡開著：照舊收成晶片（10-27 裁定），晶片留在儀表旁、不寫 modData；關掉展開回側邊
+        pos(3)
+        local mdWas2 = player._md.MDADHudCollapsed
+        cc.visible = true
+        tick()
+        check(panel._collapsed and panel._fForced and panel._fPosAt == 3 and panel.x == ts.x + ts.w + 8
+            and bottom() == ts.y + ts.h and player._md.MDADHudCollapsed == mdWas2,
+            "(fsd-pos-charge) right: an open charge card still folds the card, the chip stays beside the dashboard")
+        cc.visible = false
+        tick()
+        check(not panel._collapsed and panel._fPosAt == 3 and panel.x == ts.x + ts.w + 8,
+            "(fsd-pos-charge) closing the charge card expands it back on the right")
+        -- 速度明細：不蓋儀表、不蓋卡片
+        player._md.MDADHudSpeedBoxFsdX, player._md.MDADHudSpeedBoxFsdY = nil, nil
+        pinOpt:setValue(true)
+        for _, v in ipairs({ 2, 3 }) do
+            pos(v)
+            local pin = panel.pinBox
+            local overCard = pin.x < panel.x + panel.width and panel.x < pin.x + pin.width
+                and pin.y < bottom() and panel.y < pin.y + pin.height
+            check(pin.visible and not overTs(pin) and not overCard,
+                "(fsd-pos-pin) mode " .. v .. ": speed details overlap neither the dashboard nor the card ("
+                    .. pin.x .. "," .. pin.y .. " " .. pin.width .. "x" .. pin.height .. ")")
+        end
+        pinOpt:setValue(false)
+        -- 1280 寬＋左側＋晶片：兩側都放不下的明細退回晶片上方時，不得往右伸進儀表（oracle MED-1）
+        viewportWidth, ts.x = 1280, 387
+        pinOpt:setValue(true)
+        pos(2)
+        click(panel.collapseButton)
+        tick()
+        local pin = panel.pinBox
+        check(panel._collapsed and pin.visible and not overTs(pin),
+            "(fsd-pos-pin) 1280 wide, left chip: speed details stay off the dashboard (" .. pin.x .. "," .. pin.y .. ")")
+        -- 診斷行同理：從晶片左緣往右伸會壓到儀表，改往左讓
+        MDAD.HUD.setDiagLine(true)
+        tick()
+        local dg = panel.diagBox
+        check(dg and dg.visible and not overTs(dg), "(fsd-pos-diag) left chip: the diagnostics line stays off the dashboard ("
+            .. tostring(dg and dg.x) .. ")")
+        MDAD.HUD.setDiagLine(false)
+        pinOpt:setValue(false)
+        click(panel.collapseButton)
+        viewportWidth, ts.x = 1920, tsX
+        tick()
+
+        -- 拖動：固定位置不吃按下
+        pos(3)
+        check(panel:onMouseDown(10, 10) == false and not panel._fDrag and not panel.captured,
+            "(fsd-drag-locked) above/left/right: a press on the card passes through and starts no drag")
+        pos(4)
+        check(panel._fPosAt == 1 and bottom() + 8 == ts.y, "(fsd-drag) custom with nothing saved sits above the dashboard")
+        local x0
+        x0, y0 = panel.x, panel.y
+        mouse.x, mouse.y, mouse.down = 800, 850, true
+        check(panel:onMouseDown(100, 50) == true and panel._fDrag and panel.captured,
+            "(fsd-drag) custom: a press on the card's empty area is taken and captures the mouse")
+        mouse.x = 803
+        panel:prerender()
+        mouse.down = false
+        check(panel:onMouseUp() == true and panel.x == x0 and panel.y == y0 and files[path] == nil
+            and not panel._fDrag and not panel.captured,
+            "(fsd-drag-click) moving 3px does not move the card or write the file")
+        mouse.x, mouse.y, mouse.down = 800, 850, true
+        panel:onMouseDown(100, 50)
+        mouse.x, mouse.y = 1320, 1000
+        panel:prerender()
+        check(panel.x == x0 + 520 and bottom() == 1080, "(fsd-drag-clamp) dragging follows the cursor, clamped to the screen")
+        tick()
+        check(panel.x == x0 + 520 and bottom() == 1080, "(fsd-drag-refresh) a refresh mid-drag does not pull the card back")
+        mouse.down = false
+        panel:onMouseUpOutside()
+        tick()
+        check(files[path] == "520.00 0.00" and panel._fPosAt == 4 and panel.x == x0 + 520 and bottom() == 1080
+            and not panel.captured and wargs.create == true and wargs.append == false,
+            "(fsd-drag-move) release overwrites the file with the offset from the dashboard and the card stays there ("
+                .. tostring(files[path]) .. ")")
+        -- 放開被上層別的介面吃掉：下一次 refresh 收尾
+        mouse.x, mouse.y, mouse.down = 1400, 1000, true
+        panel:onMouseDown(100, 50)
+        mouse.x = 1440
+        panel:prerender()
+        mouse.down = false
+        tick()
+        check(not panel._fDrag and not panel.captured and files[path] == "560.00 0.00" and panel.x == x0 + 560,
+            "(fsd-drag-lost-up) a release eaten by another window ends the drag at the next refresh")
+        -- 讀檔、相交退回、夾回畫面、跟著 S 放大
+        files[path], MDADFSD.cdx[0] = "0 -50", nil
+        tick()
+        check(panel._fPosAt == 1 and bottom() + 8 == ts.y,
+            "(fsd-drag-overlap) a saved spot over the dashboard falls back to above")
+        files[path], MDADFSD.cdx[0] = "5000 -5000", nil
+        tick()
+        check(panel._fPosAt == 4 and panel.x == 1920 - panel.width and panel.y == 0,
+            "(fsd-drag-clamp) a saved spot off the screen is clamped back on (" .. panel.x .. "," .. panel.y .. ")")
+        -- 充電卡開著時自訂位置壓到它（強制晶片）：退到充電卡上方；關掉回自訂位置
+        files[path], MDADFSD.cdx[0] = "0 -180", nil
+        cc.visible = true
+        tick()
+        check(panel._collapsed and panel._fPosAt == 1 and bottom() + 8 == cc.y,
+            "(fsd-drag-charge) a saved spot on the open charge card falls back above it (" .. panel.y .. ")")
+        cc.visible = false
+        tick()
+        check(not panel._collapsed and panel._fPosAt == 4 and bottom() == 900, "(fsd-drag-charge) closing it goes back to the saved spot")
+        files[path], MDADFSD.cdx[0] = "520 0", nil
+        viewportWidth, ts.x, ts.y, ts.w, ts.h = 3840, 1414, 856, 1012, 224
+        tick()
+        check(panel._fPosAt == 4 and panel.x == 1414 + 506 + 1040 - panel.width / 2 and bottom() == 1080,
+            "(fsd-drag-scale) at S=2 the saved offset doubles (" .. panel.x .. ")")
+        -- 存檔端也除 S：拖 100 px＝偏移 +50
+        mouse.x, mouse.y, mouse.down = 2600, 1000, true
+        panel:onMouseDown(100, 50)
+        mouse.x = 2700
+        panel:prerender()
+        mouse.down = false
+        panel:onMouseUpOutside()
+        check(files[path] == "570.00 0.00", "(fsd-drag-scale) at S=2 a 100px drag saves +50 (" .. tostring(files[path]) .. ")")
+        files[path], MDADFSD.cdx[0] = "520 0", nil
+        viewportWidth, ts.x, ts.y, ts.w, ts.h = 1920, tsX, 968, 506, 112
+        tick()
+        -- 晶片：點一下照舊展開；拖動不展開，位置存成晶片底邊中點
+        click(panel.collapseButton)
+        tick()
+        local b = panel.collapseButton
+        local function press(mx)
+            mouse.x, mouse.y, mouse.down = mx, 1070, true
+            b.pressed = true
+            b.onmousedown(b.target, b, 2, 2)
+        end
+        local function release()
+            mouse.down = false
+            if b.pressed then
+                b.pressed = false
+                click(b)
+            end
+            panel:onMouseUpOutside()
+            tick()
+        end
+        press(1300)
+        release()
+        check(not panel._collapsed and not panel._fDrag and not panel.captured,
+            "(fsd-drag-pill-tap) custom: tapping the chip still expands it")
+        click(panel.collapseButton)
+        tick()
+        local px = panel.x
+        press(1300)
+        mouse.x = 1340
+        panel:prerender()
+        release()
+        check(panel._collapsed and panel.x == px + 40 and files[path] == "560.00 0.00",
+            "(fsd-drag-pill) dragging the chip moves it without expanding and saves its spot (" .. tostring(files[path]) .. ")")
+        click(panel.collapseButton)
+        tick()
+        -- 拖到一半被隱藏（下車、ESC）：清 capture、不存
+        mouse.x, mouse.y, mouse.down = 1400, 1000, true
+        panel:onMouseDown(100, 50)
+        mouse.x = 1500
+        panel:prerender()
+        panel:setHudVisible(false)
+        check(not panel._fDrag and not panel.captured and files[path] == "560.00 0.00",
+            "(fsd-drag-hide) hiding mid-drag releases the mouse and saves nothing")
+        mouse.down = false
+        panel:setHudVisible(true)
+        tick()
+        -- 拖動中整版重排（提醒膠囊長高）：不取消，放開照存（oracle LOW-1）
+        mouse.x, mouse.y, mouse.down = 1400, 1000, true
+        panel:onMouseDown(100, 50)
+        mouse.x = 1460
+        panel:prerender()
+        local dragX = panel.x
+        ts.y, ts.h = 900, 180
+        tick()
+        check(panel._fDrag and panel.x == dragX, "(fsd-drag-relayout) a relayout mid-drag keeps the drag and the card in place")
+        mouse.down = false
+        panel:onMouseUpOutside()
+        check(not panel._fDrag and files[path] == "620.00 0.00",
+            "(fsd-drag-relayout) the release after it still saves (" .. tostring(files[path]) .. ")")
+        ts.y, ts.h = 968, 112
+        tick()
+        pos(1)
+        check(panel._fPosAt == 1 and bottom() + 8 == ts.y, "(fsd-pos) back to above")
+        getFileWriter, getFileReader, getMouseX, getMouseY, isMouseButtonDown = savedW, savedR, nil, nil, nil
+        MDADFSD.cdx[0] = nil
+        pinOpt:setValue(true)
+    end
+
     MinidoracatTeslaAPI = nil
     dash.visible = true
     tick()
     check(not panel._fsd and panel.capTip.fsd == nil and panel.themeButton:isVisible() and not panel._collapsed,
         "(fsd) other cars keep the four themes; a chip forced by the charge card does not follow the player out")
+    check(panel:onMouseDown(5, 5) == false and panel:onMouseUp() == false,
+        "(fsd-drag-up-nontesla) other cars: the panel passes presses through and returns false on release")
     check(pin.x == 40 and pin.y == 30, "(fsd-pin-drag) other cars still use their own dragged spot")
     player._md.MDADHudSpeedBoxX, player._md.MDADHudSpeedBoxY = nil, nil
     player._md.MDADHudSpeedBoxFsdX, player._md.MDADHudSpeedBoxFsdY = nil, nil
@@ -2983,7 +3281,7 @@ do
         check(esc ~= nil and type(tick.default) == "boolean" and tick.default == esc.default,
             "tick " .. i .. " (" .. id .. ") has an explicit default equal to the ESC default")
     end
-    checkEq(#section.combos, 13, "MiniMap section has eight setting combos plus five HUD combos")
+    checkEq(#section.combos, 14, "MiniMap section has eight setting combos plus six HUD combos")
     for i, combo in ipairs(section.combos) do
         local id = combo.label:gsub("^UI_MinidoracatAutoDrive_", "")
         local esc = options:getOption(id)
@@ -3001,8 +3299,10 @@ do
         and section.combos[11].default == 2
         and section.combos[12].label == "UI_MinidoracatAutoDrive_FSDOpacity"
         and #section.combos[12].items == 3 and section.combos[12].default == 1
-        and section.combos[12].tooltip == "UI_MinidoracatAutoDrive_FSDOpacity_tooltip",
-        "HUD theme/layout/scale/FSD-opacity combos follow the existing combos with defaults 1/1/2/1")
+        and section.combos[12].tooltip == "UI_MinidoracatAutoDrive_FSDOpacity_tooltip"
+        and section.combos[13].label == "UI_MinidoracatAutoDrive_FSDCardPos" and #section.combos[13].items == 4
+        and section.combos[13].default == 1 and section.combos[13].tooltip == "UI_MinidoracatAutoDrive_FSDCardPos_tooltip",
+        "HUD theme/layout/scale/FSD-opacity/FSD-position combos follow the existing combos with defaults 1/1/2/1/1")
 end
 -- 診斷行（1010，DiagLine 預設關）：開著時 HUD 上方一行「限速理由碼 目標/實速 狀態 rev」，refresh 算好、prerender 零
 -- getter／零翻譯／零量測；獨立頂層框貼面板上緣外側，四個主題都不碰面板，停靠的速度明細框在它上面。
@@ -3075,7 +3375,7 @@ end
 -- GEAR_MPH 寫錯一格＝(units-gear) 換算紅；speedShown 不貼巡航上限、帶邊沒遲滯、refresh 沒把上限傳進去或手動時也傳＝(units-cap) 紅。
 do
     local H = MDAD.HUD
-    local units, esc = registeredMiniMapSection.combos[13], options:getOption("Units")
+    local units, esc = registeredMiniMapSection.combos[14], options:getOption("Units")
     check(units.label == "UI_MinidoracatAutoDrive_Units" and #units.items == 2 and units.default == 1
         and units.items[1] == "UI_MinidoracatAutoDrive_UnitsMetric" and units.items[2] == "UI_MinidoracatAutoDrive_UnitsImperial"
         and units.tooltip == "UI_MinidoracatAutoDrive_Units_tooltip" and esc ~= nil and esc.default == 1

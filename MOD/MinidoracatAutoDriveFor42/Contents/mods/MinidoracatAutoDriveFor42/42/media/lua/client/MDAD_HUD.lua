@@ -351,7 +351,7 @@ do
             and ui.CAPABILITIES and ui.CAPABILITIES.whatsNew and ui.WhatsNew then
         ui.WhatsNew.register({
             modId = "MinidoracatAutoDriveFor42",
-            since = "0.39.0",
+            since = "0.40.0",
             name = "UI_MinidoracatAutoDrive_Options",
             text = "UI_MinidoracatAutoDrive_WhatsNew",
         })
@@ -816,6 +816,24 @@ end
 -- FSD 卡片不透明度（1＝100%、2＝80%、3＝60%；換算表在 MDADFSD.OPACITY），MDAD_FSD refresh 讀
 function HUD.fsdOpacityIndex()
     return optionIndex("FSDOpacity", 1, 3)
+end
+
+-- FSD 卡片位置（2026-12-09 issue #12）：1 儀表上方（預設）、2 左側、3 右側、4 自訂（可拖）；MDAD_FSD.lua F.reposition 讀
+HUD.FSD_CARD_POS_KEYS = {
+    "UI_MinidoracatAutoDrive_FSDCardPosAbove",
+    "UI_MinidoracatAutoDrive_FSDCardPosLeft",
+    "UI_MinidoracatAutoDrive_FSDCardPosRight",
+    "UI_MinidoracatAutoDrive_FSDCardPosCustom",
+}
+function HUD.fsdCardPos()
+    return optionIndex("FSDCardPos", 1, #HUD.FSD_CARD_POS_KEYS)
+end
+
+function HUD.setFsdCardPos(value)
+    if type(value) ~= "number" or value ~= math.floor(value) or value < 1 or value > #HUD.FSD_CARD_POS_KEYS then
+        return false
+    end
+    return setClientOption("FSDCardPos", value)
 end
 
 local function scaled(value, scale)
@@ -1554,7 +1572,23 @@ end
 -- consumeMouseEvents（預設 true）吞掉（UIElement.java:1331-1341），而原版鑰匙／車燈等
 -- ISImage 在 onMouseUp 才觸發（ISImage.lua:31-35）——讀檔時人在車上，HUD 會排到儀表板
 -- 上層（onGameStart 重建晚於原版 setVehicle），側掛就蓋死整排圖示。故下方 onMouseUp 回 false。
+-- FSD 卡片選「自訂」位置時，空白處按下開始拖（MDAD_FSD.lua F.dragBegin，回 true 吃掉，不點到世界）；其他主題與固定位置
+-- 照舊交給 ISPanel（穿透）。放開只有這次是自己的拖動才回 true，其餘照上面回 false。
+function MDADHUDPanel:onMouseDown(x, y)
+    if self._fsd and MDADFSD.dragBegin(self) then return true end
+    return ISPanel.onMouseDown(self, x, y)
+end
+
+-- 晶片上放開時子元件先收到，面板只收到 onMouseUpOutside（UIElement.java:1292-1330）
+function MDADHUDPanel:onMouseUpOutside()
+    if self._fDrag then MDADFSD.dragEnd(self, nil) end
+end
+
 function MDADHUDPanel:onMouseUp()
+    if self._fDrag then
+        MDADFSD.dragEnd(self, nil)
+        return true
+    end
     return false
 end
 
@@ -1848,8 +1882,9 @@ function MDADHUDPanel:applyLayout()
     if self._tsX and MDADFSD then
         if self._dash then MDADDash.leave(self) end
         self._style = STYLE_METAL
-        return MDADFSD.layout(self, m)
+        return MDADFSD.layout(self, m) -- 拖動中重排（充電卡、提醒膠囊、行程）不取消：F.reposition 拖動中不拉回
     end
+    if self._fDrag then MDADFSD.dragEnd(self, true) end -- 離開 FSD 版面：取消拖動、不存
     -- 充電卡逼 FSD 卡片收成晶片（_fForced，不寫 modData）時下車或換車：回到玩家原本的展開狀態
     if self._fForced then self._collapsed, self._fForced = false, nil end
     -- 新儀表（HUDTheme 5–11）：版面、繪製與原版儀表接管都在 MDAD_Dash.lua；用不了（規格或圖集缺）就退回金屬。
@@ -2400,8 +2435,13 @@ function MDADHUDPanel:placeDiagLine()
         box:addToUIManager()
         self.diagBox = box
     end
-    box:setX(self:getAbsoluteX())
-    box:setY(self:getAbsoluteY() - self._diagH - 2)
+    local x, y = self:getAbsoluteX(), self:getAbsoluteY() - self._diagH - 2
+    -- FSD 卡片在儀表左側（晶片又窄）時，從卡片左緣往右伸會蓋到儀表：改往左讓
+    if self._fsd and y + self._diagH > self._tsY and x < self._tsX + self._tsW and self._tsX < x + self._diagW then
+        x = math.min(x, self._tsX - 4 - self._diagW)
+    end
+    box:setX(x)
+    box:setY(y)
     box:setWidth(self._diagW)
     box:setHeight(self._diagH)
     box:setVisible(true)
@@ -2461,10 +2501,16 @@ function MDADHUDPanel:placeSpeedPin()
                     if cy then ax, ay, aw, ah = cx, cy, cw, ch end
                 end
                 local sideY = ay + ah - self._pinH
-                if ax + aw + 4 + self._pinW <= right then
+                -- 側邊卡片（FSDCardPos 左／右）緊鄰儀表：明細不得蓋到儀表，那一側就不能用
+                local tx, tw, pw = self._tsX, self._tsW, self._pinW
+                local overTs = sideY < self._tsY + self._tsH and self._tsY < sideY + self._pinH
+                if ax + aw + 4 + pw <= right and not (overTs and ax + aw + 4 < tx + tw and tx < ax + aw + 4 + pw) then
                     x, y = ax + aw + 4, sideY
-                elseif ax - 4 - self._pinW >= left then
-                    x, y = ax - 4 - self._pinW, sideY
+                elseif ax - 4 - pw >= left and not (overTs and ax - 4 - pw < tx + tw and tx < ax - 4) then
+                    x, y = ax - 4 - pw, sideY
+                elseif x < tx + tw and tx < x + pw and y + self._pinH > (self._ccY or self._tsY) then
+                    -- 兩側都不行、退回卡片上方，卻從窄晶片往右伸進儀表（窄畫面＋左側）：抬到儀表／充電卡上方
+                    y = (self._ccY or self._tsY) - self._pinH - 4
                 end
             end
             -- 預設位置也夾回這位玩家的畫面（上下分割畫面時上方那個不夠高）；放得下就不動
@@ -2806,6 +2852,7 @@ end
 function MDADHUDPanel:setHudVisible(visible)
     self._selfShown = visible
     self:setVisible(visible)
+    if not visible and self._fDrag then MDADFSD.dragEnd(self, true) end
     if not visible and self.pinBox then self.pinBox:setVisible(false) end
     if not visible and self.diagBox then self.diagBox:setVisible(false) end
 end
@@ -3761,6 +3808,11 @@ if PZAPI and PZAPI.ModOptions then
     modOptions:getOption("FSDOpacity"):addItem("UI_MinidoracatAutoDrive_FSDOpacity100", true)
     modOptions:getOption("FSDOpacity"):addItem("UI_MinidoracatAutoDrive_FSDOpacity80", false)
     modOptions:getOption("FSDOpacity"):addItem("UI_MinidoracatAutoDrive_FSDOpacity60", false)
+    modOptions:addComboBox("FSDCardPos", "UI_MinidoracatAutoDrive_FSDCardPos", "UI_MinidoracatAutoDrive_FSDCardPos_tooltip")
+    modOptions:getOption("FSDCardPos"):addItem(HUD.FSD_CARD_POS_KEYS[1], true)
+    modOptions:getOption("FSDCardPos"):addItem(HUD.FSD_CARD_POS_KEYS[2], false)
+    modOptions:getOption("FSDCardPos"):addItem(HUD.FSD_CARD_POS_KEYS[3], false)
+    modOptions:getOption("FSDCardPos"):addItem(HUD.FSD_CARD_POS_KEYS[4], false)
     modOptions:addComboBox("Units", "UI_MinidoracatAutoDrive_Units", "UI_MinidoracatAutoDrive_Units_tooltip")
     modOptions:getOption("Units"):addItem("UI_MinidoracatAutoDrive_UnitsMetric", true)
     modOptions:getOption("Units"):addItem("UI_MinidoracatAutoDrive_UnitsImperial", false)
@@ -3985,6 +4037,7 @@ local function registerMiniMapSettings()
                 "UI_MinidoracatAutoDrive_FSDOpacity80",
                 "UI_MinidoracatAutoDrive_FSDOpacity60",
             }, 1, "UI_MinidoracatAutoDrive_FSDOpacity_tooltip"),
+            hudCombo("FSDCardPos", HUD.FSD_CARD_POS_KEYS, 1, "UI_MinidoracatAutoDrive_FSDCardPos_tooltip"),
             hudCombo("Units", {
                 "UI_MinidoracatAutoDrive_UnitsMetric",
                 "UI_MinidoracatAutoDrive_UnitsImperial",

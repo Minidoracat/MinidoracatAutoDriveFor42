@@ -172,7 +172,7 @@ Plus a screwdriver.
 [*] [b]Split corners[/b]: sits in the bottom-left and bottom-right corners, and the gap between the halves doesn't block the mouse: hovering or right-clicking there reaches the game just like outside the dashboard. On a narrow screen both halves shrink; if the right half meets the minimap it moves to the minimap's left, and if it still doesn't fit it folds into a small status bar.
 [*] [b]Low strip[/b]: switches to a narrow three-row version when the screen isn't wide enough.
 [*] [b]Left-side buttons[/b]: on a small screen with a large font, the game's vertical button bar on the left reaches the bottom of the screen; the new dashboards make room so they don't cover its last buttons.
-[*] [b]Tesla Collection cars[/b]: still show the FSD card instead of a new dashboard.
+[*] [b]Tesla Collection cars[/b]: still show the FSD card instead of a new dashboard. Choose where it sits with the option "FSD card position (Tesla)": above the dashboard (default), left, right, or Custom. Left and right line its bottom up with the dashboard; if that side is blocked by the minimap or the left button bar it goes to the other side, and if neither fits it stays above. With Custom, hold the card's empty area or the collapsed chip and drag; it remembers the spot and scales with the dashboard when you change resolution or font size. Dropping it over the dashboard puts it back above.
 [/list]
 [b]Modern dashboards[/b]
 {{img:10-dash-modern-en.jpg}}
