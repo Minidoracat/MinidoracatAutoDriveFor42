@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD autopilota",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Wyświetlany nad oryginalną deską rozdzielczą pojazdu. Zmiany motywu i układu działają od razu.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Nowość: Położenie karty FSD (Tesla) w opcjach moda: obok deski lub Własne, by przeciągnąć ją myszą.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Mody czołgów (RKC Abrams, Bradley) działają z autopilotem; szerokie pojazdy zwalniają przed ostrymi skrętami.",
     "UI_MinidoracatAutoDrive_Section": "Autopilot",
     "UI_MinidoracatAutoDrive_OptionsDescription": "Trajektoria autopilota, HUD kierowcy i opcjonalny dziennik diagnostyczny. Szerokość linii zmienia tylko rysowanie pikseli u klienta i nie obciąża serwera. Dzienniki diagnostyczne są domyślnie wyłączone. Zmiany trajektorii i HUD działają od razu.",
     "UI_MinidoracatAutoDrive_ShowTrajectory": "Pokaż trajektorię autopilota i linię nawigacji",

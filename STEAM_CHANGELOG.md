@@ -1,20 +1,22 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.22.2-0.40.0[/h1]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.22.2-0.41.0[/h1]
 [i]2026-12-09[/i]
 
 [b]English summary[/b]
 [list]
-[*] Tesla Collection cars: the FSD card no longer has to sit on top of the Tesla dashboard. The new option "FSD card position (Tesla)" offers above the dashboard (default), left, right, or Custom (GitHub issue #12).
-[*] Left and right put the card beside the dashboard with their bottoms lined up. If the minimap or the left button bar is in the way it moves to the other side; on a narrow screen it stays above.
-[*] With Custom, hold the card's empty area or the collapsed chip and drag it anywhere; the spot is remembered and scales with the dashboard. Dropping it over the dashboard puts it back above.
-[*] Show speed details no longer covers the Tesla dashboard either.
+[*] RKC's Abrams tank and Bradley IFV can now autodrive. Before, AutoDrive stopped right away with "brake force reading is near zero", or sat still and handed back control as stuck.
+[*] Read the vehicle's driver's manual first (or turn off Trucksmith's "Driving needs the driver's manual" sandbox option); otherwise these vehicles won't move by hand or with AutoDrive.
+[*] Tanks slow to about 12 km/h before a sharp turn into a narrow road. On very narrow roads they may still lightly touch a roadside object at the corner, then back up and carry on.
+[*] Vehicles up to 4 meters wide no longer get the "could not read this vehicle's body or driving data" notice (the limit was 3.5 meters).
 [/list]
 
-[h3]✨ 新增[/h3]
+[h3]🔧 修正[/h3]
 [list]
-[*] [b]坐特斯拉時，FSD 卡片可以換位置[/b]（GitHub issue #12：卡片疊在特斯拉儀表上方擋視野）：MOD 選項與小地圖設定多了「FSD 卡片位置」，可選儀表上方（原本的樣子，預設）、左側、右側、自訂。
+[*] [b]RKC 的 Abrams 坦克、Bradley 戰車現在可以自動駕駛[/b]：以前一按自動駕駛就停下，顯示「煞車力讀數接近零」，或原地停十幾秒後以「受困」交還。現在會正常起步。
 [list]
-[*] 左側、右側：卡片和儀表底邊對齊、並排在旁邊。那一側被小地圖或遊戲左側的直排按鈕擋住就改放另一側；畫面太窄時照舊放在儀表上方。
-[*] 自訂：按住卡片空白處或收合後的小晶片拖到想要的地方，放開就記住；換解析度或字級時跟著儀表一起縮放。拖到蓋住儀表的地方會退回儀表上方。只有選「自訂」時才能拖。
-[*] 開著充電卡時照舊收成小晶片；開著「顯示速度明細」時，明細框也不會蓋到特斯拉儀表。
+[*] 原因：它們的前置 Trucksmith 會在車停著時鎖住煞車，只有玩家按方向鍵才放開。現在自動駕駛開著這台車時，Trucksmith 會當作有人在開、放開煞車。
+[*] 這些車要先讀過該車的駕駛手冊（或伺服器在沙盒把 Trucksmith 的「駕駛需要駕駛手冊」關掉），不然手開也開不動。
+[*] 坦克又長又寬，急轉進窄路前會先放慢到約 12 km/h 再轉。路太窄時仍可能輕輕碰到轉角的路邊物，會自己倒退修正再繼續開。
+[*] 讓位給玩家（按方向鍵接手）、停止自動駕駛之後，駐車煞車照 Trucksmith 原本的規則運作。
 [/list]
+[*] [b]車身比較寬的模組車不再誤報「讀不到車身資料」[/b]：以前車寬超過 3.5 公尺的車，一按自動駕駛就跳「讀不到這台車的車身或行駛資料」，其實是寬度超過上限。現在上限放寬到 4 公尺。
 [/list]

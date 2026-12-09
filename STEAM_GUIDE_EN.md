@@ -393,6 +393,13 @@ Separate 0–500% power and extra-fuel settings for GPS and autodrive (default 5
 [*] [b]Motorcycle mods[/b]: can autodrive (tested with the Autotsar Motor Club Harley and BMW); gap checks use the rider-plus-handlebar width.
 [*] [b]Bicycles[/b]: no engine or battery, so they cannot autodrive.
 [/list]
+[h3]Tanks and other military vehicle mods?[/h3]
+[list]
+[*] Yes. Tested with RKC's Abrams tank (A1, A2) and Bradley IFV: both start and reach the destination (the Abrams in single-player and multiplayer).
+[*] Read the vehicle's driver's manual first (or the server turns off Trucksmith's "Driving needs the driver's manual" sandbox option); otherwise they won't move by hand or with AutoDrive.
+[*] Tanks are wide and long, so they slow to about 12 km/h (7 mph) before a sharp turn into a narrow road. On very narrow roads they may still lightly touch a roadside object at the corner, then back up and carry on.
+[*] Vehicles wider than 4 meters can't autodrive; pressing Start shows the body-data notice.
+[/list]
 [h3]Tow-assist mods?[/h3]
 [list]
 [*] Compatible. Mods like Ultimate Towing and Effortless Towing keep pushing the car while it tows, but the game takes only one push per vehicle at a time, and AutoDrive steers with that push. With both pushing, AutoDrive can't steer; the car then swerves, surges and the trailer breaks loose.

@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "自动驾驶 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "显示在原版车辆仪表上方。主题与布局更改会立即生效。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat 自动驾驶",
-    "UI_MinidoracatAutoDrive_WhatsNew": "新增：MOD 选项的「FSD 卡片位置（Tesla）」：卡片可以放在仪表旁边，或选「自定义」用鼠标拖到想要的地方。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "坦克 MOD（RKC Abrams、Bradley）现在可以自动驾驶；宽车急转进窄路前会先放慢。",
     "UI_MinidoracatAutoDrive_Section": "自动驾驶",
     "UI_MinidoracatAutoDrive_OptionsDescription": "自动驾驶的轨迹显示、驾驶 HUD，以及可选的诊断记录。轨迹粗细只改变客户端像素填充，不增加服务器负担；诊断记录默认关闭。轨迹与 HUD 更改会立即生效。",
     "UI_MinidoracatAutoDrive_ShowTrajectory": "显示自动驾驶轨迹与导航线",
