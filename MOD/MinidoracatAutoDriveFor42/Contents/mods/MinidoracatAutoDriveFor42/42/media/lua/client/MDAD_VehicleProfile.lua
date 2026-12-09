@@ -33,12 +33,13 @@
 -- (VehicleScript.java:2002-2003,1670-1671,1650-1651,2701-2707).
 --
 -- Finite domains (unsupported legacy geometry -> valid=false, safe fallback, never throw):
---   bodyW [0.2, 3.5], bodyL [1.0, 12], runtime mass [50, 5000],
+--   bodyW [0.2, 4.0], bodyL [1.0, 12], runtime mass [50, 5000],
 --   runtime maxSpeed (0, 1000], track [0, 4], wheelbase: each measured side <= 7 and
 --   the side average [0.8, 7], wheelFriction (0, 2000] and all sampled clamps
 --   [0.02, 0.9], monotonic by sample speed. The low ends admit motorcycle mods
 --   (AMC Harley 0.28 x 1.62 m, 180 kg, clamp 0.05 at top speed); vanilla cars start
---   at 1.31 x 3.24 m, 800 kg, clamp 0.3.
+--   at 1.31 x 3.24 m, 800 kg, clamp 0.3. The high width end admits tank mods (RKC Abrams
+--   3.72 x 8.0 m, Workshop 3840495605; 3.5 refused it with UnsupportedVehicle, QQ 2026-12-07).
 -- geometryValid depends only on extents and finite in-body COM x/z. Invalid COM x/z
 -- safely falls back to 0; mass, tires, steering and additive telemetry never poison it.
 -- Additive physics fields never affect valid/fallback/geometryValid. Missing APIs,
@@ -64,7 +65,7 @@ MDADVehicleProfile = MDADVehicleProfile or {}
 if MDADVehicleProfile.build then return end
 
 
-local BODY_W_LO, BODY_W_HI = 0.2, 3.5
+local BODY_W_LO, BODY_W_HI = 0.2, 4.0
 local BODY_L_LO, BODY_L_HI = 1.0, 12
 local MASS_LO, MASS_HI = 50, 5000 -- Driver MASS_VALID_LO 同值（runtimeMass 可信區間）
 local WB_LO, WB_HI, WB_FALLBACK_HI = 0.8, 7, 6

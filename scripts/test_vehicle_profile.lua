@@ -711,6 +711,32 @@ do
 end
 
 --------------------------------------------------------------------------------
+-- 坦克 MOD（RKC Abrams，Workshop 3840495605，`vehicle_rkcabramsa2.txt:445` 等；model scale 1.0）：車寬 3.72 m
+-- 超過舊上限 3.5 → 啟動回 UnsupportedVehicle（QQ 回報 2026-12-07）。履帶在物理上是 4 個輪子（同檔 wheel 四顆）。
+local RKC_ABRAMS = {
+    fullName = "Base.RKCAbramsA2",
+    bodyW = 3.72,
+    bodyL = 8.0024,
+    centerOfMassZ = -0.0867,
+    mass = 1000,
+    friction = 1.8,
+    steeringClamp = 0.6,
+    maxSpeed = 55,
+    wheels = quad(1.4225, 2.2008, -2.3742),
+}
+
+scenario("wide tank mods: 3.72 m body starts, wider than BODY_W_HI still refused")
+do
+    local p = checkSpec(RKC_ABRAMS, "RKC Abrams")
+    checkNear(p.halfW, 1.86, 1e-9, "Abrams halfW is the full 3.72 m body, not a fallback")
+    local over = P.build(makeVehicle({
+        fullName = "Base.Over4", bodyW = 4.1, bodyL = 8.0, mass = 1000,
+        friction = 1.8, steeringClamp = 0.6, maxSpeed = 55, wheels = quad(1.5, 2.6, -2.6),
+    }))
+    checkFalse(over.geometryValid, "4.1m extents above BODY_W_HI still fail geometry")
+end
+
+--------------------------------------------------------------------------------
 scenario("invalid NaN / extreme: valid=false, safe fallback, never throw")
 do
     local nan = 0 / 0
