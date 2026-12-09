@@ -27004,6 +27004,12 @@ function drive.scenarioTrucksmithPark()
     checkTrue(started and Dr.isActive(0) and profBrake() == 30 and pn == 1 and pe.why == "tail" and pe.raw == 0,
         "(tp-tail) 放開後尾段讀數 0：過啟動守門、採用 tail.base 30、why tail（" .. tostring(profBrake()) .. "、"
         .. tostring(pe and pe.why) .. "）")
+    started = try(0, function(v) K.held[v] = { found = 7.2, base = 56 } end)
+    checkTrue(started and profBrake() == 56, "(tp-hand) 手煞車停住（found 7.2、base 56）：採用腳煞車值 base 56（" .. tostring(profBrake()) .. "）")
+    K.held[dveh] = nil
+    started = try(0, function(v) K.held[v] = nil; K.tail[v] = { base = 7.2, cap = 56 } end)
+    checkTrue(started and profBrake() == 56, "(tp-hand) 尾段（base 7.2、cap 56）：採用 cap 56（" .. tostring(profBrake()) .. "）")
+    K.tail[dveh] = nil
     checkTrue(K.driving == wrapped and rawget(K, "MinidoracatAutoDrive_driving") == origDriving,
         "(tp-once) 第二趟啟動不疊包：同一個包裝、原函式不變")
     local function orig2() return false end
@@ -27026,10 +27032,10 @@ function drive.scenarioTrucksmithPark()
     checkTrue(not Dr.isActive(0) and brakeBad(), "(tp-nonpark) 沒被抓、讀數 0.0025：照舊 BrakeFault")
 
     local badCases = {
-        { "found 字串", function(v) K2.held[v] = { found = "30" } end },
-        { "found NaN", function(v) K2.held[v] = { found = 0 / 0 } end },
-        { "found 0", function(v) K2.held[v] = { found = 0, base = 30 } end },
-        { "driving 不是函式", function(v) Trucksmith.Park = { driving = 5, held = { [v] = { found = 30 } } } end },
+        { "base 字串", function(v) K2.held[v] = { base = "30" } end },
+        { "base NaN", function(v) K2.held[v] = { base = 0 / 0 } end },
+        { "base 0", function(v) K2.held[v] = { found = 30, base = 0 } end },
+        { "driving 不是函式", function(v) Trucksmith.Park = { driving = 5, held = { [v] = { base = 30 } } } end },
         { "Park 不是表", function() Trucksmith.Park = 5 end },
     }
     for _, bc in ipairs(badCases) do

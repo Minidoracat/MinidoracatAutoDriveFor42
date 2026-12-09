@@ -4223,17 +4223,17 @@ function Drive.parkHook()
     return K
 end
 
--- 啟動時車還被抓著，側寫讀到的是黏滯值：換成它放開時寫回的值（held.found／tail.base，Trucksmith_Park.lua:286-289,300）。
--- 讀不到、不是有限數、不比現讀數大＝不換（照舊走 BrakeFault 守門）。
+-- 啟動時車還被抓著，側寫讀到的是黏滯值：換成腳煞車值 held.base／tail.cap（Trucksmith 用 Brakes.foot 取的，Trucksmith_Park.lua:265-268,286）。
+-- 不取 held.found：它是抓車當下的讀數，按著手煞車停車時只有行駛值約 1/8。讀不到、不是有限數、不比現讀數大＝不換（照舊走 BrakeFault 守門）。
 function Drive.parkBrake(vehicle, vp)
     local K = Drive.parkHook()
     local raw = vp.brakingForce
     if not K or type(raw) ~= "number" then return end
     local h, why = type(K.held) == "table" and K.held[vehicle], "held"
-    local v = type(h) == "table" and (h.found or h.base)
+    local v = type(h) == "table" and (h.base or h.found)
     if not v then
         h, why = type(K.tail) == "table" and K.tail[vehicle], "tail"
-        v = type(h) == "table" and h.base
+        v = type(h) == "table" and (h.cap or h.base)
     end
     if type(v) ~= "number" or v * 0 ~= 0 or v <= raw then return end
     vp.brakingForce, vp.parkRaw, vp.parkWhy = v, raw, why
