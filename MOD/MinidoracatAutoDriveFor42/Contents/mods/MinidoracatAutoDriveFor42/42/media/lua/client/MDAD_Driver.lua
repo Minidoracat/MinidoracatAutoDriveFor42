@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1209c"
+Drive.REV = "1209d"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -20536,6 +20536,7 @@ local function onPlayerUpdate(player, viaTick)
                 filletFallbackN = s.profile.filletFallbackN,
                 filletBandValid = s.profile.filletBandValid,
                 filletReason = s.profile.filletReason,
+                oversize = s.profile.oversize, -- 1209d：超寬車，fallback 頂點壓到最低速（MDADFollower.OVERSIZE_W_M）
                 approach = s.approachM > 0 and s.approachM or nil, -- 越野接線長（Drive.approachRoute）
                 -- 1013a：沒接越野接線的原因碼／車頭與最近段夾角 rad／車到最近點 m（Drive.approachRoute 註解）
                 apw = s.approachWhy, aph = s.approachHd, apd = s.approachD,

@@ -1549,6 +1549,34 @@ do
     checkTrue(vw * KMH > 30, "8m 路弧段 R≈8.9 → 32 km/h，不受 fallback 規則影響")
 end
 
+scenario("1209d：超寬車（> OVERSIZE_W_M）的 fallback 頂點壓到 MIN_SPEED，3.5 m 以內的車不變")
+do
+    -- 卡 #233：RKC Abrams（halfW 1.86、rMin 5.22）8 m 路右轉進 5 m 路，圓角塞不進 band → fallback 頂點；
+    -- 舊規則 sqrt(aLat·rMin) 讓 8 m 長車 22–26 km/h 進角橫滑撞轉角物。
+    local function vp(halfW)
+        return { valid = true, geometryValid = true, halfW = halfW, halfL = 4.0, rMin = 5.22,
+            wheelbase = 4.575, delta0Safe = 0.72, deltaVSafe = 0.48, maxSpeed = 55 }
+    end
+    local function build(halfW)
+        local route = { pts = { 0, 0, 60, 0, 60, 60 }, segSurface = { "paved", "paved" }, segWidth = { 8, 5 } }
+        local p = F.begin(route, 70, 4, vp(halfW))
+        while not F.stepBuild(p, 4096) do end
+        local minV, minI = 99, 0
+        for i = 1, p.n - 1 do if p.curveV[i] < minV then minV, minI = p.curveV[i], i end end
+        return p, minV, minI
+    end
+    local tank, vt, it = build(1.86)
+    checkEq(tank.filletFallbackN, 1, "Abrams 8→5 m 路 90°：fallback 頂點")
+    checkEq(tank.segKind[it], MDADDynamics.SEG_FALLBACK, "最低速在 fallback 頂點段")
+    checkTrue(tank.oversize == true, "3.72 m 車寬標 oversize")
+    checkNear(vt * KMH, 12, 1e-9, "超寬車 fallback 頂點＝MIN_SPEED 12 km/h")
+    local edge, ve, ie = build(1.75)
+    checkEq(edge.filletFallbackN, 1, "3.5 m 車寬同路口也是 fallback 頂點")
+    checkTrue(edge.oversize == nil, "剛好 3.5 m 不算超寬")
+    checkEq(edge.segKind[ie], MDADDynamics.SEG_FALLBACK, "3.5 m：最低速在 fallback 頂點段")
+    checkNear(ve, math.sqrt(9.0 * 5.22), 1e-9, "3.5 m 車寬照舊 sqrt(aLat·rMin)")
+end
+
 scenario("adaptive v4 fillet is C1/band-safe with aligned metadata and explicit fallback")
 do
     local vp = {
