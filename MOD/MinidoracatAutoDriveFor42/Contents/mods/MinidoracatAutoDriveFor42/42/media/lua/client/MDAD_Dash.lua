@@ -155,6 +155,11 @@ function D.zonePre(self)
     self:updateTooltip()
     D.tipAbove(self)
 end
+-- 音量拉桿不是 ISButton：新儀表不畫原版拉桿，但照舊更新並上移 tooltip（1212b C）
+function D.sliderPre(self)
+    ISButton.updateTooltip(self)
+    D.tipAbove(self)
+end
 function D.noop() end
 
 D.KEY_IDS = { "eng", "key", "bat", "door", "lamp", "radio", "heat", "trunk", "gear", "cc", "more" }
@@ -211,6 +216,8 @@ function D.enter(p)
         local c = p._dKids[i]
         if c.isButton then
             c.prerender, c.render = D.zonePre, D.noop
+        elseif c == p.volumeSlider then
+            c.prerender, c.render = D.sliderPre, D.noop
         else
             c.prerender, c.render = D.noop, D.noop
         end
@@ -1019,11 +1026,14 @@ function D.refresh(p, token, now, cap)
     end
     p._dCap = cap
     s.capF = cap and cap > 0 and min(1, cap * s.fake / 120) or nil
-    -- E 款航線進度（1212a M10）：分母是這一站看過的最大剩餘距離（路線從車位重建時全長≈剩餘，不能當分母）；
-    -- 停止或換站才歸零；自駕中估計暫時缺值（重算剖面那幾輪）保留上一輪。剩餘距離是 HUD refresh 剛寫的 _etaDist（Drive.etaSeconds 第 2 值）。
-    if not p._active or p._dRouteStop ~= p._tripStopId then p._dRouteMax, p._dRoute = nil, nil end
-    p._dRouteStop = p._tripStopId
-    local dist = p._active and p._etaDist
+    -- E 款航線進度（1212a M10；1212b D 單站換目標也歸零，且只收和目前目標相符的 ETA 樣本）：
+    -- 分母是這一站／這個目標看過的最大剩餘距離；停止或換目標就歸零；估計暫時缺值保留上一輪。
+    local goal = p._tripStopId
+    if goal == nil then goal = p._etaCurGoal end
+    if not p._active or p._dRouteStop ~= goal then p._dRouteMax, p._dRoute = nil, nil end
+    p._dRouteStop = goal
+    local sampleGoal = p._etaSampleGoal
+    local dist = p._active and (sampleGoal == nil or sampleGoal == goal) and p._etaDist
     if dist then
         p._dRouteMax = max(p._dRouteMax or 0, dist)
         p._dRoute = p._dRouteMax > 0 and 1 - dist / p._dRouteMax or 0

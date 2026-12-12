@@ -207,6 +207,7 @@ local STATUS_WIDTH_KEYS = {
     "UI_MinidoracatAutoDrive_HUDStatusBuild",
     "UI_MinidoracatAutoDrive_HUDStatusFollow",
     "UI_MinidoracatAutoDrive_HUDStatusLowFps",
+    "UI_MinidoracatAutoDrive_HUDStatusAreaWait",
     "UI_MinidoracatAutoDrive_HUDStatusSlow_curve",
     "UI_MinidoracatAutoDrive_HUDStatusSlow_vis",
     "UI_MinidoracatAutoDrive_HUDStatusSlow_road",
@@ -554,7 +555,12 @@ local function shareDiagnostics()
 end
 
 local function setShareDiagnostics(value)
-    return setClientOption("ShareDiagnostics", value == true)
+    local on = value == true
+    local ok = setClientOption("ShareDiagnostics", on)
+    if not on and type(MDADUpload) == "table" and type(MDADUpload.optOut) == "function" then
+        MDADUpload.optOut()
+    end
+    return ok
 end
 
 local function setTelemetryRetentionDays(value)
@@ -1109,8 +1115,10 @@ local SLOW_CATEGORY = {
     visibility = "vis", perception = "vis",
     band = "road", obb = "road", sweep = "road", corridor = "road", stale = "road",
     sensor = "road", warm = "road", state = "road", progress = "road",
-    dodge = "dodge", ["dodge-defer"] = "dodge", blocked = "dodge", launch = "dodge", contact = "dodge", soft = "dodge",
+    dodge = "dodge", ["dodge-defer"] = "dodge", ["dodge-next"] = "dodge", ["dodge-entry"] = "dodge",
+    blocked = "dodge", launch = "dodge", contact = "dodge", soft = "dodge",
     ["start-near"] = "dodge", lag = "dodge", ["proof-tight"] = "dodge", cut = "dodge", ["blocked-approach"] = "dodge",
+    arrive = "plan", ["summon-approach"] = "plan",
     curve = "curve",
     zombie = "zombie", ["zombie-lane"] = "zombie", corpse = "zombie", ["summon-zombie"] = "zombie",
     ["animal-stop"] = "animal", ["animal-crawl"] = "animal", ["animal-gentle"] = "animal", ["player-stop"] = "player",
@@ -1676,15 +1684,9 @@ function MDADHUDPanel:layoutWings(scale, m)
         or leftOpenW + dashW + rightFoldW > maxW
         or leftOpenW > spaceL or rightFoldW > spaceR
     if self._wingsFallback then
-        -- 退回金屬只提示一次（1212 M14）；側翼排成功才清掉，下次再退回才會再提示
-        if not HUD.wingsNoted[self.playerNum] then
-            HUD.wingsNoted[self.playerNum] = true
-            if MDADDiagnostics and MDADDiagnostics.toast then
-                MDADDiagnostics.toast(getText("UI_MinidoracatAutoDrive_HUDWingsFallbackToast"))
-            end
-        end
+        -- 退回金屬的 Toast 留到 refresh（面板可見時）才跳（1212b O）：createChildren 還沒上車就 applyLayout，不能先鎖死 wingsNoted
         self._style = STYLE_METAL
-        self._wingRBlocked = false
+        self._wingRBlocked, self._wingRNarrow, self._wingLNarrow = false, false, false
         if self._tz then
             self._tz = nil
             m = measure(self, scale)
@@ -1698,6 +1700,10 @@ function MDADHUDPanel:layoutWings(scale, m)
     end
     if totalW() > maxW or rightOpenW > spaceR then foldR = true end
     if totalW() > maxW then foldL = true end
+    -- 寬度強制摺起、玩家偏好卻是展開：箭頭改說明原因、點了不切換，否則按「展開」會把「收起」寫進偏好，
+    -- 之後拉寬視窗也不會自動展開（1212b，Codex 審查）。
+    self._wingRNarrow = foldR and self._wingR ~= true
+    self._wingLNarrow = foldL and self._wingL ~= true
     -- 小地圖壓到展開右翼的範圍（例：原版小地圖在右下角）：右翼收起（版面層強制，不動 modData），
     -- chevron 改說明原因、點了不切換。只有原本會展開的右翼才算被擋：玩家自己收起或寬度不夠而摺起時，
     -- 移開小地圖也不會展開，說明會騙人。量測照樣每次做（miniMapOverWingR 順便記下矩形給 syncMiniMapAvoid）。
@@ -2415,16 +2421,19 @@ function MDADHUDPanel:measurePin()
         maximum(tw(getText(P .. "HUDSpeedGearMax")), tw("120")))
     local rl = maximum(maximum(tw(getText(P .. "HUDSpeedRowCurve")),
         tw(getText(P .. "HUDSpeedRowVis"))), tw(getText(P .. "HUDSpeedRowFactor")))
-    local rv = tw("120")
+    local rv = maximum(tw("120"), tw(getText(P .. "HUDSpeedServerNone")))
     for _, c in ipairs(HUD.PIN_CATS) do
         rv = maximum(rv, tw(getText(P .. "HUDSpeedFactorValue", "120", getText(P .. "HUDStatusSlow_" .. c))))
     end
     local left = maximum(14 + ll + 12 + lv, tw(getText(P .. "HUDSpeedColCaps")))
     local right = maximum(14 + rl + 12 + rv, tw(getText(P .. "HUDSpeedColLive")))
-    -- 圖例與答案卡第 1 行（卡片內再縮 4px）也要放得下
-    local floor = maximum(tw(getText(P .. "HUDSpeedLegend")),
+    -- 圖例、答案卡第 1 行與第 2 行三句無類別主因（沒有短句可退，卡片內再縮 4px → pad*2+8=24）都要放得下
+    local whyW = tw(getText(P .. "HUDSpeedRowWhy") .. " ") + maximum(tw(getText(P .. "SlowWhy_none")),
+        maximum(tw(getText(P .. "SlowWhy_vehicle")), tw(getText(P .. "SlowWhy_idle"))))
+    local floor = maximum(tw(getText(P .. "HUDSpeedLegend")), maximum(
         tw(getText(P .. "HUDSpeedRowTarget") .. " 120 / " .. getText(P .. "HUDCruiseCap")
-            .. " 120 " .. self._unitText) + 8) + 16
+            .. " 120 " .. self._unitText) + 8,
+        whyW + 8)) + 16
     local two = maximum(8 + left + 16 + right + 8, floor)
     self._pinTwo = two <= (self._smallH or 16) * 36 and two <= getPlayerScreenWidth(self.playerNum) - 16
     self._pinW = self._pinTwo and two or maximum(8 + maximum(left, right) + 8, floor)
@@ -2943,9 +2952,11 @@ end
 function MDADHUDPanel:placeStatusLine2(full)
     local gap, z = self._detourGap, self._tz
     local x, right = self._statusX, self._statusX + self._tripMaxW
-    local counter = self._tripCounter
+    -- 1212b Q：同 FSD 卡片，總站數 > 1 才顯示「N/M」站數晶片
+    local counter = self._tripTotal and self._tripTotal > 1 and self._tripCounter or nil
     local chipW = counter and textWidth(UIFont.Small, counter, z) + 8 or 0
-    local chipRoom = chipW > 0 and chipW + gap or 0
+    -- 1212b I：實際排版每段文字後前進 gap * 2，判斷空間須扣掉相同間隔，否則臨界寬度晶片消失
+    local chipRoom = chipW > 0 and chipW + gap * 2 or 0
     self._tripTextY = self._tripDrawY
     local why = self._whyFull
     if why and textWidth(UIFont.Small, why, z) > right - x - chipRoom then
@@ -3131,6 +3142,12 @@ function MDADHUDPanel:refresh(now)
     -- 新儀表：自己打開過、現在卻不可見＝別人藏的（見 setHudVisible），等它設回可見
     if self._dash and self._selfShown and not self:isVisible() then return end
     self:setHudVisible(true)
+    if self._wingsFallback and not HUD.wingsNoted[self.playerNum] then
+        HUD.wingsNoted[self.playerNum] = true
+        if MDADDiagnostics and MDADDiagnostics.toast then
+            MDADDiagnostics.toast(getText("UI_MinidoracatAutoDrive_HUDWingsFallbackToast"))
+        end
+    end
     if self._style == STYLE_WINGS then self:syncMiniMapAvoid() end
     self:reposition()
 
@@ -3165,8 +3182,9 @@ function MDADHUDPanel:refresh(now)
         -- 開始、只在停下的那台車），之後才回到常態啟動守門；快照自己帶的原因（例如 gate 不允許而留在 waiting）再接在
         -- 後面。階段字（已停靠／已略過／行程完成）只有在完全沒有原因時才出場，不會蓋掉任何守門。
         local startReason = Drive.hudStartReason(self.playerNum)
-        -- 主鈕綠＝現在按得下去（啟動守門沒擋、行程不是已完成）；被迫停止後可以重開時也是綠（1212 主鈕規則）
+        -- 主鈕綠＝現在按得下去（啟動守門沒擋、行程不是已完成、waiting 有剩餘站；1212b F）；被迫停止後可以重開時也是綠
         self._canStart = startReason == nil and self._tripPhase ~= "completed"
+            and not (self._tripPhase == "waiting" and (self._tripRemaining or 0) <= 0)
         reason = self:tripNotice(now)
         if not reason then reason, stopAgoMs = Drive.hudStopReason(self.playerNum, vehicle) end
         if stopAgoMs then
@@ -3198,14 +3216,28 @@ function MDADHUDPanel:refresh(now)
     self._statusColor = statusColor(token, reason)
     -- 雙行狀態欄（1212）的語意：第 1 行 _stateText（減速類別取代前的狀態字）；第 2 行 _whyFull／_whyShort（原因），
     -- 尚無路線＝灰點＋短提示、行程完成＝綠點；其他原因（啟動守門、被迫停止）狀態字紅。
-    -- 只有「還沒設目的地」算尚無路線；TripNoRoad（這一站沒路）是要玩家處理的守門，照紅字
-    self._noRoute = not self._active and not stopAgoMs and reason == "UI_MinidoracatAutoDrive_RouteNotReady"
+    -- 1212b G：RouteNotReady 只在 Drive.routeState 為 notarget（或測試未設時）才算「還沒設目的地」；
+    -- building／extracting／idle 顯示準備路線（藍點），noroad／failed 等保持紅字與找不到路，不另請求路線。
+    local routePending = not self._active and not stopAgoMs and reason == "UI_MinidoracatAutoDrive_RouteNotReady"
+    local routeState = routePending and type(Drive.routeState) == "table" and Drive.routeState[self.playerNum] or nil
+    local routeBuilding = routePending and (routeState == "building" or routeState == "extracting" or routeState == "idle")
+    self._noRoute = routePending and (routeState == nil or routeState == "notarget")
+    if routeBuilding then
+        self._statusText = getText("UI_MinidoracatAutoDrive_HUDStatusBuild")
+    end
     self._stateText, self._stateColor, self._whyColor = self._statusText, reason and C.red or C.text, C.text
     self._whyTip = nil
     if self._noRoute then
         self._statusColor, self._stateColor = C.muted, C.text
         self._whyFull, self._whyShort = getText("UI_MinidoracatAutoDrive_HUDHintNoRoute"), nil
         self._whyTip = getText(reason)
+    elseif routeBuilding then
+        self._statusColor, self._stateColor = C.blue, C.text
+        self._whyFull, self._whyShort = nil, nil
+    elseif routePending then
+        self._statusColor, self._stateColor = C.red, C.red
+        self._whyFull, self._whyShort = getText("UI_MinidoracatAutoDrive_SummonCode_NO_ROUTE"), nil
+        self._whyTip = self._whyFull
     elseif reason and not stopAgoMs then
         self._whyFull, self._whyShort = getText(reason), nil
         self._whyTip = self._whyFull
@@ -3231,10 +3263,12 @@ function MDADHUDPanel:refresh(now)
     -- 無紀錄與無效值共用缺值顯示。
     self._clockText = clockText(elapsed) or "--:--"
     -- 預計剩餘（1005i）：只在自駕中有估計；HUD.etaText 帶上一輪顯示的分鐘數做遲滯；滑鼠提示是沿路線還剩多遠（1005j）。
-    local etaSec, etaDist = nil, nil
-    if self._active then etaSec, etaDist = Drive.etaSeconds(self.playerNum) end
+    -- 第 3／4 值＝這筆 ETA 樣本所屬目標與 Driver 目前目標（1212b D，供 E 款航線進度條比對）。
+    local etaSec, etaDist, etaSampleGoal, etaCurGoal = nil, nil, nil, nil
+    if self._active then etaSec, etaDist, etaSampleGoal, etaCurGoal = Drive.etaSeconds(self.playerNum) end
     local etaText, etaMin = HUD.etaText(etaSec, self._etaMin)
     self._etaText, self._etaMin, self._etaDist = etaText or "--", etaMin, etaDist
+    self._etaSampleGoal, self._etaCurGoal = etaSampleGoal, etaCurGoal
     self._etaTip = etaText and HUD.etaTipText(etaDist, self._imperial) or nil
     self._blocked = token == "blocked"
     self:refreshSpeedTip(token, cap, now)
@@ -3393,6 +3427,7 @@ function MDADHUDPanel:updateButtons()
     local wings = self._style == STYLE_WINGS
     self.collapseButton.tooltip = getText((wings and self._wingRBlocked)
         and "UI_MinidoracatAutoDrive_HUDWingRBlocked"
+        or (wings and self._wingRNarrow) and "UI_MinidoracatAutoDrive_HUDWingNarrow"
         or (wings and self._wingR or self._collapsed)
         and (wings and "UI_MinidoracatAutoDrive_HUDWingRShow"
             or "UI_MinidoracatAutoDrive_HUDExpand")
@@ -3400,8 +3435,8 @@ function MDADHUDPanel:updateButtons()
             or "UI_MinidoracatAutoDrive_HUDCollapse"))
     styleButton(self.collapseButton, C.button, C.muted, true)
     if wings then
-        self.wingButton.tooltip = getText(self._wingL
-            and "UI_MinidoracatAutoDrive_HUDWingLShow"
+        self.wingButton.tooltip = getText(self._wingLNarrow and "UI_MinidoracatAutoDrive_HUDWingNarrow"
+            or self._wingL and "UI_MinidoracatAutoDrive_HUDWingLShow"
             or "UI_MinidoracatAutoDrive_HUDWingLHide")
         styleButton(self.wingButton, C.button, C.muted, true)
     end
@@ -3731,7 +3766,9 @@ function MDADHUDPanel:onContinuationPick(enabled, expectedRevision)
 end
 
 function MDADHUDPanel:onAction()
-    if self._fsdDone then return MDADFSD.done(self) end -- FSD 卡片「已抵達」的「完成」：收掉抵達紀錄，不發車
+    -- FSD 卡片「已抵達」的「完成」：收掉抵達紀錄，不發車。面板跨車沿用、一般版面不跑 F.refresh 清旗標，
+    -- 所以只在卡片模式攔（1212b，Codex：Tesla 抵達沒按完成就換一般車，主鈕會一直跑「完成」）
+    if self._fsd and self._fsdDone then return MDADFSD.done(self) end
     local now = getTimestampMs()
     if self._tripAction then
         -- 行程接續只在玩家明確按下時發生：Driver 自己 start→備路線／剖面→claim→控制。
@@ -3799,13 +3836,14 @@ end
 function MDADHUDPanel:onCollapse()
     if self._dBare then return end -- 沒裝自駕模組：新儀表只有收合版面
     if self._style == STYLE_WINGS then
-        if self._wingRBlocked then return end
+        if self._wingRBlocked or self._wingRNarrow then return end
         return self:setWing("right", not self._wingR)
     end
     self:setCollapsed(not self._collapsed)
 end
 
 function MDADHUDPanel:onWing()
+    if self._style == STYLE_WINGS and self._wingLNarrow then return end
     self:setWing("left", not self._wingL)
 end
 
@@ -3873,6 +3911,7 @@ local function destroyPanel(playerNum)
     if panel.pinBox then panel.pinBox:removeFromUIManager() end
     if panel.diagBox then panel.diagBox:removeFromUIManager() end
     panels[playerNum] = nil
+    HUD.wingsNoted[playerNum] = nil
     -- 預覽跟著清掉（等同取消）；面板先拿掉，取消時的 relayout 才不會重排正在拆的面板
     if MDADDashPicker then MDADDashPicker.close(playerNum) end
 end
@@ -3908,6 +3947,9 @@ local function applyAllOptions()
             MDADOverlay.clearTrail()
         end
     end
+    if not shareDiagnostics() and type(MDADUpload) == "table" and type(MDADUpload.optOut) == "function" then
+        MDADUpload.optOut()
+    end
 end
 
 -- client 偏好必須在 MainOptions:create 前於頂層註冊；MainOptions.lua:2796 load、
@@ -3917,7 +3959,7 @@ if PZAPI and PZAPI.ModOptions then
     modOptions:addDescription("UI_MinidoracatAutoDrive_OptionsDescription")
     -- 1212 H4：和 MiniMap 齒輪視窗同樣分四組（駕駛／語音與暫停／顯示與外觀／診斷與回報），組前小標題、組間分隔線
     -- （PZAPI/ModOptions.lua:28、:36）。id 不變，ModOptions.ini 照 id 存取，重排不影響已存的值。
-    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionDrive") end
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_EscDrive") end
     modOptions:addTickBox("AutoDetour", "UI_MinidoracatAutoDrive_AutoDetour", true,
         "UI_MinidoracatAutoDrive_AutoDetour_tooltip")
     modOptions:addTickBox("SideEscape", "UI_MinidoracatAutoDrive_SideEscape", false,
@@ -3947,7 +3989,7 @@ if PZAPI and PZAPI.ModOptions then
     end
 
     if type(modOptions.addSeparator) == "function" then modOptions:addSeparator() end
-    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionVoice") end
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_EscVoice") end
     modOptions:addTickBox("VoiceEnabled", "UI_MinidoracatAutoDrive_VoiceEnabled", true,
         "UI_MinidoracatAutoDrive_VoiceEnabled_tooltip")
     modOptions:addSlider("VoiceVolume", "UI_MinidoracatAutoDrive_VoiceVolume",
@@ -3969,7 +4011,7 @@ if PZAPI and PZAPI.ModOptions then
         "UI_MinidoracatAutoDrive_PauseOnArrival_tooltip")
 
     if type(modOptions.addSeparator) == "function" then modOptions:addSeparator() end
-    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionDisplay") end
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_EscDisplay") end
     local theme = modOptions:addComboBox("HUDTheme", "UI_MinidoracatAutoDrive_HUDTheme")
     for i = 1, #THEME_KEYS do theme:addItem(THEME_KEYS[i], i == 1) end
     -- 新儀表各款的色調（DashToneA..R2；P2 選擇視窗也寫這裡），緊接在 HUD 主題後面。掛在 HUD 表上呼叫，不開區塊 local。
@@ -4013,7 +4055,7 @@ if PZAPI and PZAPI.ModOptions then
         "UI_MinidoracatAutoDrive_SpeedDetails_tooltip")
 
     if type(modOptions.addSeparator) == "function" then modOptions:addSeparator() end
-    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionDiag") end
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_EscDiag") end
     -- 匯出診斷（1010，client/MDAD_DiagExport.lua）：環境資訊＋最近幾趟紀錄合成一個 .txt，紀錄關著也匯出環境。
     -- 回報先用它，所以排在這組第一個。
     if type(modOptions.addButton) == "function" then

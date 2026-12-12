@@ -263,17 +263,70 @@ local function sandboxOn()
     return ok and v == true
 end
 
--- 只在 MP 客戶端：單機沒有伺服器可收，本機診斷才是那條路。
-function U.enabled()
-    local okC, client = pcall(isClient)
-    if not okC or client ~= true then return false end
-    if not sandboxOn() then return false end
+local function shareOff()
     local hud = MDAD and MDAD.HUD
     if type(hud) == "table" and type(hud.shareDiagnostics) == "function" then
         local ok, v = pcall(hud.shareDiagnostics)
-        if ok and v == false then return false end
+        if not ok or v == false then return true end -- 讀不到玩家的選擇＝不分享（隱私方向，1212b oracle）
     end
-    return true
+    return false
+end
+
+-- 回傳 nil＝允許上傳；"optout"＝玩家關掉分享；"sandbox"＝MP 沙盒關掉或讀錯；false＝非 MP 客戶端。
+local function disableWhy()
+    local okC, client = pcall(isClient)
+    if not okC or client ~= true then return false end
+    if shareOff() then return "optout" end
+    if not sandboxOn() then return "sandbox" end
+    return nil
+end
+
+-- 只在 MP 客戶端：單機沒有伺服器可收，本機診斷才是那條路。
+function U.enabled()
+    return disableWhy() == nil
+end
+
+local function dropAll(why, extraU)
+    local qClips, qMsgs = {}, {}
+    local anyOut = false
+    for pn = 0, 3 do
+        local box = outbox[pn]
+        if box and box.n > 0 then
+            anyOut = true
+            local c = 0
+            local i = 1
+            while i <= box.n do
+                if box[i].k == "clip" then c = c + 1 end
+                i = i + 1
+            end
+            qClips[pn] = c
+            qMsgs[pn] = box.n
+        end
+    end
+    if anyOut then outbox = {} end
+    if type(extraU) == "table" then
+        extraU.active = false
+        extraU.optedOut = true
+    end
+    local dg = MDADDiagnostics
+    if type(dg) == "table" and type(dg.dropUploads) == "function" then
+        pcall(dg.dropUploads, why, qClips, qMsgs, extraU)
+    end
+    if type(extraU) == "table" then extraU.cap = nil end
+end
+
+local function ensureEnabled(extraU)
+    if U.enabled() then return true end
+    local why = disableWhy()
+    if why == nil then why = "optout" end
+    dropAll(why, extraU)
+    return false
+end
+
+-- 玩家關掉「分享診斷」（ESC 套用／小地圖齒輪）時同步呼叫：立刻清空待送佇列、呼叫 MDADDiagnostics.dropUploads，
+-- 並標記這一趟已撤回（之後重新打開也不再收集、不補送這一趟）；可重複呼叫、不需參數。
+function U.optOut()
+    dropAll("optout", nil)
 end
 
 local function notice(pn)
@@ -1030,6 +1083,7 @@ end
 -- Diagnostics 在上升緣算的分類（U.impactClass；整段沿用，不在撞擊段＝nil）。
 function U.sample(u, line, now, x, y, speed, target, mode, remaining, lat,
         blocked, footprintBlocked, phys, heading, sensor, cls)
+    if not u or not u.active then return end
     push(u, line, now)
     if finite(x) and finite(y) then
         if not u.x0 then u.x0, u.y0 = x, y end
@@ -1200,6 +1254,7 @@ function U.sample(u, line, now, x, y, speed, target, mode, remaining, lat,
 end
 
 function U.event(u, line, now, name, a)
+    if not u or not u.active then return end
     push(u, line, now, true)
     name = tostring(name or "")
     u.evc[name] = (u.evc[name] or 0) + 1
@@ -1400,6 +1455,7 @@ end
 -- 摘要 end／dur 用脫開時間（1010c）。
 function U.finish(u, now, reason)
     if not u or not u.active then return end
+    if not ensureEnabled(u) then return end
     u.active = false
     reason = tostring(reason or "stop")
     local kind = STOP_KIND[reason]
@@ -1439,14 +1495,10 @@ end
 -- 每幀只做一次時間比較；到期才送一塊（全部本機玩家共用節奏）。
 function U.tick()
     local now = nowMs()
-    -- 退出當下生效：關掉「分享診斷」（或伺服器關掉沙盒）後 1 秒內，進行中的上傳整段作廢、待送全丟，之後再打開也不補送。
+    -- 保留每秒輪詢：伺服器沙盒中途被關掉時靠它清掉進行中的上傳與待送；玩家關掉分享另由 U.optOut() 立即觸發。
     if now >= optCheckMs then
         optCheckMs = now + OPT_CHECK_MS
-        if not U.enabled() then
-            if outbox[0] or outbox[1] or outbox[2] or outbox[3] then outbox = {} end
-            local dg = MDADDiagnostics
-            if type(dg) == "table" and type(dg.dropUploads) == "function" then pcall(dg.dropUploads) end
-        end
+        if not ensureEnabled(nil) then return end
     end
     if now < nextSendMs then return end
     local pn, box = nil, nil
@@ -1457,6 +1509,8 @@ function U.tick()
         p = p + 1
     end
     if not box then return end
+    -- 每次 sendChunk 前再次確認，避免 500ms 閒置塊在兩次輪詢之間送出已撤回的資料。
+    if not ensureEnabled(nil) then return end
     local m = box[1]
     local q = m.q + 1
     local data = string.sub(m.text, m.off + 1, m.off + CHUNK)

@@ -21035,10 +21035,23 @@ function drive.scenarioEta()
     checkTrue(cap4 > 30 and s.etaCapKmh == 30 and e5 > e4 + 2,
         "(eta-gear) 上限 " .. tostring(cap4) .. "→" .. tostring(s.etaCapKmh) .. "：估計 " .. tostring(e4) .. "→" .. tostring(e5))
     -- (eta-cutover) 從車位重開一條新路線：新弧長從 0 起，計畫行進秒不跟著跳
+    -- (eta-target-change) 1212b D：單站換目標時 etaSeconds 回傳目標識別（g1→g2），換目標當下清掉舊距離不外洩
+    local _, _, sg0, cg0 = D.etaSeconds(0)
     local planned, x0 = s.etaPlanned, dveh._x
     drive.nav.route = newRoute(60, x0, 0, 4, 0)
     drive.nav.tx = x0 + 236
+    -- 跑一步讓 targetChanged 觸發（換目標當下新剖面剛 cutover 或還在 build，不得殘留舊目標的 ETA 樣本）
+    nowMs = nowMs + 300
+    driveReset(dveh)
+    driveTick(dp, dveh)
+    local _, midDist, midSg, midCg = D.etaSeconds(0)
+    checkTrue(cg0 ~= nil and midCg ~= nil and midCg ~= cg0 and (midDist == nil or midSg == midCg),
+        "(eta-target-change) 換目標當下目標識別變更且不殘留舊目標距離（cg " .. tostring(cg0) .. "→" .. tostring(midCg)
+            .. ", midDist=" .. tostring(midDist) .. ", midSg=" .. tostring(midSg) .. "）")
     run(1200, 0.8)
+    local _, dAfter, sg1, cg1 = D.etaSeconds(0)
+    checkTrue(sg0 ~= nil and sg1 == cg1 and cg1 ~= cg0 and type(dAfter) == "number",
+        "(eta-target-change) 新目標算好 ETA 後樣本與目前目標相符且不同於舊目標（" .. tostring(sg0) .. "→" .. tostring(sg1) .. "）")
     checkTrue(s.route == drive.nav.route and s.etaProfile == s.profile,
         "(eta-cutover) 已換到新路線並重算計畫表")
     checkTrue(s.etaPlanned - planned < 1.5 and s.etaPlanned - planned > -0.01,
@@ -34083,7 +34096,32 @@ checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_TripRoadEnd",
     "(t5) HUD 停用態也是手動前往，不是抵達")
 checkEq(M.claims, 0, "(t5) 這兩種狀態一次都不 claim")
 
--- ⑥ 純查詢：draft／paused／waiting 的 getNavTarget 是 nil，不得誤報沒有路線
+-- ⑥ 純查詢：draft／paused／waiting 的 getNavTarget 是 nil，不得誤報沒有路線；
+-- (t6-not-stopped) 1212b F：有行程 API 時 Drive.start 一律走 continueItinerary，它要求先停穩——HUD 唯讀判斷要一致：
+-- draft／paused／waiting／navigating 與單站車未停穩都回 TripNotStopped；單站沒目的地時先報路線（先設目的地再談停車）
+ready(false)
+setTrip("draft")
+checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_TripNotStopped", "(t6-not-stopped) draft 車未停穩回 TripNotStopped")
+M.phase = "paused"
+checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_TripNotStopped", "(t6-not-stopped) paused 車未停穩回 TripNotStopped")
+M.phase = "waiting"
+checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_TripNotStopped", "(t6-not-stopped) waiting 車未停穩回 TripNotStopped")
+M.phase = "navigating"
+checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_TripNotStopped", "(t6-not-stopped) navigating 車未停穩回 TripNotStopped")
+M.phase = nil
+local savedStops, savedGetTarget = M.stops, MinidoracatMiniMapAPI.getNavTarget
+M.stops = {}
+MinidoracatMiniMapAPI.getNavTarget = function() return 300, 0 end
+checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_TripNotStopped", "(t6-not-stopped) 單站車未停穩回 TripNotStopped")
+do
+    local ok, why = MDAD.Drive.continueItinerary(0)
+    checkEq(ok, false, "(t6-not-stopped) 單站車未停穩 continueItinerary 被拒")
+    checkEq(why, MDAD.Drive.hudStartReason(0), "(t6-not-stopped) 單站：HUD 判斷與按下去的拒絕原因一致")
+end
+MinidoracatMiniMapAPI.getNavTarget = function() return nil end
+checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_RouteNotReady", "(t6-not-stopped) 單站沒目的地＋未停穩先報路線")
+M.stops, MinidoracatMiniMapAPI.getNavTarget = savedStops, savedGetTarget
+checkEq(MDAD.Drive.REV, "1212b", "(rev) Drive.REV bumped to 1212b")
 ready(true)
 setTrip("draft")
 checkNil(MDAD.Drive.hudStartReason(0), "(t6) draft 有 pending：可開始行程")

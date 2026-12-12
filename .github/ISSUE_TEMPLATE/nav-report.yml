@@ -12,26 +12,24 @@ body:
         這份表單用於「路線正常，但車輛沒有正確沿線行駛」等控制異常。
         This form is for vehicle-control problems, such as failing to follow an otherwise correct route.
 
-        ## 回報前先做這五步 / Do these five steps first
+        ## 回報前先做這四步 / Do these four steps first
 
         ### 中文
 
         1. **開啟診斷紀錄**：ESC → MOD 選項（或 MiniMap 齒輪 → 「自駕：診斷與回報」分類）→ 勾選「匯出自動駕駛診斷紀錄」（預設關閉，從**下一段**自動駕駛開始生效）。
         2. **重現問題**：再開一次自動駕駛，開到出問題的地方，讓它停下／交還。
-        3. **匯出**：同一頁按「匯出診斷（單一檔案）」。完成後檔案路徑會複製到剪貼簿；這個 .txt 已經包含版本、MOD 清單與最近幾趟的紀錄。
-        4. **找到檔案**：開檔案總管 → 把剪貼簿的路徑貼到網址列 → Enter。
-        5. **拖進下面的附件欄**。只附檔案，**不要貼路徑**（那串含你的電腦帳號名稱）。要附更早的紀錄時，改按「複製紀錄資料夾路徑」，把整個 `Telemetry` 資料夾壓成 ZIP 附上。
+        3. **匯出**：同一頁按「匯出診斷（單一檔案）」。完成後 `diag-export.txt` 的完整檔案路徑會複製到剪貼簿；這個 .txt 已經包含版本、地圖、MOD 清單、車輛資料、選項／沙盒設定與最近幾趟的紀錄。
+        4. **附上檔案**：點下方「診斷檔案」欄的附加檔案開啟選檔對話框 → 在檔名欄貼上剪貼簿裡的完整路徑並開啟，GitHub 會自動上傳。只附檔案，**不要把路徑貼到公開的表單內文**（那串含你的電腦帳號名稱）。要附更早的紀錄時，改按「複製紀錄資料夾路徑」，貼到檔案總管網址列開啟資料夾，把整個 `Telemetry` 資料夾壓成 ZIP 附上。
 
         ### English
 
-        1. **Enable the diagnostic log**: ESC → Mod Options (or MiniMap gear → "AutoDrive") → tick "Export autodrive diagnostic log" (off by default; takes effect from the **next** AutoDrive session).
+        1. **Enable the diagnostic log**: ESC → Mod Options (or MiniMap gear → "Autodrive: Diagnostics") → tick "Export autodrive diagnostic log" (off by default; takes effect from the **next** AutoDrive session).
         2. **Reproduce**: start AutoDrive again and drive to where it goes wrong; let it stop / hand back.
-        3. **Export**: on the same page press "Export diagnostics (one file)". The file path is copied to your clipboard; this .txt already contains versions, the mod list and the last few drives.
-        4. **Find the file**: open File Explorer → paste the path from the clipboard into the address bar → Enter.
-        5. **Drag the file into the attachment field below.** Attach the file only; **do not paste the path** (it contains your computer account name). For older drives, press "Copy log folder path" instead and attach the whole `Telemetry` folder as a ZIP.
+        3. **Export**: on the same page press "Export diagnostics (one file)". The full file path to `diag-export.txt` is copied to your clipboard; this .txt already contains versions, map, the mod list, vehicle info, options/sandbox settings and the last few drives.
+        4. **Attach the file**: click to add a file in the "Diagnostics file" field below to open the file picker → paste the full path from your clipboard into the file-name box and open it (GitHub uploads it automatically). Attach the file only; **do not paste the path into the public issue body** (it contains your computer account name). For older drives, press "Copy log folder path" instead, open that folder in File Explorer, and attach the whole `Telemetry` folder as a ZIP.
 
-        版本、車輛、單機或多人**都已經在紀錄檔裡**（第一行的 `build`／`game`／`mode`／`mods`／`profile.scriptName`），不用另外填。
-        Versions, vehicle and SP/MP are **already in the log** (first line: `build` / `game` / `mode` / `mods` / `profile.scriptName`) — no need to type them.
+        版本、地圖、車輛、選項、沙盒與單機／多人**都已經在匯出檔開頭的環境段裡**（`== MDAD diagnostic export v1 ==` 下的 `rev`／`build`／`game`／`mode`／`header`／`map`／`vehicle`／`profile`；改附 `Telemetry` 資料夾時則在各 `session-NNN.log` 首行），不用另外填。
+        Versions, map, vehicle, options, sandbox settings and SP/MP are **already in the environment block at the top of the export** (`rev` / `build` / `game` / `mode` / `header` / `map` / `vehicle` / `profile` under `== MDAD diagnostic export v1 ==`; if attaching a `Telemetry` folder zip, they are in the first line of each `session-NNN.log`) — no need to type them.
 
         紀錄內容 / What the logs contain：遊戲內絕對座標、原始 epoch 毫秒時間戳（＝你的遊玩時段）、當時啟用的 MOD 清單、車輛物理參數。沒有帳號、Steam ID、IP 或伺服器名稱。公開 repo 的附件任何人拿到連結都能下載，請自行斟酌。
         In-game absolute coordinates, raw epoch-millisecond timestamps (= when you played), the list of mods enabled at the time, vehicle physics. No account name, Steam ID, IP or server name. Attachments on a public repo are downloadable by anyone with the link — attach at your own discretion.
@@ -76,8 +74,8 @@ body:
     id: telemetry
     attributes:
       label: 診斷檔案 / Diagnostics file
-      description: 把「匯出診斷（單一檔案）」產生的 .txt（或整個 `Telemetry` 資料夾的 zip）拖進這個欄位（GitHub 會自動上傳、產生連結）。Drag the .txt made by "Export diagnostics (one file)" (or a zip of the whole `Telemetry` folder) into this field (GitHub uploads it and inserts a link).
-      placeholder: 拖曳檔案到這裡 / Drag the file here
+      description: 點下方附加檔案開啟選檔對話框，把「匯出診斷（單一檔案）」複製的完整路徑貼進去開啟上傳（或拖進整個 `Telemetry` 資料夾的 zip）——不要把路徑貼到文字框內文。Click to add a file below, paste the full path copied by "Export diagnostics (one file)" into the file picker and open it (or drag in a zip of the whole `Telemetry` folder) — do not paste the path into the text box.
+      placeholder: 附加 .txt 診斷檔（不要貼路徑） / Attach the .txt diagnostics file (do not paste the path)
     validations:
       required: true
 
@@ -96,5 +94,5 @@ body:
           required: true
         - label: 我知道紀錄含遊戲內座標、遊玩時間戳與 MOD 清單，且公開 repo 的附件任何人都能下載。I understand the logs contain in-game coordinates, play-time timestamps and my mod list, and that attachments on a public repo are downloadable by anyone.
           required: true
-        - label: 我沒有貼上自己電腦的資料夾路徑。I did not paste my local folder path.
+        - label: 我沒有在內文貼上自己電腦的本機檔案或資料夾路徑。I did not paste my local file or folder path into the issue body.
           required: true

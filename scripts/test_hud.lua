@@ -611,7 +611,7 @@ function MDAD.Drive.hudState()
 end
 function MDAD.Drive.hudStartReason() return state.startReason end
 function MDAD.Drive.hudStopReason() return state.stopKey, state.stopAgoMs end
-function MDAD.Drive.etaSeconds() return state.eta, state.etaDist end
+function MDAD.Drive.etaSeconds() return state.eta, state.etaDist, state.etaGoal, state.targetGoal end
 function MDAD.Drive.slowdownInfo() return 2, 48, 3, 25, 15, 10, 20 end
 function MDAD.Drive.effectiveCap() return state.idleCap end
 function MDAD.Drive.getGear() return state.gear end
@@ -1979,6 +1979,98 @@ do
                 .. " in seven states stay inside the card without overlap or clipped keys (" .. table.concat(bad, "; ") .. ")")
             check(#bigBad == 0, "(fsd-big-status-fit) 16 languages x 464/506: the big state word fits its column at no less"
                 .. " than Small height (" .. table.concat(bigBad, "; ") .. ")")
+            -- (fsd-4x-blocked) 1212b E：4x 大字配窄卡（504/464）受阻時，先保留停止短字再決定改道鈕用文字／圖示／換列；
+            -- 每顆按鈕寬度 > 0、標題都在按鈕內、兩顆不相交。
+            local FONTS = (os.getenv("PZ_PATH") or "D:/SteamLibrary/steamapps/common/ProjectZomboid") .. "/media/fonts/"
+            local f4cache = {}
+            local function readRaw(p)
+                local f = io.open(p, "rb")
+                if not f then return nil end
+                local s = f:read("*a")
+                f:close()
+                return s
+            end
+            local function utf8W(m, s)
+                local w, i, n = 0, 1, #(s or "")
+                while i <= n do
+                    local c, cp, len = string.byte(s, i), 0, 1
+                    if c < 0x80 then cp = c
+                    elseif c < 0xE0 then cp, len = (c % 0x20) * 64 + string.byte(s, i + 1) % 64, 2
+                    elseif c < 0xF0 then cp, len = ((c % 0x10) * 64 + string.byte(s, i + 1) % 64) * 64 + string.byte(s, i + 2) % 64, 3
+                    else cp, len = (((c % 8) * 64 + string.byte(s, i + 1) % 64) * 64 + string.byte(s, i + 2) % 64) * 64 + string.byte(s, i + 3) % 64, 4 end
+                    w = w + (m.adv[cp] or 0)
+                    i = i + len
+                end
+                return w
+            end
+            local function font4x(lang)
+                local names = {}
+                for _, code in ipairs(lang == "EN" and { "EN" } or { "EN", lang }) do
+                    local s = readRaw(FONTS .. code .. "/fonts.txt")
+                    for name, body in (s or ""):gmatch("font%s+(%w+)%s*(%b{})") do
+                        local fn = body:match("fnt%s*=%s*([^,%s]+)")
+                        if fn then names[name] = fn end
+                    end
+                end
+                local f, small = {}, nil
+                for _, name in ipairs({ "Small", "Medium", "Large" }) do
+                    local fn = names[name]
+                    for _, c in ipairs(fn and { lang .. "/4x/" .. fn, lang .. "/" .. fn, "EN/4x/" .. fn, "EN/" .. fn, fn } or {}) do
+                        if not f4cache[c] then
+                            local s = readRaw(FONTS .. c)
+                            if s then
+                                local m = { h = tonumber(s:match("lineHeight=(%d+)")), adv = {} }
+                                for id, adv in s:gmatch("char id=(%d+)[^\n]-xadvance=(%-?%d+)") do
+                                    m.adv[tonumber(id)] = tonumber(adv)
+                                end
+                                f4cache[c] = m
+                            end
+                        end
+                        if f4cache[c] then
+                            if UIFont[name] ~= nil then f[UIFont[name]] = f4cache[c] end
+                            if name == "Small" then small = f4cache[c] end
+                            break
+                        end
+                    end
+                end
+                return function(_, font, s) return utf8W(f[font] or small, s) end,
+                    function(_, font) return (f[font] or small).h end
+            end
+            local bad4xNoIcon = {}
+            for _, lang in ipairs(DW.LANGS) do
+                local L = DW.lang(lang)
+                local m4, h4 = font4x(lang)
+                tm.MeasureStringX, tm.getFontHeight, getText = m4, h4, L.text
+                for _, w in ipairs({ 464, 504 }) do
+                    ts.w = w
+                    local tag = lang .. "@" .. w
+                    state.active, state.token = true, "blocked"
+                    panel:applyLayout()
+                    tick()
+                    tick()
+                    local cx, cw = panel._fCX, panel._fCW
+                    local db, ab = panel.detourButton, panel.actionButton
+                    local why = nil
+                    if not (db:isVisible() and ab:isVisible()) then
+                        why = tag .. " hidden"
+                    elseif db.width <= 0 or ab.width <= 0 then
+                        why = tag .. " non-pos w=" .. db.width .. "/" .. ab.width
+                    elseif tm:MeasureStringX(UIFont.Small, db.title or "") > db.width then
+                        why = tag .. " detour clip " .. tostring(db.title) .. " w=" .. db.width
+                    elseif tm:MeasureStringX(UIFont.Small, ab.title or "") > ab.width then
+                        why = tag .. " stop clip " .. tostring(ab.title) .. " w=" .. ab.width
+                    elseif lang == "TR" and not (db.image == nil and db.y < ab.y) then
+                        why = tag .. " expected wrapped detour row"
+                    else
+                        local col = { db, ab, panel.homeButton, panel.capTip, panel.posButton, panel.statusTip, panel.etaTip }
+                        why = clash(tag, col, cx, cx + cw)
+                    end
+                    if why then bad4xNoIcon[#bad4xNoIcon + 1] = why end
+                end
+            end
+            tm.MeasureStringX, tm.getFontHeight, getText = savedMS, savedFH, savedGT
+            check(#bad4xNoIcon == 0, "(fsd-4x-blocked-noicon) 16 languages x 464/504 at 4x font without detour icon"
+                .. " wrap cleanly without clipping or overlap (" .. table.concat(bad4xNoIcon, "; ") .. ")")
         end
         UIFont.Large = nil
         ts.w = 506
@@ -2138,6 +2230,8 @@ do
     ISButton.isButton = true
     function ISButton:updateTooltip() self.tipUpdates = (self.tipUpdates or 0) + 1 end
     function ISButton:getAbsoluteY() return (self.parent and self.parent.y or 0) + self.y end
+    local savedPanelAbsY = ISPanel.getAbsoluteY
+    function ISPanel:getAbsoluteY() return (self.parent and self.parent.y or 0) + self.y end
     function ISPanel:drawTextureScaled() self.texDraws = (self.texDraws or 0) + 1 end
     function ISPanel:getMouseY() return self.mouseY or 0 end
     local savedDrawText = panel.javaObject.DrawText
@@ -2209,7 +2303,8 @@ do
         and not panel.cycleButton.visible and not panel.wingButton.visible and not panel._dKeys.more.visible
         and not panel.detourButton.visible,
         "(dash-layout-A) A shows the vanilla keys and the autodrive controls; gear cycle, wing chevron and E's more key stay hidden")
-    check(panel.zombieButton.prerender == D.zonePre and panel.volumeSlider.prerender == D.noop
+    -- 1212b C：新儀表下 volumeSlider 用 D.sliderPre（更新 tooltip 並上移、不重畫原版拉桿），不再用 D.noop
+    check(panel.zombieButton.prerender == D.zonePre and panel.volumeSlider.prerender == D.sliderPre
         and rawget(panel, "onRightMouseDown") == nil and panel.consume == true,
         "(dash-takeover) children become transparent hot zones; right clicks on A are eaten like on the vanilla dashboard")
     -- 提示改放按鈕上方（原版放下方，會掉出畫面底）
@@ -2219,6 +2314,22 @@ do
     eng:prerender()
     checkEq(eng.tooltipUI.desiredY, panel.y + eng.y - 48, "(dash-tip) a key's tooltip moves above the key")
     eng.tooltipUI = nil
+    -- (dash-slider-tip) 1212b C：現代（A）與復古（R1）儀表的音量拉桿 prerender 都會更新並上移 tooltip，且不重畫原版拉桿
+    for _, case in ipairs({ { 5, "A" }, { 10, "R1" } }) do
+        useTheme(case[1])
+        local sl = panel.volumeSlider
+        sl.tipUpdates = 0
+        local r0, t0 = sl.rects or 0, sl.textDraws or 0
+        sl.tooltipUI = { desiredX = 10, desiredY = 2000, isVisible = function() return true end,
+            getHeight = function() return 40 end }
+        sl:prerender()
+        check(sl.tipUpdates == 1 and sl.tooltipUI.desiredY == panel.y + sl.y - 48
+            and (sl.rects or 0) == r0 and (sl.textDraws or 0) == t0,
+            "(dash-slider-tip) " .. case[2] .. " volume slider prerender updates and lifts its tooltip without drawing the vanilla slider (updates="
+                .. tostring(sl.tipUpdates) .. ", y=" .. tostring(sl.tooltipUI.desiredY) .. ", want=" .. tostring(panel.y + sl.y - 48) .. ")")
+        sl.tooltipUI = nil
+    end
+    useTheme(5)
 
     -- 車況（V1–V13）
     local s = read()
@@ -2722,6 +2833,24 @@ do
         state.etaDist = 800
         tick()
         local nextStop = panel._dRoute
+        -- (dash-route-bar-target) 1212b D：單站（無 stopId）換目標，進度歸零且分母不殘留舊值
+        state.etaGoal, state.targetGoal, state.etaDist = "g:1", "g:1", 1000
+        tick()
+        state.etaDist = 500
+        tick()
+        local midSingle = panel._dRoute
+        state.etaGoal, state.targetGoal, state.etaDist = "g:2", "g:2", 400
+        tick()
+        local afterTarget, maxAfterTarget = panel._dRoute, panel._dRouteMax
+        -- (dash-route-bar-stale) 1212b D：換目標同一個 refresh 裡 ETA 還是舊目標距離，分母不得被舊值墊高
+        state.targetGoal = "g:3"
+        state.etaGoal, state.etaDist = "g:2", 900
+        tick()
+        local staleMax, staleRoute = panel._dRouteMax, panel._dRoute
+        state.etaGoal, state.etaDist = "g:3", 300
+        tick()
+        local freshMax, freshRoute = panel._dRouteMax, panel._dRoute
+        state.etaGoal, state.targetGoal = nil, nil
         state.active = false
         tick()
         check(seen[1] == 0 and seen[2] == 0.5 and seen[3] == 1 and seen[4] == 1 and nextStop == 0
@@ -2730,6 +2859,12 @@ do
                 .. "restarts at the next stop and clears when stopped (got " .. tostring(seen[1]) .. ","
                 .. tostring(seen[2]) .. "," .. tostring(seen[3]) .. "," .. tostring(seen[4]) .. ","
                 .. tostring(nextStop) .. "," .. tostring(panel._dRoute) .. ")")
+        check(midSingle == 0.5 and afterTarget == 0 and maxAfterTarget == 400,
+            "(dash-route-bar-target) changing destination without a stopId resets progress and max distance (got mid="
+                .. tostring(midSingle) .. ", after=" .. tostring(afterTarget) .. ", max=" .. tostring(maxAfterTarget) .. ")")
+        check(staleMax == nil and staleRoute == nil and freshMax == 300 and freshRoute == 0,
+            "(dash-route-bar-stale) a stale ETA from the previous target on the switch refresh does not inflate the new denominator (got stale="
+                .. tostring(staleMax) .. "/" .. tostring(staleRoute) .. ", fresh=" .. tostring(freshMax) .. "/" .. tostring(freshRoute) .. ")")
         state.active, state.eta, state.etaDist = savedActive, savedEta, savedDist
         tick()
     end
@@ -2815,7 +2950,8 @@ do
     -- 選回金屬：原版還原、熱區還原
     useTheme(1)
     check(not panel._dash and dash.visible and dash.mdadHidden == nil and panel.y == metalY
-        and panel.zombieButton.prerender == zombiePre and panel.onRightMouseDown == nil and not panel._dKeys.eng.visible,
+        and panel.zombieButton.prerender == zombiePre and rawget(panel.volumeSlider, "prerender") == nil
+        and panel.onRightMouseDown == nil and not panel._dKeys.eng.visible,
         "(dash-takeover) back to metal restores the vanilla dashboard, the 7px inset and the children")
 
     player._vehicle = savedVeh
@@ -2825,7 +2961,7 @@ do
     textManager.getFontHeight, textManager.MeasureStringX, getTexture, getCore = savedFH, savedMS, savedTex, savedCore
     UIFont.Large = nil
     ISButton.isButton, ISButton.updateTooltip, ISButton.getAbsoluteY = nil, nil, nil
-    ISPanel.drawTextureScaled, ISPanel.getMouseY = nil, nil
+    ISPanel.drawTextureScaled, ISPanel.getMouseY, ISPanel.getAbsoluteY = nil, nil, savedPanelAbsY
     dash.javaObject, dash.isVisible, dash.setVisible = nil, nil, nil
     UIManager, VehicleUtils, ISVehicleMenu, ISVehiclePartMenu, ISRadioWindow = nil, nil, nil, nil, nil
     getGameSpeed, setGameSpeed, getSoundManager, BaseVehicle, getPerformance = nil, nil, nil, nil, nil
@@ -3213,9 +3349,10 @@ do
         checkEq(panel._pinRows[8][2], "25/" .. texts["UI_MinidoracatAutoDrive_HUDStatusSlow_" .. case[2]],
             case[1] .. " factor is categorised as " .. case[2])
     end
-    -- (speed-cat-unmapped) 1212 M3：Driver 實際會送的七個理由碼過去落到 other（安全減速），各歸到它真正的類別
+    -- (speed-cat-unmapped) 1212 M3 + 1212b K：Driver 實際會送的理由碼各歸到它真正的類別，不落到 other（安全減速）
     for _, case in ipairs({ { "start-near", "dodge" }, { "lag", "dodge" }, { "proof-tight", "dodge" }, { "cut", "dodge" },
-            { "blocked-approach", "dodge" }, { "curve", "curve" }, { "summon-zombie", "zombie" } }) do
+            { "blocked-approach", "dodge" }, { "curve", "curve" }, { "summon-zombie", "zombie" },
+            { "dodge-next", "dodge" }, { "dodge-entry", "dodge" }, { "arrive", "plan" }, { "summon-approach", "plan" } }) do
         info[8], info[9] = 25, case[1]
         panel:refresh(t0 + 4520)
         checkEq(panel._pinRows[8][2], "25/" .. texts["UI_MinidoracatAutoDrive_HUDStatusSlow_" .. case[2]],
@@ -3646,7 +3783,7 @@ do
         and miniMapSections["MinidoracatAutoDriveFor42.display"].combos[1] == theme,
         "HUD theme/layout/scale/FSD-opacity/FSD-position combos keep defaults 1/1/2/1/1; theme leads the display section")
 end
--- (esc-titles) ESC 頁同樣四組：組前小標題（和齒輪視窗分類同一組翻譯鍵）、組間分隔線；匯出診斷是診斷組第一個
+-- (esc-titles) 1212b X：ESC 頁四組用無「自駕：」前綴的 Esc* 鍵，齒輪視窗分類仍保留帶前綴的 Section* 鍵；匯出診斷是診斷組第一個
 do
     local order = table.concat(options.order, " ")
     local titles = {}
@@ -3654,14 +3791,19 @@ do
         if row:sub(1, 1) == "#" or row == "-" then titles[#titles + 1] = row end
     end
     checkEq(table.concat(titles, " "),
-        "#UI_MinidoracatAutoDrive_SectionDrive - #UI_MinidoracatAutoDrive_SectionVoice - #UI_MinidoracatAutoDrive_SectionDisplay"
-            .. " - #UI_MinidoracatAutoDrive_SectionDiag",
-        "(esc-titles) ESC options get four titled groups separated by lines")
-    check(order:find("#UI_MinidoracatAutoDrive_SectionDrive AutoDetour ", 1, true)
-        and order:find("#UI_MinidoracatAutoDrive_SectionVoice VoiceEnabled ", 1, true)
-        and order:find("#UI_MinidoracatAutoDrive_SectionDisplay HUDTheme ", 1, true)
-        and order:find("#UI_MinidoracatAutoDrive_SectionDiag ExportDiag ReportIssue ", 1, true),
+        "#UI_MinidoracatAutoDrive_EscDrive - #UI_MinidoracatAutoDrive_EscVoice - #UI_MinidoracatAutoDrive_EscDisplay"
+            .. " - #UI_MinidoracatAutoDrive_EscDiag",
+        "(esc-titles) ESC options get four unprefixed titled groups separated by lines")
+    check(order:find("#UI_MinidoracatAutoDrive_EscDrive AutoDetour ", 1, true)
+        and order:find("#UI_MinidoracatAutoDrive_EscVoice VoiceEnabled ", 1, true)
+        and order:find("#UI_MinidoracatAutoDrive_EscDisplay HUDTheme ", 1, true)
+        and order:find("#UI_MinidoracatAutoDrive_EscDiag ExportDiag ReportIssue ", 1, true),
         "(esc-titles) each ESC group starts with its first option; export diagnostics leads the diag group (" .. order .. ")")
+    check(miniMapSections["MinidoracatAutoDriveFor42"].label == "UI_MinidoracatAutoDrive_SectionDrive"
+        and miniMapSections["MinidoracatAutoDriveFor42.voice"].label == "UI_MinidoracatAutoDrive_SectionVoice"
+        and miniMapSections["MinidoracatAutoDriveFor42.display"].label == "UI_MinidoracatAutoDrive_SectionDisplay"
+        and miniMapSections["MinidoracatAutoDriveFor42.diag"].label == "UI_MinidoracatAutoDrive_SectionDiag",
+        "(esc-titles) MiniMap gear sections keep the prefixed Section* labels")
 end
 -- 診斷行（1010，DiagLine 預設關）：開著時 HUD 上方一行「限速理由碼 目標/實速 狀態 rev」，refresh 算好、prerender 零
 -- getter／零翻譯／零量測；獨立頂層框貼面板上緣外側，四個主題都不碰面板，停靠的速度明細框在它上面。
@@ -3854,7 +3996,7 @@ do
 end
 check(mm("ticks", "VoiceEnabled").label == "UI_MinidoracatAutoDrive_VoiceEnabled"
     and mm("ticks", "VoiceEnabled").get() == true,
-    "MiniMap section exposes the voice tick between trajectory and telemetry")
+    "MiniMap exposes the voice tick and defaults it on")
 mm("ticks", "VoiceEnabled").set(false)
 check(MDAD.HUD.voiceEnabled() == false
     and options:getOption("VoiceEnabled"):getValue() == false,
@@ -3863,7 +4005,7 @@ mm("ticks", "VoiceEnabled").set(true)
 check(mm("ticks", "AutoDetour").label == "UI_MinidoracatAutoDrive_AutoDetour"
     and mm("ticks", "AutoDetour").get() == true
     and MDAD.HUD.autoDetour() == true,
-    "auto-detour tick defaults on (0928m) and sits before telemetry")
+    "auto-detour tick defaults on (0928m)")
 mm("ticks", "AutoDetour").set(false)
 check(MDAD.HUD.autoDetour() == false
     and options:getOption("AutoDetour"):getValue() == false,
@@ -3889,23 +4031,23 @@ check(not MDAD.HUD.setTelemetryRetentionDays(2)
     and MDAD.HUD.telemetryRetentionDays() == 14
     and optionSaveCalls == invalidRetentionSaves,
     "invalid retention days rejected without saving")
--- 側向脫困 tick（1006 實驗；2026-10-06 使用者裁定：玩家選項、預設關）坐在改道之後
+-- 側向脫困 tick（1006 實驗；2026-10-06 使用者裁定：玩家選項、預設關）
 check(mm("ticks", "SideEscape").label == "UI_MinidoracatAutoDrive_SideEscape"
     and mm("ticks", "SideEscape").get() == false
     and MDAD.HUD.sideEscape() == false
     and options:getOption("SideEscape") ~= nil,
-    "side-escape tick defaults off and sits right after auto-detour")
+    "side-escape tick defaults off and shares the SideEscape option")
 mm("ticks", "SideEscape").set(true)
 check(MDAD.HUD.sideEscape() == true
     and options:getOption("SideEscape"):getValue() == true,
     "MiniMap side-escape tick writes the shared SideEscape option")
 check(MDAD.HUD.setSideEscape(false) and MDAD.HUD.sideEscape() == false,
     "HUD.setSideEscape writes back off")
--- 閃避殭屍 tick（0906c；預設開）坐在側向脫困與診斷之間
+-- 閃避殭屍 tick（0906c；預設開）
 check(mm("ticks", "ZombieDodge").label == "UI_MinidoracatAutoDrive_ZombieDodge"
     and mm("ticks", "ZombieDodge").get() == true
     and MDAD.HUD.zombieDodge() == true,
-    "zombie-dodge tick defaults on and sits between side-escape and telemetry")
+    "zombie-dodge tick defaults on")
 mm("ticks", "ZombieDodge").set(false)
 check(MDAD.HUD.zombieDodge() == false
     and options:getOption("ZombieDodge"):getValue() == false,
@@ -3953,6 +4095,28 @@ do
     check(stuckTick.get() == true and options:getOption("PauseOnStuck"):getValue() == true
         and MDAD.HUD.pauseOnStuck() == true,
         "ESC 開啟抵達暫停不更動受困暫停")
+end
+-- (optout-hook-*) 1212b A-hook：關閉「分享診斷」（ESC 套用／MiniMap 齒輪）當下同步呼叫 MDADUpload.optOut()；開著時改別的選項不得誤觸
+do
+    local savedUpload, optOutCalls = MDADUpload, 0
+    MDADUpload = { optOut = function() optOutCalls = optOutCalls + 1 end }
+    options:getOption("ShareDiagnostics"):setValue(true)
+    options:apply()
+    checkEq(optOutCalls, 0, "(optout-hook-keep) applying options with ShareDiagnostics enabled does not call optOut")
+    options:getOption("ShareDiagnostics"):setValue(false)
+    options:apply()
+    check(optOutCalls >= 1, "(optout-hook-esc) turning off ShareDiagnostics in ESC apply calls MDADUpload.optOut")
+    local afterEsc = optOutCalls
+    local shareTick = mm("ticks", "ShareDiagnostics")
+    shareTick.set(true)
+    checkEq(optOutCalls, afterEsc, "(optout-hook-keep) enabling ShareDiagnostics via MiniMap does not call optOut")
+    local savedApply = options.apply
+    options.apply = function() end -- 獨立驗證 setShareDiagnostics 自己就有撤回 hook，不依賴 ESC apply
+    shareTick.set(false)
+    options.apply = savedApply
+    check(optOutCalls > afterEsc, "(optout-hook-mm) turning off ShareDiagnostics via MiniMap calls MDADUpload.optOut")
+    shareTick.set(true)
+    MDADUpload = savedUpload
 end
 mm("combos", "TelemetryRetentionDays").set(5)
 check(MDAD.HUD.telemetryRetentionDays() == 30
@@ -4720,8 +4884,8 @@ do
     -- 尚無路線＝灰點＋短提示、主鈕中性；被迫停止＝紅字，第 2 行放不下全文時退「N 分鐘前停止」＋下一站。
     do
         local fontH = textManager:getFontHeight(UIFont.Small)
-        local GREEN, MUTED, RED, TEXT = { 0.47, 0.74, 0.45 }, { 0.62, 0.64, 0.61 }, { 0.78, 0.40, 0.34 },
-            { 0.93, 0.92, 0.87 }
+        local GREEN, MUTED, RED, TEXT, BLUE = { 0.47, 0.74, 0.45 }, { 0.62, 0.64, 0.61 }, { 0.78, 0.40, 0.34 },
+            { 0.93, 0.92, 0.87 }, { 0.43, 0.65, 0.70 }
         local function rgb(c, ref)
             return c ~= nil and math.abs(c.r - ref[1]) < 1e-6 and math.abs(c.g - ref[2]) < 1e-6
                 and math.abs(c.b - ref[3]) < 1e-6
@@ -4752,6 +4916,79 @@ do
             and panel._tripDrawY == panel._stateY + fontH + 4,
             "(status-two-line) with a trip: two status lines and a startable state keeps the green main button")
         rect("ready")
+        -- (status-main-not-stopped) / (status-main-waiting-empty) 1212b F：未停穩或 waiting 無剩餘站時主鈕是中性色，停穩且有站才綠
+        state.startReason = "UI_MinidoracatAutoDrive_TripNotStopped"
+        panel:refresh(nowMs)
+        local notStoppedNeutral = rgb(panel.actionButton.textColor, MUTED)
+        state.startReason = nil
+        panel:refresh(nowMs)
+        check(notStoppedNeutral and rgb(panel.actionButton.textColor, GREEN),
+            "(status-main-not-stopped) a rolling trip start guard keeps the main button neutral and turns green once stopped")
+        trip.data.stops[3].status = "arrived"
+        trip.revision = trip.revision + 1
+        panel:refresh(nowMs)
+        check(panel._tripRemaining == 0 and rgb(panel.actionButton.textColor, MUTED),
+            "(status-main-waiting-empty) waiting with zero remaining stops keeps the main button neutral")
+        trip.data.stops[3].status = "pending"
+        trip.revision = trip.revision + 1
+        panel:refresh(nowMs)
+        -- (status-line2-single-stop-no-chip) 1212b Q：單站行程第 2 行不顯示「1/1」晶片，總站數 > 1 才顯示
+        local savedStops, savedCount, savedCur = trip.data.stops, trip.data.count, trip.data.currentStopId
+        trip.data.stops = { { id = 1, label = "ONLY", status = "pending" } }
+        trip.data.count, trip.data.currentStopId = 1, 1
+        trip.phase = "navigating"
+        trip.revision = trip.revision + 1
+        panel:refresh(nowMs)
+        check(panel._tripTotal == 1 and panel._chipX == nil,
+            "(status-line2-single-stop-no-chip) a single-stop trip omits the 1/1 chip on status line two")
+        trip.data.stops, trip.data.count, trip.data.currentStopId = savedStops, savedCount, savedCur
+        trip.phase = "waiting"
+        trip.revision = trip.revision + 1
+        panel:refresh(nowMs)
+        -- (status-line2-chip-edge) 1212b I：第 2 行原因或行程字寬度落在差 1..gap px 臨界區間時，站數晶片仍須留在欄內不消失
+        do
+            local savedMaxW = panel._tripMaxW
+            local gap = panel._detourGap
+            local chipW = textManager:MeasureStringX(UIFont.Small, panel._tripCounter) + 8
+            local edgeWhy = string.rep("W", 12) -- 84px
+            local whyW = textManager:MeasureStringX(UIFont.Small, edgeWhy)
+            local okWhy, okTrip = true, true
+            for delta = 1, gap do
+                -- maxW = whyW + chipW + gap*2 - delta：舊碼預留 chipW+gap 會放行 edgeWhy，前進 gap*2 後把晶片擠爆
+                panel._tripMaxW = whyW + chipW + gap * 2 - delta
+                panel._whyFull, panel._whyShort = edgeWhy, nil
+                panel._tripText, panel._whyText, panel._chipX, panel._chipW = nil, nil, nil, nil
+                panel:placeStatusLine2(nil)
+                if not (panel._chipX ~= nil and panel._chipX + panel._chipW <= panel._statusX + panel._tripMaxW) then
+                    okWhy = false
+                end
+                panel._whyFull, panel._whyShort = nil, nil
+                panel._tripShort = nil
+                panel._tripText, panel._whyText, panel._chipX, panel._chipW = nil, nil, nil, nil
+                panel:placeStatusLine2(edgeWhy)
+                if not (panel._chipX ~= nil and panel._chipX + panel._chipW <= panel._statusX + panel._tripMaxW) then
+                    okTrip = false
+                end
+            end
+            panel._tripMaxW = savedMaxW
+            panel:refresh(nowMs)
+            check(okWhy and okTrip,
+                "(status-line2-chip-edge) at 1..gap px tight widths on status line two, the stop-count chip stays visible inside the column (why="
+                    .. tostring(okWhy) .. ", trip=" .. tostring(okTrip) .. ")")
+        end
+        -- (status-width-areawait) 1212b W：AreaWait 狀態字須納入 STATUS_WIDTH_KEYS 保留寬度
+        do
+            local savedArea = texts.UI_MinidoracatAutoDrive_HUDStatusAreaWait
+            local baseMaxW = panel._tripMaxW
+            texts.UI_MinidoracatAutoDrive_HUDStatusAreaWait = string.rep("A", 120)
+            panel:applyLayout()
+            local grownMaxW = panel._tripMaxW
+            texts.UI_MinidoracatAutoDrive_HUDStatusAreaWait = savedArea
+            panel:applyLayout()
+            check(grownMaxW > baseMaxW,
+                "(status-width-areawait) HUDStatusAreaWait is measured in STATUS_WIDTH_KEYS (base="
+                    .. tostring(baseMaxW) .. ", grown=" .. tostring(grownMaxW) .. ")")
+        end
         -- 被迫停止：完整原因＋多久前放得下就全文；放不下退「N 分鐘前停止」＋下一站，全文留 tooltip
         state.stopKey, state.stopAgoMs = "UI_MinidoracatAutoDrive_AnimalBlockStop", 5 * 60000
         panel:refresh(nowMs)
@@ -4779,16 +5016,38 @@ do
         check(panel._stateText == "ENGINE OFF" and rgb(panel._stateColor, RED) and panel._whyText == "ENGINE REASON"
             and rgb(panel.actionButton.textColor, MUTED),
             "(status-why-line2) a start guard is red on line one with its sentence on line two and a neutral main button")
-        -- 尚無路線（沒有行程）：灰點、白字、短提示、主鈕中性；完整原因句在狀態欄 tooltip
+        -- 尚無路線（沒有行程）：1212b G：只有 notarget 才用灰點＋HUDHintNoRoute；building 走建路中、noroad 走找不到路（紅），不另請求路線
         texts.UI_MinidoracatAutoDrive_HUDHintNoRoute = "SET A DESTINATION"
         texts.UI_MinidoracatAutoDrive_RouteNotReady = "NO ROUTE YET SENTENCE"
+        texts.UI_MinidoracatAutoDrive_SummonCode_NO_ROUTE = "NO ROUTE FOUND"
         trip.phase = nil
         trip.revision = trip.revision + 1
         state.startReason = "UI_MinidoracatAutoDrive_RouteNotReady"
+        local savedRouteState, savedReq = MDAD.Drive.routeState, MinidoracatMiniMapAPI.requestRoute
+        local reqCalls = 0
+        MinidoracatMiniMapAPI.requestRoute = function() reqCalls = reqCalls + 1; return nil, "noroad" end
+        MDAD.Drive.routeState = { [0] = "notarget" }
         panel:refresh(nowMs)
         check(rgb(panel._statusColor, MUTED) and rgb(panel._stateColor, TEXT) and panel._whyText == "SET A DESTINATION"
             and rgb(panel.actionButton.textColor, MUTED) and panel.statusTip.tooltip == "NO ROUTE YET SENTENCE",
             "(status-noroute-neutral) no route: grey dot, plain state, the short hint on line two, neutral main button")
+        check(panel._noRoute == true and reqCalls == 0,
+            "(status-route-notarget) notarget uses grey no-route hint without requesting a route")
+        MDAD.Drive.routeState[0] = "building"
+        panel:refresh(nowMs)
+        check(panel._noRoute == false and rgb(panel._statusColor, BLUE) and rgb(panel._stateColor, TEXT)
+            and panel._stateText == "BUILD" and panel._whyText ~= "SET A DESTINATION"
+            and rgb(panel.actionButton.textColor, MUTED) and reqCalls == 0,
+            "(status-route-building) building shows preparing state on blue dot instead of set-destination hint (state="
+                .. tostring(panel._stateText) .. ", why=" .. tostring(panel._whyText) .. ")")
+        MDAD.Drive.routeState[0] = "noroad"
+        panel:refresh(nowMs)
+        check(panel._noRoute == false and rgb(panel._statusColor, RED) and rgb(panel._stateColor, RED)
+            and panel._whyText == "NO ROUTE FOUND" and rgb(panel.actionButton.textColor, MUTED) and reqCalls == 0,
+            "(status-route-noroad) noroad stays red with no-route-found reason instead of grey set-destination hint (why="
+                .. tostring(panel._whyText) .. ")")
+        MDAD.Drive.routeState, MinidoracatMiniMapAPI.requestRoute = savedRouteState, savedReq
+        panel:refresh(nowMs)
         check(panel._stateY ~= nil and panel._tripDrawY == panel._stateY + fontH + 4,
             "(status-two-line) without a trip the status column still has two lines")
         rect("noroute")
@@ -5258,6 +5517,19 @@ do
     local liveToggle = MDAD.Drive.toggle
     MDAD.Drive.toggle = function() toggles = toggles + 1; state.active = not state.active end
     MDAD.Drive.continueItinerary = function() continues = continues + 1; return true end
+    -- (fsd-done-stale) Tesla 抵達後沒按「完成」就換坐一般車：卡片的完成旗標還在，一般版面的主鈕仍要照常啟動（1212b）
+    do
+        local liveFSD, dones = MDADFSD, 0
+        MDADFSD = { done = function() dones = dones + 1 end }
+        panel._fsdDone, panel._fsd = true, false
+        local t0 = toggles
+        panel:onAction()
+        check(dones == 0 and toggles == t0 + 1,
+            "(fsd-done-stale) a stale FSD arrival flag must not hijack a normal car's main button (done "
+                .. dones .. ", toggles " .. (toggles - t0) .. ")")
+        MDADFSD, panel._fsdDone, panel._fsd = liveFSD, nil, nil
+        state.active, toggles = false, t0
+    end
     state.active, state.token, state.startReason, state.legReportWhy = false, "follow", nil, nil
     options:getOption("HUDTheme"):setValue(1)
     options:getOption("HUDLayout"):setValue(1)
@@ -5566,7 +5838,7 @@ do
         -- (pin-two-col) 速度明細：1x 預設字級下 CN／CH／KO／EN／TR／JP／PL 雙欄（寬 <= 字高x36），其餘 9 語單欄；都在畫面內
         -- (pin-one-col-fallback) 畫面太窄（寬-16 放不下雙欄）時連 CH 也退單欄
         local TWO = { CN = true, CH = true, KO = true, EN = true, TR = true, JP = true, PL = true }
-        local pinBad, pinW = {}, {}
+        local pinBad, whyBad, pinW = {}, {}, {}
         for _, lang in ipairs(W.LANGS) do
             local L = W.lang(lang)
             textManager.MeasureStringX, textManager.getFontHeight, getText = L.measure, L.height, L.text
@@ -5575,6 +5847,13 @@ do
             if iconPanel._pinTwo ~= (TWO[lang] == true) or iconPanel._pinW > viewportWidth - 16
                 or iconPanel._pinTwo and iconPanel._pinW > iconPanel._smallH * 36 then
                 pinBad[#pinBad + 1] = lang .. " w=" .. iconPanel._pinW .. " two=" .. tostring(iconPanel._pinTwo)
+            end
+            local prefixW = L.measure(nil, UIFont.Small, L.text("UI_MinidoracatAutoDrive_HUDSpeedRowWhy") .. " ")
+            for _, k in ipairs({ "SlowWhy_none", "SlowWhy_vehicle", "SlowWhy_idle" }) do
+                local w = prefixW + L.measure(nil, UIFont.Small, L.text("UI_MinidoracatAutoDrive_" .. k))
+                if w > iconPanel._pinW - 24 then
+                    whyBad[#whyBad + 1] = lang .. " " .. k .. " " .. w .. ">" .. (iconPanel._pinW - 24)
+                end
             end
         end
         local L = W.lang("CH")
@@ -5590,7 +5869,119 @@ do
         print("(pin-two-col) speed details 1x widths: " .. table.concat(pinW, " "))
         check(#pinBad == 0, "(pin-two-col) speed details go two-column in exactly the 7 languages that fit 36 font heights ("
             .. table.concat(pinBad, "; ") .. ")")
+        check(#whyBad == 0, "(pin-why-no-overflow) all three categoryless SlowWhy lines fit inside _pinW - 24 across 16 languages ("
+            .. table.concat(whyBad, "; ") .. ")")
         check(narrowOne, "(pin-one-col-fallback) a screen narrower than the two-column box drops CH to one column")
+        -- (pin-server-none-fit) 1212b B：右欄因素無因素時顯示 HUDSpeedServerNone，rv 初值須納入它
+        local savedNone = texts.UI_MinidoracatAutoDrive_HUDSpeedServerNone
+        texts.UI_MinidoracatAutoDrive_HUDSpeedServerNone = string.rep("N", 60)
+        iconPanel:applyLayout()
+        local rlW = math.max(
+            textManager:MeasureStringX(UIFont.Small, getText("UI_MinidoracatAutoDrive_HUDSpeedRowCurve")),
+            textManager:MeasureStringX(UIFont.Small, getText("UI_MinidoracatAutoDrive_HUDSpeedRowVis")),
+            textManager:MeasureStringX(UIFont.Small, getText("UI_MinidoracatAutoDrive_HUDSpeedRowFactor")))
+        local noneMinRight = 8 + 14 + rlW + 12 + 60 * 7 + 8
+        local pinWWithLongNone = iconPanel._pinW
+        texts.UI_MinidoracatAutoDrive_HUDSpeedServerNone = savedNone
+        iconPanel:applyLayout()
+        check(pinWWithLongNone >= noneMinRight,
+            "(pin-server-none-fit) measurePin includes HUDSpeedServerNone in the right column width (got "
+                .. tostring(pinWWithLongNone) .. ", need >=" .. tostring(noneMinRight) .. ")")
+        -- (fsd-4x-blocked) 1212b E（有圖示模式）：4x 大字配窄卡（504/464）受阻時，先保留停止短字再把改道鈕切為同列圖示方鈕
+        do
+            local FONTS = (os.getenv("PZ_PATH") or "D:/SteamLibrary/steamapps/common/ProjectZomboid") .. "/media/fonts/"
+            local f4c = {}
+            local function readRaw(p) local f = io.open(p, "rb"); if not f then return nil end; local s = f:read("*a"); f:close(); return s end
+            local function utf8W(m, s)
+                local w, i, n = 0, 1, #(s or "")
+                while i <= n do
+                    local c, cp, len = string.byte(s, i), 0, 1
+                    if c < 0x80 then cp = c
+                    elseif c < 0xE0 then cp, len = (c % 0x20) * 64 + string.byte(s, i + 1) % 64, 2
+                    elseif c < 0xF0 then cp, len = ((c % 0x10) * 64 + string.byte(s, i + 1) % 64) * 64 + string.byte(s, i + 2) % 64, 3
+                    else cp, len = (((c % 8) * 64 + string.byte(s, i + 1) % 64) * 64 + string.byte(s, i + 2) % 64) * 64 + string.byte(s, i + 3) % 64, 4 end
+                    w = w + (m.adv[cp] or 0); i = i + len
+                end
+                return w
+            end
+            local function font4x(lang)
+                local names = {}
+                for _, code in ipairs(lang == "EN" and { "EN" } or { "EN", lang }) do
+                    local s = readRaw(FONTS .. code .. "/fonts.txt")
+                    for name, body in (s or ""):gmatch("font%s+(%w+)%s*(%b{})") do
+                        local fn = body:match("fnt%s*=%s*([^,%s]+)")
+                        if fn then names[name] = fn end
+                    end
+                end
+                local f, small = {}, nil
+                for _, name in ipairs({ "Small", "Medium", "Large" }) do
+                    local fn = names[name]
+                    for _, c in ipairs(fn and { lang .. "/4x/" .. fn, lang .. "/" .. fn, "EN/4x/" .. fn, "EN/" .. fn, fn } or {}) do
+                        if not f4c[c] then
+                            local s = readRaw(FONTS .. c)
+                            if s then
+                                local m = { h = tonumber(s:match("lineHeight=(%d+)")), adv = {} }
+                                for id, adv in s:gmatch("char id=(%d+)[^\n]-xadvance=(%-?%d+)") do m.adv[tonumber(id)] = tonumber(adv) end
+                                f4c[c] = m
+                            end
+                        end
+                        if f4c[c] then
+                            if UIFont[name] ~= nil then f[UIFont[name]] = f4c[c] end
+                            if name == "Small" then small = f4c[c] end
+                            break
+                        end
+                    end
+                end
+                return function(_, font, s) return utf8W(f[font] or small, s) end, function(_, font) return (f[font] or small).h end
+            end
+            local savedFsd, savedTesla, savedLarge = MDADFSD, MinidoracatTeslaAPI, UIFont.Large
+            local savedActive, savedToken = state.active, state.token
+            UIFont.Large = "large"
+            dofile("MOD/MinidoracatAutoDriveFor42/Contents/mods/MinidoracatAutoDriveFor42/42/media/lua/client/MDAD_FSD.lua")
+            local tsW = 504
+            MinidoracatTeslaAPI = { hudRect = function() return 4, 968, tsW, 112, true end }
+            local badIcon = {}
+            for _, lang in ipairs(W.LANGS) do
+                local L = W.lang(lang)
+                local m4, h4 = font4x(lang)
+                textManager.MeasureStringX, textManager.getFontHeight, getText = m4, h4, L.text
+                for _, w in ipairs({ 464, 504 }) do
+                    tsW = w
+                    state.active, state.token = true, "blocked"
+                    iconPanel:syncDashboardBeforeRefresh()
+                    iconPanel:refresh(nowMs)
+                    iconPanel:refresh(nowMs)
+                    local cx, cw = iconPanel._fCX, iconPanel._fCW
+                    local db, ab = iconPanel.detourButton, iconPanel.actionButton
+                    local tag = lang .. "@" .. w
+                    local why = nil
+                    if not (db:isVisible() and ab:isVisible()) then
+                        why = tag .. " hidden"
+                    elseif db.width <= 0 or ab.width <= 0 then
+                        why = tag .. " non-pos w=" .. db.width .. "/" .. ab.width
+                    elseif textManager:MeasureStringX(UIFont.Small, db.title or "") > db.width then
+                        why = tag .. " detour clip " .. tostring(db.title) .. " w=" .. db.width
+                    elseif textManager:MeasureStringX(UIFont.Small, ab.title or "") > ab.width then
+                        why = tag .. " stop clip " .. tostring(ab.title) .. " w=" .. ab.width
+                    elseif db.x < cx or db.x + db.width > cx + cw or ab.x < cx or ab.x + ab.width > cx + cw then
+                        why = tag .. " out of col"
+                    elseif db.x < ab.x + ab.width and ab.x < db.x + db.width and db.y < ab.y + ab.height and ab.y < db.y + db.height then
+                        why = tag .. " overlap"
+                    elseif (lang == "TR" or lang == "RU") and not (db.image ~= nil and db.y == ab.y) then
+                        why = tag .. " expected same-row icon detour"
+                    end
+                    if why then badIcon[#badIcon + 1] = why end
+                end
+            end
+            textManager.MeasureStringX, textManager.getFontHeight, getText = savedMS, savedFH, savedGT
+            state.active, state.token = savedActive, savedToken
+            MinidoracatTeslaAPI, UIFont.Large, MDADFSD = savedTesla, savedLarge, savedFsd
+            iconPanel._tsX, iconPanel._fsd = nil, false
+            iconPanel:applyLayout()
+            iconPanel:refresh(nowMs)
+            check(#badIcon == 0, "(fsd-4x-blocked) 16 languages x 464/504 at 4x font with detour icon keep detour as a"
+                .. " same-row square glyph and stop unclipped (" .. table.concat(badIcon, "; ") .. ")")
+        end
     end
 end
 
@@ -5770,23 +6161,48 @@ do
         and iconPanel.height == dashboards[0].height - 7,
         "CH 4x wings shrink their text to fit the 103px band instead of handing over to the top layout")
     -- 畫面太窄（左翼展開＋儀表＋摺起的右翼都放不下）才退回：上掛金屬貼在儀表板上方，不得壓進儀表板
-    -- (wings-fallback-toast-once) 退回時出一則 Toast，連續 applyLayout 不重複；側翼排回去後再退回才再出
+    -- (wings-fallback-hidden-silent) / (wings-fallback-toast-once) / (wings-noted-cleared-on-destroy) 1212b O：
+    -- 面板尚未可見（例如 createChildren 還沒上車時）不得先跳 Toast 或鎖住 wingsNoted；面板可見（refresh）才跳一次，
+    -- 連續重排不重複；側翼排成功後再退回才再跳；destroyPanel 清掉 wingsNoted。
     local toasts = {}
     local savedDiag = MDADDiagnostics
     MDADDiagnostics = { toast = function(text) toasts[#toasts + 1] = text end }
     viewportWidth = 900
+    -- 1. 還沒上車／面板不可見時建立面板（createChildren 呼叫 applyLayout）：不得跳 Toast 也不得記 wingsNoted
+    MDAD.HUD.wingsNoted[1] = nil
+    local hiddenP = MDAD.HUD.Panel:new(1)
+    hiddenP:initialise()
+    hiddenP:instantiate()
+    hiddenP:setVisible(false)
+    hiddenP:applyLayout()
+    check(#toasts == 0 and MDAD.HUD.wingsNoted[1] == nil,
+        "(wings-fallback-hidden-silent) createChildren/applyLayout on an off-screen panel does not toast or mark wingsNoted (toasts="
+            .. #toasts .. ", noted=" .. tostring(MDAD.HUD.wingsNoted[1]) .. ")")
+    -- 2. 面板可見（refresh）時才跳一次；連續 applyLayout/refresh 不重複；排回側翼後再退回才再跳
     iconPanel:applyLayout()
+    iconPanel:refresh(nowMs)
     iconPanel:applyLayout()
+    iconPanel:refresh(nowMs)
     iconPanel:applyLayout()
+    iconPanel:refresh(nowMs)
     local onceN = #toasts
     viewportWidth = 4000
     iconPanel:applyLayout()
+    iconPanel:refresh(nowMs)
     viewportWidth = 900
     iconPanel:applyLayout()
+    iconPanel:refresh(nowMs)
     iconPanel:applyLayout()
+    iconPanel:refresh(nowMs)
     check(onceN == 1 and #toasts == 2 and toasts[1] == "WINGS FALLBACK",
-        "(wings-fallback-toast-once) falling back to metal toasts once per fallback, not every layout pass (got "
+        "(wings-fallback-toast-once) falling back to metal toasts once per fallback when visible, not every layout pass (got "
             .. onceN .. " then " .. #toasts .. ")")
+    -- 3. destroyPanel（例如玩家死亡）清掉 wingsNoted
+    local p1Managed = MDAD.HUD.ensure(1)
+    MDAD.HUD.wingsNoted[1] = true
+    fire(Events.OnPlayerDeath, players[1])
+    check(MDAD.HUD.wingsNoted[1] == nil and p1Managed ~= nil,
+        "(wings-noted-cleared-on-destroy) destroyPanel clears HUD.wingsNoted[playerNum]")
     MDADDiagnostics = savedDiag
     checkEq(iconPanel._style, 1, "CH 4x wings hand over to the top-mounted layout on a screen too narrow for them")
     check(iconPanel._tz == nil and iconPanel.gearButtons[1].y >= 0
@@ -5935,6 +6351,20 @@ do
             "(wings-side-space) a left side 20px short of the open left wing falls back to metal; a right side too "
                 .. "narrow for the open right wing folds it; the panel stays on screen (x " .. iconPanel.x
                 .. ", w " .. iconPanel.width .. ", screen " .. viewportWidth .. ")")
+        -- (wings-narrow-pref) 寬度強制摺起、偏好是展開：箭頭說明寬度不夠、點了不寫偏好，拉寬後自動展開（1212b，Codex 審查）
+        iconPanel:refresh(nowMs)
+        local prefBefore = iconPanel._wingR
+        local narrowTip = iconPanel.collapseButton.tooltip == getText("UI_MinidoracatAutoDrive_HUDWingNarrow")
+        iconPanel:onCollapse()
+        local prefKept = iconPanel._wingR == prefBefore and prefBefore ~= true
+        dash0.x = oldX
+        viewportWidth = 2560
+        iconPanel:applyLayout()
+        check(narrowTip and prefKept and iconPanel._style == 4 and iconPanel._wingRFolded == false
+                and iconPanel._wingRNarrow == false,
+            "(wings-narrow-pref) a width-forced right fold explains itself, ignores the chevron click without saving "
+                .. "a fold preference, and unfolds again once the screen is wide enough (tip " .. tostring(narrowTip)
+                .. ", pref kept " .. tostring(prefKept) .. ", folded " .. tostring(iconPanel._wingRFolded) .. ")")
         dash0.x = oldX
         viewportWidth = 1920
         themeOption:setValue(1)

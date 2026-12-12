@@ -28,9 +28,9 @@ Project Zomboid Build 42 MOD。
 - **速度檔位與 MAX 積極模式**：HUD 的 30／50／70 km/h 採舒適策略，MAX 採積極策略（較快過彎與繞行、較晚收油），巡航上限仍由車輛與沙盒設定共同限制；沙盒預設上限為 120 km/h，既有存檔設定不覆寫。切檔會更新限速表，不更換導航路線；正在脫困或手動讓位時，策略於回到跟線後套用。沒有獨立風格選項，MAX 按鈕與收合檔位按鈕的提示會說明差異；感知、路面與碰撞安全判定仍生效
 - **行車時間**：與「巡航上限」採同構欄位；完整展開為標籤上、數值下，精簡模式同列對齊，收合保留裸時間。以現實秒數計算本趟自駕，包含途中停等、脫困與手動操作待命；關閉、抵達停妥或返回主選單時凍結末趟時間，下一次成功啟動才歸零。每個本機玩家槽各自計算，僅保留於目前 Lua 執行期間，不寫入存檔，也不需要開啟診斷。未滿一小時顯示 `MM:SS`，之後為 `H:MM:SS`，超過 99:59:59 顯示 `100h+`；極窄畫面優先保留操作按鈕
 - **預計剩餘**：「行車時間」旁的第三個同構欄，自動駕駛時顯示到目的地（多站行程是到下一站）大約還要開幾分鐘，用現實時間；分鐘四捨五入，最後一分鐘顯示「不到 1 分」，分鐘交界前後 10 秒內不改字。滑鼠移到這一欄上會顯示沿路線還剩多遠（滿 1 公里用公里一位小數，以下用公尺）。估計先照路線剖面（彎道、終點收油）與目前的巡航上限算出計畫秒數，再依這一趟實際開的快慢修正；停車等待、繞行、改道、換檔後重算，讓位手動駕駛與單機暫停不計時。精簡單行寬度不夠時最先讓出這一欄，收合時不顯示。
-- **速度與距離單位**：ESC 的 MOD Options 或 MiniMap 齒輪「自動駕駛」分類可選公制（預設）或英制。選英制時現速、巡航上限、檔位按鈕（19／31／43）、速度明細、FSD 卡片改用 mph，剩餘路程改用英里（不到 0.1 英里用英尺、取 50 英尺）。只改顯示：行駛、沙盒設定、診斷行與診斷紀錄維持 km/h 與公尺；選項說明與殭屍／屍體減速的提示也維持公制。
-- 可從 ESC 的 MOD Options 或支援 client-settings API v1 的 MiniMap 齒輪「自動駕駛」分類開關，並選擇 1／3／7 像素的細／標準／粗單線；三檔每段都只呼叫一次 client renderer，粗線只增加少量客戶端像素填充，完全不使用伺服器資源。舊版 MiniMap 不顯示齒輪分類，ESC 選項仍可用。紅色障礙圈、路面帶等診斷標記仍只在 DebugOverlay 顯示
-- **開發用診斷紀錄（預設關閉）**：可在 MOD Options／新版 MiniMap「自動駕駛」分類選擇匯出本機診斷紀錄，設定從下一段自駕生效。紀錄只寫在這台電腦，含世界座標、時間戳記、啟用 MOD 與車輛物理狀態；採固定 64 個紀錄槽、每槽最多 2MiB。單槽寫滿後接續下一槽，同趟各段可由 `session-index.txt` 的 `drive`／`part` 對應；保留期限可選 1／3／7／14／30 天。回報問題請附整個紀錄資料夾，不只最後一段。複製路徑優先顯示家族共用 Toast，舊版框架或 Toast 失敗則改用頭上提示；更舊版 MiniMap 仍可用 ESC 選項
+- **速度與距離單位**：ESC 的 MOD Options 或 MiniMap 齒輪「自駕：顯示與外觀」分類可選公制（預設）或英制。選英制時現速、巡航上限、檔位按鈕（19／31／43）、速度明細、FSD 卡片改用 mph，剩餘路程改用英里（不到 0.1 英里用英尺、取 50 英尺）。只改顯示：行駛、沙盒設定、診斷行與診斷紀錄維持 km/h 與公尺；選項說明與殭屍／屍體減速的提示也維持公制。
+- 可從 ESC 的 MOD Options 或支援 client-settings API v1 的 MiniMap 齒輪「自駕：顯示與外觀」分類開關，並選擇 1／3／7 像素的細／標準／粗單線；三檔每段都只呼叫一次 client renderer，粗線只增加少量客戶端像素填充，完全不使用伺服器資源。舊版 MiniMap 不顯示齒輪分類，ESC 選項仍可用。紅色障礙圈、路面帶等診斷標記仍只在 DebugOverlay 顯示
+- **開發用診斷紀錄（預設關閉）**：可在 MOD Options／新版 MiniMap「自駕：診斷與回報」分類選擇匯出本機診斷紀錄，設定從下一段自駕生效。紀錄只寫在這台電腦，含世界座標、時間戳記、啟用 MOD 與車輛物理狀態；採固定 64 個紀錄槽、每槽最多 2MiB。單槽寫滿後接續下一槽，同趟各段可由 `session-index.txt` 的 `drive`／`part` 對應；保留期限可選 1／3／7／14／30 天。回報問題請按「匯出診斷（單一檔案）」產生單一 `.txt` 並附上（已含環境資訊與最近幾趟紀錄）；要附更早的紀錄時再改附整個紀錄資料夾的 ZIP。複製路徑優先顯示家族共用 Toast，舊版框架或 Toast 失敗則改用頭上提示；更舊版 MiniMap 仍可用 ESC 選項
 - **靠右行駛**：沿路線右車道行駛（偏移量沙盒可調 0-2 公尺，0＝關閉），會車時雙方自然錯開；繞行時從右車道平滑切換到繞行線再回來
 - 轉向採作用於車身前方的側向衝量，量級隨車重與車速縮放；原地調頭使用力偶。實際循跡仍受車況、路面與物理滑移影響
 - 玩家碰方向盤、油門或煞車時預設立即關閉自駕並交還控制；只有在「手動介入後」選了 2／3／5／10 秒，才會在放手後倒數恢復，期間計時繼續。恢復時仍依車速與方向處理，不與玩家搶控制
@@ -58,14 +58,14 @@ Project Zomboid Build 42 MOD。
 | ![AutoDrive 沙盒設定](docs/screenshots/zh/03-autodrive-sandbox-settings.png) | ![GPS 導航儀與自動駕駛模組](docs/screenshots/zh/04-autodrive-items.png) |
 | ![HUD 主題：金屬擬物](docs/screenshots/zh/05-hud-theme-metal.png) | ![HUD 主題：簡約玻璃](docs/screenshots/zh/06-hud-theme-glass.png) |
 | ![HUD 主題：家族卡片](docs/screenshots/zh/07-hud-theme-family.png) | ![HUD 主題：側掛雙翼](docs/screenshots/zh/08-hud-theme-wings.png) |
-| ![MiniMap 設定「自動駕駛」分類](docs/screenshots/zh/09-minimap-autodrive-settings.png) | |
+| ![MiniMap 設定自動駕駛分類（「自駕：駕駛」「自駕：語音與暫停」「自駕：顯示與外觀」「自駕：診斷與回報」）](docs/screenshots/zh/09-minimap-autodrive-settings.png) | |
 
 ### English
 
 | | |
 |---|---|
 | ![Autodrive HUD with voice prompt tooltip](docs/screenshots/en/01-autodrive-hud-voice.png) | ![Wings HUD theme following a route through an intersection](docs/screenshots/en/02-hud-theme-wings-route.png) |
-| ![AutoDrive sandbox options](docs/screenshots/en/03-autodrive-sandbox-settings-en.png) | ![MiniMap settings, Autodrive category](docs/screenshots/en/04-minimap-autodrive-settings.png) |
+| ![AutoDrive sandbox options](docs/screenshots/en/03-autodrive-sandbox-settings-en.png) | ![MiniMap settings, Autodrive categories (Autodrive: Driving / Voice & pauses / Display / Diagnostics)](docs/screenshots/en/04-minimap-autodrive-settings.png) |
 
 Steam Workshop 用 JPG（每張 ≤280,000 bytes）在 `docs/screenshots/steam/{zh,en}/`，編號與上表一致。
 
@@ -100,22 +100,21 @@ HUD 會區分已停靠、已略過、下一目標與行程完成，完整內容�
 
 ## 回報導航問題
 
-自動駕駛走錯路、卡住、無故停下或交還操控，請開 GitHub Issue（New issue → 「導航問題回報」），表單會逐欄要求資料。關鍵是**整個 `Telemetry` 資料夾的 zip**——靠 `session-index.txt` 的時間戳與各段紀錄才定位得到出問題的那一段：
+自動駕駛走錯路、卡住、無故停下或交還操控，請開 GitHub Issue（New issue → 「自動駕駛控制問題 / AutoDrive behavior problem」），表單會逐欄要求資料。請先用**「匯出診斷（單一檔案）」**產生單一 `.txt`（已含版本、地圖、MOD 清單、車輛資料、選項／沙盒設定與最近幾趟紀錄）：
 
-1. ESC → MOD 選項（或 MiniMap 齒輪 → 「自動駕駛」）勾選「匯出自動駕駛診斷紀錄」（預設關，下一段自動駕駛生效）
+1. ESC → MOD 選項（或 MiniMap 齒輪 → 「自駕：診斷與回報」）勾選「匯出自動駕駛診斷紀錄」（預設關，下一段自動駕駛生效）
 2. 重現問題
-3. 同一頁按「複製紀錄資料夾路徑」→ 檔案總管網址列貼上 → Enter
-4. 對 `Telemetry` 資料夾右鍵 → 壓縮成 ZIP（整個資料夾）
-5. 把 zip 拖進表單的附件欄；只附 zip，不要貼路徑（含你的電腦帳號名稱）
+3. 同一頁按「匯出診斷（單一檔案）」，完成後 `diag-export.txt` 的完整檔案路徑會複製到剪貼簿
+4. 在表單的「診斷檔案」欄點附加檔案開啟選檔對話框，把剪貼簿的完整路徑貼進檔名欄並開啟上傳；只附檔案，不要把路徑貼到公開的表單內文（含你的電腦帳號名稱）
 
-紀錄含遊戲內絕對座標、原始 epoch 毫秒時間戳與啟用的 MOD 清單，沒有帳號／Steam ID／IP／伺服器名稱；公開 repo 的附件任何人都能下載，請自行斟酌。zip 超過 25 MB 時只附 `session-index.txt`、`latest.txt`、`manifest.txt` 與最後幾段 `session-NNN.log`。
+要附更早的紀錄時，改按「複製紀錄資料夾路徑」，貼到檔案總管網址列開啟資料夾，把整個 `Telemetry` 資料夾壓成 ZIP 附上（ZIP 超過 25 MB 時請分成數個各低於 25 MB 的 ZIP 並全部附上，保留所有 `session-NNN.log` 與 `session-index.txt`／`latest.txt`／`manifest.txt`）。紀錄含遊戲內絕對座標、原始 epoch 毫秒時間戳與啟用的 MOD 清單，沒有帳號／Steam ID／IP／伺服器名稱；公開 repo 的附件任何人都能下載，請自行斟酌。
 
-English: open a GitHub issue with the "Navigation problem report" form and attach the whole `Telemetry` folder as a zip — the form lists the steps.
+English: open a GitHub issue with the "AutoDrive behavior problem" form and attach the `.txt` file made by "Export diagnostics (one file)" (paste the copied full file path into the attachment file picker, not the issue body) — the form lists the steps.
 
 ## 開發
 - `link_workshop.bat`：手動同步、狀態檢查與歸檔卸載（實體副本，不使用目錄連結）
 - `PZ_Test.bat`：啟動前自動同步 MOD 與家族依賴；Steam／no-Steam／Debug／多開皆保留。資料邊界見 `../pz-family-docs/tools.md`
-- 診斷紀錄（需先在選項開啟）：本機 `Lua/MinidoracatAutoDrive/Telemetry`，每段自駕一個 `session-NNN.log`；管理檔為 `manifest.txt`、`latest.txt`、`session-index.txt`。後者固定最多 64 列，以 raw epoch ms 對應每段檔案；MiniMap v2 可複製最新檔或資料夾絕對路徑
+- 診斷紀錄（需先在選項開啟）：本機 `Lua/MinidoracatAutoDrive/Telemetry`，每段自駕一個 `session-NNN.log`；管理檔為 `manifest.txt`、`latest.txt`、`session-index.txt`。後者固定最多 64 列，以 raw epoch ms 對應每段檔案；MiniMap v2 可匯出單一診斷檔（`Lua/MinidoracatAutoDrive/Export/diag-export.txt`）或複製最新檔／資料夾絕對路徑
 
 ## 版本
 

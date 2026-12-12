@@ -206,6 +206,10 @@ sandbox.DiagnosticsUpload = true
 share = false
 checkEq(start(), false, "opt-out: no session")
 share = true
+local liveShare = MDAD.HUD.shareDiagnostics
+MDAD.HUD.shareDiagnostics = function() error("option read failed") end
+checkEq(start(), false, "unreadable share option counts as opted out: no session")
+MDAD.HUD.shareDiagnostics = liveShare
 client = false
 checkEq(start(), false, "single-player: no session")
 client = true
@@ -2585,7 +2589,8 @@ do
 end
 
 -- 1212a M6：中途關掉「分享診斷」＝當下退出。這趟已排的片段、收尾的摘要都不送，再打開也不補送；下一趟照常。
--- 違規證明：拿掉 U.tick 的重讀＝(optout-queued)／(optout-sum) 紅；只清待送、不收 sink＝(optout-sink)／(optout-sum) 紅。
+-- 違規證明：拿掉 U.tick 的重讀＝(optout-queued)／(optout-sum) 紅；只清待送、不收 sink＝(optout-sink)／(optout-sum) 紅；
+-- sendChunk 前不重檢 U.enabled＝(optout-pre-send) 紅。
 scenario("1212a opt-out mid-drive: the drive in progress stops uploading within a second")
 do
     nowMs = nowMs + 3600000
@@ -2596,21 +2601,268 @@ do
     drive(200, { contact = true })
     drive(6000)
     check(U.pending(0) > 0, "(optout) the contact clip is still queued when the player opts out")
+    local s0 = #sent
     share = false
     pump(1100)
+    checkEq(#sent - s0, 0, "(optout-pre-send) nothing goes out after opting out, even before the 1 s poll")
     checkEq(U.pending(0), 0, "(optout-queued) the queued clip is dropped within a second")
     checkEq(sample(), false, "(optout-sink) the upload sink is gone: sampling reports no live diagnostics")
-    local s1 = #sent
     D.stop(0, "arrive")
     share = true
     pump(900000)
-    checkEq(#sent - s1, 0, "(optout-sum) nothing from the opted-out drive goes out, even after opting back in")
+    checkEq(#sent - s0, 0, "(optout-sum) nothing from the opted-out drive goes out, even after opting back in")
     checkEq(start(), true, "(optout-next) the next drive uploads again")
     nowMs = nowMs + 200
     sample()
     D.stop(0, "arrive")
     pump(900000)
     checkEq(sent[#sent].args.k, "sum", "(optout-next) its summary is sent")
+end
+
+-- 1212b A＋P：關掉分享立刻、完整生效（sendChunk 前、U.finish 入口、同步 U.optOut），且 D.dropUploads 真的丟掉東西時
+-- 印 [MinidoracatAutoDriveFor42] log 並在本機 telemetry 記 upload-drop（why／clips）。
+-- 違規證明：
+--   sendChunk 前不檢 U.enabled＝(optout-500ms) 紅；
+--   U.finish 入口不檢 U.enabled＝(optout-finish-stuck)／(optout-finish-sum) 紅；
+--   U.optOut 不同步清 outbox 與 sink＝(optout-sync)／(optout-reopen) 紅；
+--   dropUploads 不印 [MinidoracatAutoDriveFor42] log＝(drop-log-*) 紅；
+--   dropUploads 不記 upload-drop 事件／不帶 why 或 clips＝(drop-ev-*) 紅；
+--   空狀態也印 log 或記事件＝(drop-quiet) 紅。
+scenario("1212b opt-out immediate (500ms chunk, finish, toggle-back) and dropUploads logging/event")
+do
+    local function latestLocalLog(d0)
+        local found = ""
+        for k, v in pairs(files) do
+            if string.find(k, "Telemetry/session%-%d+%.log$") and string.find(v, '"drive":' .. tostring(d0) .. ',', 1, true) then
+                found = v
+            end
+        end
+        return found
+    end
+    local function capturePrint(fn)
+        local logs = {}
+        local orig = print
+        print = function(...)
+            logs[#logs + 1] = tostring((select(1, ...)))
+        end
+        local ok, err = pcall(fn)
+        print = orig
+        if not ok then error(err) end
+        return logs
+    end
+    local function findDropLogs(logs)
+        local out = {}
+        for i = 1, #logs do
+            if string.sub(logs[i], 1, 27) == "[MinidoracatAutoDriveFor42]" then
+                out[#out + 1] = logs[i]
+            end
+        end
+        return out
+    end
+
+    -- (optout-500ms) 500ms 閒置塊在 1 秒輪詢到期前就到期：關掉分享後就算還沒到 1000ms 輪詢也不得送出
+    nowMs = nowMs + 3600000
+    pump(900000)
+    checkEq(U.pending(0), 0, "(optout-500ms) outbox empty before case")
+    start()
+    drive(40000)
+    drive(200, { contact = true })
+    drive(6000)
+    nowMs = nowMs + 2000
+    U.tick() -- 剛輪詢完（optCheckMs = now + 1000）並剛送出 1 塊（nextSendMs = now + 500）
+    check(U.pending(0) > 0, "(optout-500ms) multi-chunk clip still has chunks pending")
+    local s0 = #sent
+    share = false
+    pump(600) -- 越過 500ms 送出點，但仍在 1000ms 輪詢點之前
+    checkEq(#sent - s0, 0, "(optout-500ms) chunk due at 500ms is NOT sent after share turns false")
+    checkEq(U.pending(0), 0, "(optout-500ms) outbox cleared at the pre-send guard")
+    checkEq(sample(), false, "(optout-500ms) upload sink dropped at the pre-send guard")
+    D.stop(0, "arrive")
+    share = true
+    pump(60000)
+    checkEq(#sent - s0, 0, "(optout-500ms) opted-out drive sends nothing even after share turns back on")
+
+    -- (optout-finish-*) 關掉分享後不等輪詢立刻 D.stop：不送終局片段、不送摘要
+    nowMs = nowMs + 3600000
+    start()
+    drive(5000)
+    nowMs = nowMs + 2000
+    U.tick() -- optCheckMs = now + 1000
+    s0 = #sent
+    share = false
+    D.stop(0, "UI_MinidoracatAutoDrive_StopStuck")
+    checkEq(U.pending(0), 0, "(optout-finish-stuck) immediate D.stop(StopStuck) queues no clip or summary")
+    share = true
+    pump(60000)
+    checkEq(#sent - s0, 0, "(optout-finish-stuck) nothing sent even if share turns back on before the next poll")
+
+    nowMs = nowMs + 3600000
+    start()
+    drive(5000)
+    nowMs = nowMs + 2000
+    U.tick() -- optCheckMs = now + 1000
+    s0 = #sent
+    share = false
+    D.stop(0, "arrive")
+    checkEq(U.pending(0), 0, "(optout-finish-sum) immediate D.stop(arrive) queues no summary")
+    share = true
+    pump(60000)
+    checkEq(#sent - s0, 0, "(optout-finish-sum) nothing sent after immediate arrive stop")
+
+    -- (optout-sync / optout-reopen) 1 秒內關掉（呼叫 U.optOut）再打開：當下同步生效，這一趟照樣丟掉、不補送；下一趟正常
+    nowMs = nowMs + 3600000
+    checkEq(type(U.optOut), "function", "(optout-sync) MDADUpload.optOut exists")
+    start()
+    drive(40000)
+    drive(200, { contact = true })
+    drive(6000)
+    nowMs = nowMs + 2000
+    U.tick() -- optCheckMs = now + 1000；片段還有剩餘塊
+    check(U.pending(0) > 0, "(optout-sync) clip queued before optOut")
+    s0 = #sent
+    nowMs = nowMs + 200 -- 仍在同一個 1000ms 輪詢窗內
+    share = false
+    if type(U.optOut) == "function" then U.optOut() end
+    -- 不跑 U.tick()，立刻驗證已經生效
+    checkEq(U.pending(0), 0, "(optout-sync) optOut clears outbox synchronously without waiting for tick")
+    checkEq(sample(), false, "(optout-sync) optOut drops upload sink synchronously without waiting for tick")
+    -- 再過 200ms（仍在同一個 1000ms 輪詢窗內）重新打開分享
+    nowMs = nowMs + 200
+    share = true
+    drive(3000)
+    D.stop(0, "arrive")
+    pump(60000)
+    checkEq(#sent - s0, 0, "(optout-reopen) toggling off then on within 1 s still drops the whole drive")
+    -- 重複呼叫不報錯
+    if type(U.optOut) == "function" then
+        local ok1 = pcall(U.optOut)
+        local ok2 = pcall(U.optOut)
+        check(ok1 and ok2, "(optout-repeat) calling optOut repeatedly is safe")
+    end
+    -- 下一趟正常上傳
+    nowMs = nowMs + 3600000
+    checkEq(start(), true, "(optout-reopen-next) next drive starts uploading again")
+    drive(1000)
+    D.stop(0, "arrive")
+    pump(60000)
+    checkEq(sent[#sent].args.k, "sum", "(optout-reopen-next) next drive summary is sent")
+
+    -- (drop-*) 項目 P：真的丟掉東西時印 [MinidoracatAutoDriveFor42] log 並在本機 telemetry 記事件（why + clips）
+    -- 子案 P1：optout 時同時有 1 個待送片段（outbox）＋1 個收集中的片段（u.cap）＝ clips 2
+    MDAD.HUD.telemetryEnabled = function() return true end
+    activeDrive = true -- 行駛中 2000ms 節奏，讓第一個片段在 outbox 留著
+    nowMs = nowMs + 3600000
+    start()
+    local dP1 = nowMs
+    drive(40000)
+    drive(200, { contact = true })
+    drive(6000) -- contact 收窗入 outbox
+    check(U.pending(0) >= 1, "(drop-optout) setup: one clip queued in outbox")
+    D.event(0, "detour", { phase = "auto", why = "noroad", ms = 12000 }) -- 開第二段收集中的片段（u.cap）
+    s0 = #sent
+    share = false
+    local logs1 = capturePrint(function()
+        if type(U.optOut) == "function" then U.optOut() end
+    end)
+    activeDrive = false
+    D.stop(0, "arrive")
+    share = true
+    pump(60000)
+    checkEq(#sent - s0, 0, "(drop-optout) nothing sent after optOut")
+    local dLogs1 = findDropLogs(logs1)
+    checkEq(#dLogs1, 1, "(drop-log-optout) prints one [MinidoracatAutoDriveFor42] log line on optout")
+    check(string.find(dLogs1[1] or "", "optout", 1, true) ~= nil and string.find(dLogs1[1] or "", "clips=2", 1, true) ~= nil,
+        "(drop-log-optout) log carries optout and clips=2 (" .. tostring(dLogs1[1]) .. ")")
+    local loc1 = latestLocalLog(dP1)
+    check(string.find(loc1, '"n":"upload-drop"', 1, true) ~= nil,
+        "(drop-ev-optout) local telemetry records upload-drop event")
+    check(string.find(loc1, '"n":"upload-drop","why":"optout","clips":2}', 1, true) ~= nil,
+        "(drop-ev-optout) upload-drop carries why=optout and clips=2 (" .. tostring(string.match(loc1, '{"t":"e"[^\n]*"upload%-drop"[^\n]*}')) .. ")")
+
+    -- 子案 P2：sandbox 瞬間關掉（行駛中沒開片段、outbox 空，但整趟上傳 sink 被永久丟掉）→ why=sandbox, clips=0；之後輪詢不再洗版
+    nowMs = nowMs + 3600000
+    start()
+    local dP2 = nowMs
+    drive(2000)
+    sandbox.DiagnosticsUpload = false
+    local logs2 = capturePrint(function()
+        pump(1100)
+    end)
+    local logs2Quiet = capturePrint(function()
+        pump(3000)
+        if type(U.optOut) == "function" then U.optOut() end
+        D.dropUploads()
+    end)
+    D.stop(0, "arrive")
+    sandbox.DiagnosticsUpload = true
+    local dLogs2 = findDropLogs(logs2)
+    checkEq(#dLogs2, 1, "(drop-log-sandbox) prints one [MinidoracatAutoDriveFor42] log line when sandbox drops active upload")
+    check(string.find(dLogs2[1] or "", "sandbox", 1, true) ~= nil and string.find(dLogs2[1] or "", "clips=0", 1, true) ~= nil,
+        "(drop-log-sandbox) log carries sandbox and clips=0 (" .. tostring(dLogs2[1]) .. ")")
+    checkEq(#findDropLogs(logs2Quiet), 0, "(drop-quiet) subsequent polls and repeat optOut with nothing to drop print no log")
+    local loc2 = latestLocalLog(dP2)
+    checkEq(count(loc2, '"n":"upload-drop"'), 1, "(drop-quiet) only one upload-drop event recorded (no repeat spam)")
+    check(string.find(loc2, '"n":"upload-drop","why":"sandbox","clips":0}', 1, true) ~= nil,
+        "(drop-ev-sandbox) upload-drop carries why=sandbox and clips=0 (" .. tostring(string.match(loc2, '{"t":"e"[^\n]*"upload%-drop"[^\n]*}')) .. ")")
+
+    -- 子案 P3：U.finish 入口發現 sandbox 關掉（有一段收集中的片段 u.cap）→ 仍記 clips=1、why=sandbox 到 log 與本機 telemetry
+    nowMs = nowMs + 3600000
+    start()
+    local dP3 = nowMs
+    drive(2000)
+    D.event(0, "detour", { phase = "auto", why = "noroad", ms = 12000 })
+    nowMs = nowMs + 2000
+    U.tick() -- optCheckMs = now + 1000
+    s0 = #sent
+    sandbox.DiagnosticsUpload = false
+    local logs3 = capturePrint(function()
+        D.stop(0, "arrive")
+    end)
+    sandbox.DiagnosticsUpload = true
+    pump(60000)
+    checkEq(#sent - s0, 0, "(drop-finish-sandbox) finish guard drops clip and summary when sandbox is off")
+    local dLogs3 = findDropLogs(logs3)
+    checkEq(#dLogs3, 1, "(drop-finish-sandbox) prints one [MinidoracatAutoDriveFor42] log line from finish guard")
+    check(string.find(dLogs3[1] or "", "sandbox", 1, true) ~= nil and string.find(dLogs3[1] or "", "clips=1", 1, true) ~= nil,
+        "(drop-finish-sandbox) log carries sandbox and clips=1 (" .. tostring(dLogs3[1]) .. ")")
+    local loc3 = latestLocalLog(dP3)
+    check(string.find(loc3, '"n":"upload-drop","why":"sandbox","clips":1}', 1, true) ~= nil,
+        "(drop-finish-sandbox) local telemetry records upload-drop why=sandbox clips=1 (" .. tostring(string.match(loc3, '{"t":"e"[^\n]*"upload%-drop"[^\n]*}')) .. ")")
+
+    -- 子案 P4：只有本機 telemetry 開著（沒有任何上傳 sink 也沒有待送資料）→ optOut／dropUploads 不印 log、不記事件
+    nowMs = nowMs + 3600000
+    share = false
+    start()
+    local dP4 = nowMs
+    drive(1000)
+    local logs4 = capturePrint(function()
+        if type(U.optOut) == "function" then U.optOut() end
+        D.dropUploads()
+    end)
+    D.stop(0, "arrive")
+    share = true
+    checkEq(#findDropLogs(logs4), 0, "(drop-quiet-local) no upload sink or outbox: no drop log")
+    checkEq(count(latestLocalLog(dP4), '"n":"upload-drop"'), 0, "(drop-quiet-local) no upload sink or outbox: no upload-drop event")
+
+    -- 子案 P5：已經 D.stop（沒有活躍上傳 sink），但 outbox 裡還有待送摘要 → optOut 仍算真的丟掉東西，印一行 log
+    MDAD.HUD.telemetryEnabled = function() return false end
+    nowMs = nowMs + 3600000
+    start()
+    drive(2000)
+    D.stop(0, "arrive")
+    check(U.pending(0) > 0, "(drop-queued-only) setup: summary queued in outbox after D.stop")
+    s0 = #sent
+    share = false
+    local logs5 = capturePrint(function()
+        if type(U.optOut) == "function" then U.optOut() end
+    end)
+    share = true
+    pump(60000)
+    checkEq(#sent - s0, 0, "(drop-queued-only) queued summary is dropped and not sent")
+    local dLogs5 = findDropLogs(logs5)
+    checkEq(#dLogs5, 1, "(drop-queued-only) dropping queued outbox with no active sink still logs")
+    check(string.find(dLogs5[1] or "", "optout", 1, true) ~= nil and string.find(dLogs5[1] or "", "clips=0", 1, true) ~= nil,
+        "(drop-queued-only) log carries optout and clips=0 (" .. tostring(dLogs5[1]) .. ")")
 end
 
 -- 1010 所有送出的片段整段 ≤ CLIP_TOTAL_MAX（第一塊宣告的 len＝全文長度；伺服器只看這個）

@@ -423,30 +423,60 @@ function F.layout(p, m)
 end
 
 -- 右欄主鈕列（依狀態）：受阻＝［改道］［停止］，待命＝［開始］［回家］，其餘只有主鈕。寬度跟字走，不超過右欄。
+-- 1212b E：受阻時先保留停止短字加最小點擊寬，再決定改道鈕用文字／圖示方鈕／換列到主鈕上方，避免大字窄卡截成負寬或重疊。
 local function placeButtons(p, st)
     local x, y, h, cw = p._fCX, p._fBtnY, p._fCtrlH, p._fCW
     local padX = max(12, floor(20 * p._fS + 0.5))
     local minW = floor(56 * p._fS + 0.5)
     local gap = max(3, floor(6 * p._fS + 0.5))
-    local function width(b)
-        local w = textW(UIFont.Small, b.title) + padX
+    local function textBtnW(s)
+        local w = textW(UIFont.Small, s) + padX
         if w < minW then w = minW end
         if w > cw then w = cw end
         return w
     end
+    local function width(b) return textBtnW(b.title) end
+    local ab = p.actionButton
+    local full, short = p._actionFull, p._actionShort
     local detour = st == "blocked" and p._active
     p.detourButton:setVisible(detour)
     if detour then
-        p.detourButton.image = nil
-        p.detourButton:setTitle(getText("UI_MinidoracatAutoDrive_HUDDetourButton"))
-        local w = width(p.detourButton)
-        rect(p.detourButton, x, y, w, h)
-        tint(p.detourButton, T.accentFill, T.white)
-        x = x + w + gap
+        local db = p.detourButton
+        local detText = getText("UI_MinidoracatAutoDrive_HUDDetourButton")
+        local detTextW = textBtnW(detText)
+        local needMain = textBtnW((not p._fsdDone and short) or ab.title or "")
+        if detTextW + gap + needMain <= cw then
+            db.image = nil
+            db:setTitle(detText)
+            rect(db, x, y, detTextW, h)
+            tint(db, T.accentFill, T.white)
+            x = x + detTextW + gap
+        else
+            local hud = MDAD.HUD
+            if hud and hud.setGlyph then hud.setGlyph(db, "detour", detText, p._fS) end
+            if db.image and h + gap + needMain <= cw then
+                rect(db, x, y, h, h)
+                tint(db, T.accentFill, T.white)
+                db.tooltip = detText .. "\n" .. getText("UI_MinidoracatAutoDrive_HUDDetourTip")
+                x = x + h + gap
+            else
+                -- 缺圖示或連圖示寬也同列塞不下：改道鈕換到主鈕上方一列，兩顆各自獨立占欄寬、不相交
+                local dw = db.image and h or detTextW
+                if dw > cw then dw = cw end
+                local y2 = y - h - gap
+                if y2 < 0 then y2 = 0 end
+                rect(db, x, y2, dw, h)
+                tint(db, T.accentFill, T.white)
+                if db.image then db.tooltip = detText .. "\n" .. getText("UI_MinidoracatAutoDrive_HUDDetourTip") end
+                local fh = p._fontH or 16
+                if p._fEtaY and y2 < p._fEtaY + fh then p._fEta = nil end
+                if p._fWhyY and y2 < p._fWhyY + fh then p._fWhy = nil end
+            end
+        end
     end
     -- 主鈕依這一輪的空間選全名或短字（HUD updateButtons 用上一輪的鈕寬選，換狀態時會卡在短字）；短字時全名放進 tooltip 開頭
-    local ab, room = p.actionButton, p._fCX + cw - x
-    local full, short = p._actionFull, p._actionShort
+    local room = p._fCX + cw - x
+    if room < 1 then room = 1 end
     if not p._fsdDone and full and short then
         local want = textW(UIFont.Small, full) + padX <= room and full or short
         if ab.title ~= want then
@@ -463,10 +493,10 @@ local function placeButtons(p, st)
     if aw > room then aw = room end
     rect(ab, x, y, aw, h)
     x = x + aw + gap
-    local home = not p._active and p._homeAvail == true and x + h <= p._fCX + cw
+    local hw = p.homeButton.image and h or width(p.homeButton)
+    local home = not p._active and p._homeAvail == true and x + hw <= p._fCX + cw
     p.homeButton:setVisible(home)
     if home then
-        local hw = p.homeButton.image and h or width(p.homeButton)
         rect(p.homeButton, x, y, hw, h)
         tint(p.homeButton, T.surface, p._homeSet and T.text or T.text3)
     end
@@ -588,9 +618,9 @@ function F.refresh(p, token, now)
     local x = p._fCX
     -- 說明列滑過：完整停止原因＋幾分鐘前／卡頓數據／降速明細
     local tip = p._lowFpsTip or p._stopTip or (p._slowCategory and p._speedTip) or nil
-    local showTip = why ~= nil and tip ~= nil
+    local showTip = p._fWhy ~= nil and tip ~= nil
     if showTip then
-        rect(p.statusTip, x, p._fWhyY, textW(UIFont.Small, why), fontH)
+        rect(p.statusTip, x, p._fWhyY, textW(UIFont.Small, p._fWhy), fontH)
         p.statusTip.tooltip = tip
     end
     p.statusTip:setVisible(showTip)
@@ -606,9 +636,9 @@ function F.refresh(p, token, now)
     rect(cap, x, p._fCapY, lw + vw + 4, fontH)
     cap.tooltip = p._speedTip
     cap:setVisible(true)
-    local tripTip = line and p._tripTip or nil
+    local tripTip = p._fEta and p._tripTip or nil
     if tripTip then
-        rect(p.etaTip, x, p._fEtaY, textW(UIFont.Small, line), fontH)
+        rect(p.etaTip, x, p._fEtaY, textW(UIFont.Small, p._fEta), fontH)
         p.etaTip.tooltip = tripTip
     end
     p.etaTip:setVisible(tripTip ~= nil)

@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1212a"
+Drive.REV = "1212b"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -1723,23 +1723,34 @@ end
 -- v6：draft／paused／waiting 的目前站還沒啟用，getNavTarget 本來就回 notarget
 -- （§6.6），不能因此誤報「沒有路線」——那三個狀態只要資格夠就是「可以開始行程」。
 -- 純查詢：不 start、不 claim、不啟用任何目標。
+-- 行程啟動／接續共用的「車已停穩」守門（continueItinerary 與 hudStartReason 單一真相來源；1212b F）。
+function TRIP.stopReason(vehicle)
+    if not vehicle or not vehicle:isStopped() then return TRIP.NOT_STOPPED end
+    return nil
+end
+
 function Drive.hudStartReason(playerNum)
     local playerObj = getSpecificPlayer(playerNum)
     if not playerObj then return KEY_NOT_DRIVER end
-    local reason = driveGate(playerObj, playerObj:getVehicle(), playerNum, "draw")
+    local vehicle = playerObj:getVehicle()
+    local reason = driveGate(playerObj, vehicle, playerNum, "draw")
     if reason then return reason end
     local api = navApi()
     if not api then return KEY_API end
     local trip = TRIP.api()
     if trip then
         local _, _, _, _, phase = trip.getNavLeg(playerNum)
-        if phase == "draft" or phase == "paused" or phase == "waiting" then return nil end
+        if phase == "draft" or phase == "paused" or phase == "waiting" then
+            return TRIP.stopReason(vehicle)
+        end
         if phase == "approach" then return TRIP.ROAD_END end
         if phase == "completed" then return TRIP.STATE end
-        -- navigating（與沒有行程的舊路徑）：照舊要求路線真的可用
     end
+    -- navigating 與單站：照舊要求路線真的可用
     local route = fetchRoute(api, playerNum)
     if not route then return KEY_ROUTE end
+    -- 有行程 API 時 Drive.start 一律走 continueItinerary，單站也要先停穩；路線原因先報（先設目的地再談停車）
+    if trip then return TRIP.stopReason(vehicle) end
     return nil
 end
 
@@ -2986,7 +2997,7 @@ local function startSession(playerObj, playerNum, stage, summon)
         unstickTravelM = 0, -- 短帶倒車的本次退距上限（0＝標準帶）
         blockS = 0,
         lastTx = tx, lastTy = ty,
-        targetGen = 1, routeGen = 1, pendingRouteWhy = nil,
+        targetGen = 1, targetSeq = 1, profileTargetSeq = 1, goalKey = "g:1", routeGen = 1, pendingRouteWhy = nil,
         gearCap = 0,        -- 檔位巡航上限快取（refreshPolicies 維護；>0 才生效）
         zombieSlow = true,  -- 政策×偏好合成快取：這位玩家要不要為殭屍減速
         corpseSlow = true,  -- 同上，地面屍體
@@ -3422,7 +3433,8 @@ function Drive.continueItinerary(playerNum)
     local vehicle = playerObj:getVehicle()
     local reason = driveGate(playerObj, vehicle, playerNum, nil)
     if reason then return false, reason end
-    if not vehicle:isStopped() then return false, TRIP.NOT_STOPPED end
+    reason = TRIP.stopReason(vehicle)
+    if reason then return false, reason end
     local now = getTimestampMs()
     TRIP.preps[playerNum] = { playerObj = playerObj, vehicle = vehicle, event = "start",
         auto = false, startedMs = now, nextMs = 0, deadlineMs = now + TRIP.PREP_MS }
@@ -19649,6 +19661,12 @@ TUNE.ETA_PRIOR_S = 60   -- 修正倍率的先驗權重（計畫秒數）
 TUNE.ETA_PRIOR_K = 1.15 -- 先驗倍率：上限附近推力遞減等剖面沒算到的部分，回測平均比計畫慢約 13%
 TUNE.ETA_K_MIN = 0.5
 TUNE.ETA_K_MAX = 4
+function Drive.sessionGoal(s)
+    if not s then return nil end
+    if s.legStopId ~= nil then return s.legStopId end
+    return s.goalKey
+end
+
 function Drive.etaTick(s, now)
     local last = s.etaWallMs
     s.etaWallMs = now
@@ -19662,7 +19680,7 @@ function Drive.etaTick(s, now)
     if now < (s.etaNextMs or 0) then return end
     s.etaNextMs = now + TUNE.ETA_STEP_MS
     local profile = s.profile
-    if not profile or profile.ready ~= true then return end
+    if not profile or profile.ready ~= true or s.profileTargetSeq ~= s.targetSeq then return end
     -- 有效上限＝沙盒／檔位／感知／車輛極速取小（伺服器速限只在重算時讀）
     local cap = s.maxSpeed
     local v = s.gearCap
@@ -19681,7 +19699,7 @@ function Drive.etaTick(s, now)
         s.etaProfile, s.etaEpoch, s.etaCapKmh = profile, profile.epoch, cap
         s.etaEnd = total and MDADFollower.planTimeAt(s.etaPlan, profile.length - MDADFollower.ARRIVE_M)
         s.etaBaseT = nil
-        if not s.etaEnd then s.etaSec, s.etaK, s.etaDistM = nil, nil, nil end
+        if not s.etaEnd then s.etaSec, s.etaK, s.etaDistM, s.etaTarget = nil, nil, nil, nil end
     end
     local sNow = s.fstate.projS
     if not s.etaEnd or not finite(sNow) then return end
@@ -19697,14 +19715,15 @@ function Drive.etaTick(s, now)
     if left < 0 then left = 0 end
     local dist = profile.length - sNow
     if dist < 0 then dist = 0 end
-    s.etaK, s.etaSec, s.etaDistM = k, left * k, dist
+    s.etaK, s.etaSec, s.etaDistM, s.etaTarget = k, left * k, dist, Drive.sessionGoal(s)
 end
 
--- HUD 預計剩餘欄：本趟估計還要幾秒（現實時間）與沿路線還剩幾公尺（滑鼠提示，1005j）；沒有 session 或還沒有估計＝nil。
+-- HUD 預計剩餘欄：本趟估計還要幾秒（現實時間）、沿路線還剩幾公尺（1005j）、樣本所屬目標識別、目前目標識別（1212b D）。
+-- 沒有 session 或還沒有估計＝nil（有 session 但剛換目標尚無新估計時，第 4 值仍回目前目標讓 HUD 立刻歸零進度條）。
 function Drive.etaSeconds(playerNum)
     local s = sessions[playerNum]
     if not s then return nil end
-    return s.etaSec, s.etaDistM
+    return s.etaSec, s.etaDistM, s.etaTarget, Drive.sessionGoal(s)
 end
 
 -- 同目標防抖的形狀比對（1023a）：扁平點列 a、b 點數相同，且第 2 點起每點 |dx|、|dy| 都 ≤0.01 才算同一條線。
@@ -20090,6 +20109,9 @@ local function onPlayerUpdate(player, viaTick)
         if targetChanged then
             local oldX, oldY = s.lastTx, s.lastTy
             s.targetGen = s.targetGen + 1
+            s.targetSeq = s.targetSeq + 1
+            s.goalKey = "g:" .. s.targetSeq
+            s.etaSec, s.etaDistM, s.etaEnd, s.etaTarget = nil, nil, nil, nil
             diagEvent(s, playerNum, "target", {
                 phase = "change", oldX = oldX, oldY = oldY,
                 x = tx, y = ty, why = "user", tg = s.targetGen,
@@ -20279,6 +20301,7 @@ local function onPlayerUpdate(player, viaTick)
             s.approachM = approachM -- 越野接線只在起步與倒車退到接線起點後接（見 Drive.approachRoute）
             s.approachWhy, s.approachHd, s.approachD = Drive.approachWhy, Drive.approachHd, Drive.approachD
             s.profile = profile
+            s.profileTargetSeq = s.targetSeq
             s.rejectedRoute = nil
             s.navVersion = api.navApiVersion
             Drive.invalidateCommandState(s, vehicle:getCurrentSpeedKmHour(), "HOLD")

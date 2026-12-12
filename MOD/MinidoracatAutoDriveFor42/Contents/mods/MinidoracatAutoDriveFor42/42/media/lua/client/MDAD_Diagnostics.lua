@@ -264,6 +264,8 @@ local EK = {
     "kra", "alat", "want", "vmin", "krr",
     -- 1209c compat phase=park（Driver Drive.parkBrake）：Trucksmith 駐車煞車抓著時的煞車力原讀數（採用值在 header brakingForce）
     "raw",
+    -- 1212b upload-drop（D.dropUploads）：關掉分享（optout）或沙盒（sandbox）作廢上傳時，丟掉的片段數（收集中的片段＋待送片段；why 共用上面的鍵）
+    "clips",
 }
 
 local function logOnce(msg)
@@ -2089,10 +2091,66 @@ local function dropUpload(pn)
     logOnce("diagnostics upload sink failed")
 end
 
--- 玩家中途退出分享（MDAD_Upload.tick 每秒重讀選項，1212a M6）：進行中的上傳 sink 直接作廢，不跑 finish（不排摘要與片段）。
+-- 玩家中途退出分享或沙盒關掉（1212a M6；1212b 同步 optOut 與紀錄）：進行中的上傳 sink 直接作廢，不跑 finish（不排摘要與片段）。
 -- 本機紀錄照舊；兩個都沒了，下一次 D.sample 回 false，Driver 收掉這趟的診斷。
-function D.dropUploads()
-    for pn = 0, 3 do uploads[pn] = nil end
+-- 選填參數（由 MDADUpload 傳入）：why（"optout"／"sandbox"；false＝非 MP 靜默清；nil 預設 "optout"）、
+-- qClips／qMsgs（pn→待送佇列裡被丟的片段數／訊息總數）、extraU（U.finish 入口剛從 uploads 移除的當趟 sink）。
+function D.dropUploads(...)
+    local why, qClips, qMsgs, extraU = ...
+    local capClips, hadSink = {}, {}
+    local totalClips, totalQueued, totalSinks = 0, 0, 0
+    for pn = 0, 3 do
+        local u = uploads[pn]
+        if u then
+            uploads[pn] = nil
+            u.active = false
+            if u.cap ~= nil then
+                capClips[pn] = 1
+                u.cap = nil
+            end
+            hadSink[pn] = true
+            totalSinks = totalSinks + 1
+        end
+    end
+    if type(extraU) == "table" then
+        extraU.active = false
+        local epn = extraU.pn
+        local hasCap = extraU.cap ~= nil
+        extraU.cap = nil
+        if type(epn) == "number" and epn >= 0 and epn <= 3 then
+            if hasCap then capClips[epn] = (capClips[epn] or 0) + 1 end
+            if not hadSink[epn] then
+                hadSink[epn] = true
+                totalSinks = totalSinks + 1
+            end
+        else
+            if hasCap then totalClips = totalClips + 1 end
+            totalSinks = totalSinks + 1
+        end
+    end
+    for pn = 0, 3 do
+        local qc = type(qClips) == "table" and qClips[pn] or 0
+        local qm = type(qMsgs) == "table" and qMsgs[pn] or 0
+        totalClips = totalClips + (capClips[pn] or 0) + qc
+        totalQueued = totalQueued + qm
+    end
+    if totalSinks == 0 and totalQueued == 0 then return end
+    if why == false then return end
+    local reason = type(why) == "string" and why or "optout"
+    print("[MinidoracatAutoDriveFor42] diagnostics upload dropped why=" .. reason
+        .. " clips=" .. tostring(totalClips) .. " queued=" .. tostring(totalQueued))
+    for pn = 0, 3 do
+        local qm = type(qMsgs) == "table" and qMsgs[pn] or 0
+        if hadSink[pn] or qm > 0 then
+            local c = (capClips[pn] or 0) + (type(qClips) == "table" and qClips[pn] or 0)
+            local s = sessions[pn]
+            if s and s.active then
+                pcall(function()
+                    MDADDiagnostics.event(pn, "upload-drop", { why = reason, clips = c })
+                end)
+            end
+        end
+    end
 end
 
 -- 事件交給兩個 sink（D.event 與 D.sample 的撞擊／瞬移事件共用）；呼叫端已確認至少一個 sink 在。

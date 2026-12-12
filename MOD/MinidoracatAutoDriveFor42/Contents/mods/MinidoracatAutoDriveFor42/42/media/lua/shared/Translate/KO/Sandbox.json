@@ -48,7 +48,7 @@
     "Sandbox_MinidoracatAutoDriveTrafficRelay": "먼 거리 교통 정보를 자율주행에 공유",
     "Sandbox_MinidoracatAutoDriveTrafficRelay_tooltip": "멀티플레이에서 플레이어는 약 64–88타일 안의 다른 차량만 받기 때문에, 빠르게 마주 달리는 두 차는 만나기 1–2초 전에야 서로를 봅니다. 활성화하면 서버가 자율주행 중인 각 플레이어에게 전방 300타일까지의 움직이는(운전 중인) 차량도 알려 주어, 자율주행이 미리 오른쪽으로 붙거나 감속할 수 있습니다. 최종 회피는 여전히 게임이 직접 동기화하는 차량 위치를 사용합니다.\n자율주행 중인 플레이어당 보통 2 KB/s 미만, 주변에 차량이 많으면 최대 약 5 KB/s이며, 주변에 차량이 없으면 아무것도 보내지 않습니다. 기본값은 활성화입니다.\n관리자가 적용을 누르는 즉시 반영됩니다.",
     "Sandbox_MinidoracatAutoDriveDebugOverlay": "디버그 오버레이(개발자용)",
-    "Sandbox_MinidoracatAutoDriveDebugOverlay_tooltip": "센서 진단 표시를 추가합니다: 빨간 원은 고정 장애물, 주황색은 가장 가까운 움직이는 차량, 녹색 점은 도로 가장자리입니다. 평소의 반투명 파란색/노란색 궤적은 MOD 설정이나 미니맵의 자율주행 항목에서 조절하며, 이 설정은 진단 표시만 제어합니다. 클라이언트 렌더링 부담이 약간 늘어나므로 평소에는 꺼 두세요. 관리자가 적용을 누르는 즉시 반영됩니다.",
+    "Sandbox_MinidoracatAutoDriveDebugOverlay_tooltip": "센서 진단 표시를 추가합니다: 빨간 원은 고정 장애물, 주황색은 가장 가까운 움직이는 차량, 녹색 점은 도로 가장자리입니다. 평소의 반투명 파란색/노란색 궤적은 MOD 설정이나 미니맵의 “자율주행: 표시와 외관” 항목에서 조절하며, 이 설정은 진단 표시만 제어합니다. 클라이언트 렌더링 부담이 약간 늘어나므로 평소에는 꺼 두세요. 관리자가 적용을 누르는 즉시 반영됩니다.",
     "Sandbox_MinidoracatAutoDriveDiagnosticsUpload": "이 서버에서 자율주행 진단 데이터 수집",
     "Sandbox_MinidoracatAutoDriveDiagnosticsUpload_tooltip": "활성화하면 플레이어의 게임이 최근 몇 초간의 자율주행 데이터를 메모리에 보관하다가 문제가 생겼을 때만(끼임, 충돌, 긴급 제동, 문제 후 제어권 반환) 짧은 클립을 서버로 보내며, 주행마다 작은 요약도 보냅니다.\n플레이어 디스크에는 아무것도 기록하지 않습니다. 파일은 서버의 Zomboid/Lua/MinidoracatAutoDrive/Uploads/ 아래 플레이어별 폴더에 저장되며, index.txt에 모든 클립이 나열됩니다.\n플레이어는 MOD 설정에서 참여를 거부할 수 있습니다. 기본값은 비활성화입니다.\n관리자가 적용을 누르는 즉시 반영됩니다(다음 자율주행 시작부터).",
     "Sandbox_MinidoracatAutoDriveDiagnosticsUploadMaxMB": "진단 저장 용량 상한(MB)",
