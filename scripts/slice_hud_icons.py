@@ -18,10 +18,11 @@ SHEET = os.path.join(REPO, "docs", "design", "hud-icons-sheet.png")
 OUT_DIR = os.path.join(REPO, "MOD", "MinidoracatAutoDriveFor42", "Contents", "mods",
                        "MinidoracatAutoDriveFor42", "42", "media", "ui", "MinidoracatAutoDrive")
 COLS, ROWS = 4, 3
-# 表上 12 格的順序（temp/codex-hud-icons-prompt.md）；None＝備用格不出貨
+# 表上 12 格的順序（temp/codex-hud-icons-prompt.md）；None＝備用格不出貨。
+# 骷髏格不出貨（2026-12-12：屍體改用躺平人形 hud_corpse.png，由 scripts/dash/icons.py 畫）
 NAMES = ["chevron_left", "chevron_right", "chevron_up", "chevron_down",
          "palette", "speaker_on", "speaker_off", "detour",
-         "zombie", "skull", None, "gauge"]
+         "zombie", None, None, "gauge"]
 GLYPH_FILL = 0.82  # 圖示佔 32 格的比例（留 3px 呼吸邊，按鈕 16px 顯示時不糊邊）
 
 

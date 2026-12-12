@@ -2,15 +2,17 @@
 coordinates on a 24-unit grid (Material Symbols Outlined proportions, 2-unit
 stroke), supersampled 8x then box-downsampled. Tinted in-game.
 
-  python scripts/dash/icons.py               write all 40px PNGs into the MOD
+  python scripts/dash/icons.py               write all 40px PNGs (and the 32px HUD
+                                             glyphs in HUD_ICONS) into the MOD
   python scripts/dash/icons.py --sheet PNG   preview sheet (20/27/40 px, tinted)
   python scripts/dash/icons.py --check       verify the MOD folder
 """
+import functools
 import math
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = ROOT / "MOD/MinidoracatAutoDriveFor42/Contents/mods/MinidoracatAutoDriveFor42/42/media/ui/MinidoracatAutoDrive/dash"
@@ -28,6 +30,12 @@ ICONS = (
 )
 # Full-bleed glyphs (shrunk to 8-12 px in game): no Material padding, no auto-centering.
 FULL = {"badge_warn", "badge_err", "st_dot", "st_ring", "st_tri", "st_sq"}
+# Old-HUD buttons (MDAD_HUD.lua icon()): solid heavy glyphs like docs/design/hud-icons-sheet.png,
+# written as ../hud_<name>.png at 32 px with the same 0.82 fill as scripts/slice_hud_icons.py.
+HUD_ICONS = ("corpse", "move")
+HUD_DIR = OUT_DIR.parent
+HUD_PX, HUD_FILL = 32, 0.82
+SHEET = ROOT / "docs/design/hud-icons-sheet.png"
 
 
 def arc(c, r, a0, a1, n=None):
@@ -222,18 +230,43 @@ def i_fuel_r(p):
     p.line([(16.8, 12), (7.2, 6.3), (7.2, 17.7)], 0.8, closed=True)
 
 
+@functools.lru_cache(maxsize=None)
+def _sheet_zombie():
+    """Side-face glyph from the old HUD sheet (cell 9 = col 0, row 2 of 4x3 x 512 px)."""
+    cell = ImageOps.grayscale(Image.open(SHEET).convert("RGB").crop((0, 1024, 512, 1536)))
+    cell = cell.point(lambda v: 0 if v < 24 else v)
+    return cell.crop(cell.getbbox())
+
+
 def i_zombie(p):
-    top = arc((12, 10.5), 7.5, 160, 380)
-    p.line(top + [(17, 16), (16, 16), (16, 20.5), (8, 20.5), (8, 16), (7, 16)], closed=True)
-    p.dot((9, 11.2), 2.1)
-    p.dot((15, 11.2), 2.1)
-    p.line([(12, 17), (12, 20.5)], 1.6)
+    # Same side face as the old HUD's hud_zombie.png, so both themes read zombie = face, corpse = lying figure.
+    m = _sheet_zombie()
+    h = round(19 * p.k)
+    w = round(m.width * h / m.height)
+    p.img.paste(m.resize((w, h), Image.LANCZOS), (round(12 * p.k - w / 2), round(12 * p.k - h / 2)))
 
 
 def i_corpse(p):
     p.ring((6, 10.5), 2.6)
     p.rrect(11, 8.2, 20.5, 13, 1.2)
     p.line([(3, 17), (21, 17)])
+
+
+def h_corpse(p):
+    """i_corpse's layout, solid and heavier to sit next to the sheet glyphs."""
+    p.dot((6, 10.5), 3.4)
+    p.box(10.2, 7.4, 21.3, 13.8, 1.8)
+    p.line([(3, 17.6), (21, 17.6)], 3)
+
+
+def h_move(p):
+    """Four-way arrows (FSD card position button)."""
+    a, w = 3.2, 2.8
+    p.line([(12, 3), (12, 21)], w)
+    p.line([(3, 12), (21, 12)], w)
+    for tip, d in (((12, 3), (0, 1)), ((12, 21), (0, -1)), ((3, 12), (1, 0)), ((21, 12), (-1, 0))):
+        bx, by = tip[0] + d[0] * a, tip[1] + d[1] * a
+        p.line([(bx - d[1] * a, by - d[0] * a), tip, (bx + d[1] * a, by + d[0] * a)], w)
 
 
 def i_detour(p):
@@ -378,22 +411,39 @@ def render(name, size):
     return Image.merge("RGBA", (white, white, white, a))
 
 
+def render_hud(name):
+    """h_<name> fitted (bbox, square) into HUD_FILL of HUD_PX, centred, white RGBA."""
+    pen = Pen(HUD_PX * SS)
+    globals()["h_" + name](pen)
+    m = pen.img.crop(pen.img.getbbox())
+    side = max(m.size)
+    sq = Image.new("L", (side, side), 0)
+    sq.paste(m, ((side - m.width) // 2, (side - m.height) // 2))
+    g = round(HUD_PX * HUD_FILL)
+    a = Image.new("L", (HUD_PX, HUD_PX), 0)
+    a.paste(sq.resize((g, g), Image.BOX), ((HUD_PX - g) // 2, (HUD_PX - g) // 2))
+    white = Image.new("L", a.size, 255)
+    return Image.merge("RGBA", (white, white, white, a))
+
+
 def write_all():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     for n in ICONS:
         render(n, SIZE).save(OUT_DIR / f"i_{n}.png")
-    print(f"wrote {len(ICONS)} icons to {OUT_DIR}")
+    for n in HUD_ICONS:
+        render_hud(n).save(HUD_DIR / f"hud_{n}.png")
+    print(f"wrote {len(ICONS)} icons to {OUT_DIR}, {len(HUD_ICONS)} to {HUD_DIR}")
 
 
 def check():
     fails = []
-    for n in ICONS:
-        f = OUT_DIR / f"i_{n}.png"
+    for f, size in ([(OUT_DIR / f"i_{n}.png", SIZE) for n in ICONS]
+                    + [(HUD_DIR / f"hud_{n}.png", HUD_PX) for n in HUD_ICONS]):
         if not f.exists():
             fails.append(f"missing {f.name}")
             continue
         im = Image.open(f)
-        if im.size != (SIZE, SIZE):
+        if im.size != (size, size):
             fails.append(f"{f.name} size {im.size}")
         if im.mode != "RGBA":
             fails.append(f"{f.name} mode {im.mode}")
@@ -407,7 +457,7 @@ def check():
         print("FAIL", msg)
     if fails:
         sys.exit(1)
-    print("icons ok", len(ICONS))
+    print("icons ok", len(ICONS) + len(HUD_ICONS))
 
 
 def tint(im, rgb):
