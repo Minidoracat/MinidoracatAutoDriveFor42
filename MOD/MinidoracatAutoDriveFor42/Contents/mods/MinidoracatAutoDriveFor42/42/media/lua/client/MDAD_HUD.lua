@@ -548,7 +548,7 @@ local function setTelemetryEnabled(value)
 end
 
 -- 分享診斷給伺服器（2026-09-24）：只在伺服器沙盒 DiagnosticsUpload 開啟時有作用；
--- 預設參與，玩家可退出。MDAD_Upload.enabled 每次自駕啟動讀一次。
+-- 預設參與，玩家可退出。MDAD_Upload 每秒重讀一次（1212a）：中途關掉，1 秒內清掉待送並停止收集，不補送這一趟。
 local function shareDiagnostics()
     return optionBool("ShareDiagnostics", true)
 end
@@ -1665,8 +1665,16 @@ function MDADHUDPanel:layoutWings(scale, m)
             return self:layoutWings(scale, measure(self, scale))
         end
     end
+    -- 左右翼各貼儀表一側，兩側空間要各自夠：只比總寬時，1024 寬畫面的左翼被 reposition 夾在螢幕左緣、
+    -- 主鈕壓進儀表底下點不到（1212a 實機 mdad-uiux-h2r2-wings）。儀表位置缺時照 reposition 置中算。
+    local sl, sw = getPlayerScreenLeft(self.playerNum), getPlayerScreenWidth(self.playerNum)
+    if type(sl) ~= "number" then sl = 0 end
+    if type(sw) ~= "number" then sw = maxW + 16 end
+    local ax = dashX or (sl + math.floor((sw - dashW) / 2))
+    local spaceL, spaceR = ax - sl, sl + sw - ax - dashW
     self._wingsFallback = ctrlH * wingRows + gap * (wingRows - 1) > wingH
         or leftOpenW + dashW + rightFoldW > maxW
+        or leftOpenW > spaceL or rightFoldW > spaceR
     if self._wingsFallback then
         -- 退回金屬只提示一次（1212 M14）；側翼排成功才清掉，下次再退回才會再提示
         if not HUD.wingsNoted[self.playerNum] then
@@ -1688,7 +1696,7 @@ function MDADHUDPanel:layoutWings(scale, m)
     local function totalW()
         return (foldL and leftFoldW or leftOpenW) + dashW + (foldR and rightFoldW or rightOpenW)
     end
-    if totalW() > maxW then foldR = true end
+    if totalW() > maxW or rightOpenW > spaceR then foldR = true end
     if totalW() > maxW then foldL = true end
     -- 小地圖壓到展開右翼的範圍（例：原版小地圖在右下角）：右翼收起（版面層強制，不動 modData），
     -- chevron 改說明原因、點了不切換。只有原本會展開的右翼才算被擋：玩家自己收起或寬度不夠而摺起時，

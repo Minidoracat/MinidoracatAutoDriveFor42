@@ -494,15 +494,20 @@ function getPlayerScreenLeft(playerNum) return playerNum == 1 and viewportWidth 
 function getPlayerScreenTop() return 0 end
 function getPlayerScreenWidth() return viewportWidth end
 function getPlayerScreenHeight() return 1080 end
-local function newDashboard()
-    local dash = {
-        width = 512, height = 110, x = 704, y = 970, visible = true, inManager = true,
+-- 原版儀表在玩家畫面水平置中（1920 寬＝704、2560 寬＝1024；分割畫面第二位玩家在他自己那半邊）。
+-- x 沒明確賦值時跟著 viewportWidth 算；情境要釘位置就直接賦值，還原用 dash.x = nil。
+local function newDashboard(pn)
+    local dash = setmetatable({
+        width = 512, height = 110, y = 970, visible = true, inManager = true,
         vehicle = true, children = {},
         backgroundTex = {
             getWidth = function() return 512 end,
             getHeight = function() return 110 end,
         },
-    }
+    }, { __index = function(self, key)
+        if key ~= "x" then return nil end
+        return getPlayerScreenLeft(pn) + math.floor((getPlayerScreenWidth(pn) - rawget(self, "width")) / 2)
+    end })
     function dash:getWidth() return self.width end
     function dash:getHeight() return self.height end
     function dash:getX() return self.x end
@@ -522,7 +527,7 @@ local function newDashboard()
     end
     return dash
 end
-local dashboards = { [0] = newDashboard(), [1] = newDashboard() }
+local dashboards = { [0] = newDashboard(0), [1] = newDashboard(1) }
 function getPlayerVehicleDashboard(playerNum) return dashboards[playerNum] end
 -- 原版 getPlayerMiniMap（ISPlayerData.lua）；預設沒有小地圖，側掛避開小地圖的情境自己放。
 TestMiniMaps = {}
@@ -897,6 +902,9 @@ check(panel._headerH > 0 and panel.themeButton.y < panel._headerH
     and panel.height > 78,
     "family theme: header strip holds status/speed plus controls; cruise and action move below")
 checkAutoPill("family")
+-- 側翼段用 2560 寬：假字型讓翼寬膨脹（文字模式右翼 policyW 119×5＋電量 126＝757），1920 時儀表右側只有 704，
+-- 會被逐側空間判定摺起；實機 1920 左翼約 357、右翼約 297，兩側都放得下。離開側掛前換回 1920。
+viewportWidth = 2560
 click(panel.themeButton)
 check(panel._style == 4
     and optionSets.MinidoracatAutoDrive:getOption("HUDTheme"):getValue() == 4,
@@ -1055,6 +1063,7 @@ do
     panel:refresh(nowMs)
     openAndMine("wings theme: no minimap leaves the unfolded right wing as before")
 end
+viewportWidth = 1920
 click(panel.themeButton)
 check(panel._style == 1, "style button cycles wings → metal")
 check(not panel.wingButton.visible, "leaving the wings theme hides the left-wing chevron (2026-09-02 實機截圖回歸)")
@@ -1092,7 +1101,9 @@ check(panel.visible, "dashboard UIManager restore immediately recovers HUD")
 do
     local theme = optionSets.MinidoracatAutoDrive:getOption("HUDTheme")
     local dash = dashboards[0]
-    local ts = { x = 684, y = 968, w = 552, h = 112, visible = true }
+    -- 2560 寬（理由同上面側翼段），Tesla 儀表照實機置中：(2560 - 552) / 2
+    viewportWidth = 2560
+    local ts = { x = 1004, y = 968, w = 552, h = 112, visible = true }
     MinidoracatTeslaAPI = { hudRect = function()
         if ts.err then error("tesla boom") end
         return ts.x, ts.y, ts.w, ts.h, ts.visible
@@ -1111,7 +1122,7 @@ do
                 and panel._wingRightX == panel._wingLeftW + ts.w, label)
         else
             check(panel.visible and panel.y + panel.height == ts.y
-                and panel.x == math.floor((1920 - panel.width) / 2), label)
+                and panel.x == math.floor((viewportWidth - panel.width) / 2), label)
         end
     end
     -- 進來時是側掛：先驗 update 自己就換回原版幾何（不靠 setTheme 的 applyLayout），再逐主題驗。
@@ -1179,6 +1190,7 @@ do
     tick()
     vanilla("(tesla) without the API the HUD docks to the vanilla dashboard as before")
     panel.applyLayout = nil
+    viewportWidth = 1920
     theme:setValue(1)
     panel:applyLayout()
     tick()
@@ -2695,6 +2707,32 @@ do
     check(G({ bat = "warn", lamp = "bad" }) == "bad" and G({ bat = "bad", lamp = "on" }) == "bad"
         and G({ bat = "warn", lamp = "on" }) == "warn" and G({ bat = "ok", lamp = "off", door = "off" }) == nil,
         "(dash-e-more) closed-drawer More badge: headlight fault or dead battery = fault, low battery = warn, doors ignored")
+    -- (dash-route-bar) E 款航線進度（1212a M10）：分母是這一站看過的最大剩餘距離，1000→500→0 公尺＝0／0.5／1；
+    -- 估計暫時缺值（重算剖面那幾輪）保留上一輪；換站從 0 重來、停止清掉。
+    do
+        local savedActive, savedEta, savedDist = state.active, state.eta, state.etaDist
+        state.active, state.eta = true, 120
+        local seen = {}
+        for i, d in ipairs({ 1000, 500, 0, -1 }) do
+            state.etaDist = d >= 0 and d or nil
+            tick()
+            seen[i] = panel._dRoute
+        end
+        panel._dRouteStop = "previous stop"
+        state.etaDist = 800
+        tick()
+        local nextStop = panel._dRoute
+        state.active = false
+        tick()
+        check(seen[1] == 0 and seen[2] == 0.5 and seen[3] == 1 and seen[4] == 1 and nextStop == 0
+            and panel._dRoute == nil,
+            "(dash-route-bar) E's route bar goes 0/0.5/1 over 1000/500/0 m, holds through a missing estimate, "
+                .. "restarts at the next stop and clears when stopped (got " .. tostring(seen[1]) .. ","
+                .. tostring(seen[2]) .. "," .. tostring(seen[3]) .. "," .. tostring(seen[4]) .. ","
+                .. tostring(nextStop) .. "," .. tostring(panel._dRoute) .. ")")
+        state.active, state.eta, state.etaDist = savedActive, savedEta, savedDist
+        tick()
+    end
     useTheme(5)
 
     -- Tesla 儀表顯示中：新儀表讓位給 FSD 卡片路徑，原版儀表不被設回可見
@@ -4341,7 +4379,7 @@ check(panel.added and panel.width > compactWidth,
 -- OnCreatePlayer 會重建所有 dashboard；即使只收到 resolution/apply，
 -- HUD 也必須拋掉舊實例、重掛按鈕並用新 dashboard Y 定位。
 local oldDashboard = dashboards[0]
-local replacementDashboard = newDashboard()
+local replacementDashboard = newDashboard(0)
 replacementDashboard.y = 940
 dashboards[0] = replacementDashboard
 fire(Events.OnResolutionChange)
@@ -4405,7 +4443,7 @@ state.startReason = "UI_MinidoracatAutoDrive_NavApiMissing"
 options:getOption("HUDLayout"):setValue(1)
 options:getOption("HUDScale"):setValue(3)
 local preSplitDashboard0 = dashboards[0]
-dashboards[0], dashboards[1] = newDashboard(), newDashboard()
+dashboards[0], dashboards[1] = newDashboard(0), newDashboard(1)
 dashboards[0].y, dashboards[1].y = 930, 930
 fire(Events.OnCreatePlayer, 1, player2)
 local panel2 = MDAD.HUD.ensure(1)
@@ -5129,6 +5167,8 @@ do
                 and a.x < b.x + b.width and b.x < a.x + a.width
                 and a.y < b.y + b.height and b.y < a.y + a.height), label)
     end
+    -- 2560 寬：假字型的右翼比 1920 儀表右側寬，側掛會被逐側空間判定摺右翼、藏起續行藥丸（實機 1920 放得下）
+    viewportWidth = 2560
     for _, layoutMode in ipairs({ 1, 2 }) do
         options:getOption("HUDLayout"):setValue(layoutMode)
         for theme = 1, 4 do
@@ -5157,6 +5197,7 @@ do
             noOverlap(panel.contButton, panel.gearButtons[4], label .. ": clear of the gear row")
         end
     end
+    viewportWidth = 1920
     options:getOption("HUDTheme"):setValue(1)
     options:getOption("HUDLayout"):setValue(1)
     options:apply()
@@ -5719,6 +5760,8 @@ do
 
     -- 側翼縮小字（1109b，使用者選 A）：三列排不進可見儀表高時，側翼的 Small 字縮到剛好排得下（列高＝字高＋6），
     -- 不退回金屬。4x（38px）在本 fixture 的 103px 可見帶縮成 25px。
+    -- 4000 寬：假字型 38px 的左翼約 1118，比 1920／2560 置中儀表的左側（704／1024）寬，會被逐側空間判定退回金屬。
+    viewportWidth = 4000
     useFontProfile(38, 45)
     themeOption:setValue(4)
     iconPanel:applyLayout()
@@ -5736,7 +5779,7 @@ do
     iconPanel:applyLayout()
     iconPanel:applyLayout()
     local onceN = #toasts
-    viewportWidth = 2560
+    viewportWidth = 4000
     iconPanel:applyLayout()
     viewportWidth = 900
     iconPanel:applyLayout()
@@ -5834,6 +5877,8 @@ do
     -- 分割畫面：每個面板各自一份縮放。P2 的儀表夠高（不縮），排完它 P1 照舊縮、畫字照舊用 P1 的倍率
     local oldDash1H = dashboards[1].height
     setDashH(dashboards[1], 200)
+    -- P2 不縮字＝38px 左翼約 1118，要 4000 寬的半邊畫面才放得下（P1 已排好，不重排）
+    viewportWidth = 4000
     local p2 = MDAD.HUD.Panel:new(1)
     p2:initialise(); p2:instantiate()
     p2:applyLayout()
@@ -5844,6 +5889,7 @@ do
         and iconPanel.zoomDraws and iconPanel.zoomDraws[1].zoom == z and p2.zoomDraws == nil,
         "(wings-zoom-split) a second player's tall dashboard keeps full-size text without unshrinking player 1")
     setDashH(dashboards[1], oldDash1H)
+    viewportWidth = 2560
     -- (wings-fallback) 縮小字之後只剩兩種會退回金屬，樣式鈕 tooltip 說明原因：
     -- 畫面太窄（寬度），或儀表矮到縮到遊戲最小字 16px 也排不下三列（例：別的 MOD 的矮儀表）。
     -- 儀表高 71（可見 64）：縮放「小」時 13px 字就排得下三列，最小 16px 的下限讓它退回而不是縮到看不清。
@@ -5868,6 +5914,32 @@ do
     check(not fallbackTip(iconPanel), "(wings-fallback) choosing metal after a wings fallback drops the fallback note")
     scaleOption:setValue(oldScale)
     viewportWidth = 1920
+    -- (wings-side-space) 儀表置中、左右翼各貼一側：兩側空間要各自夠（1212a，1024×768 實機左翼被夾在螢幕左緣、
+    -- 主鈕壓進儀表底下）。總寬有餘但左側差 20px＝退回金屬；左側夠、右側放不下展開的右翼＝摺右翼，不出畫面。
+    do
+        local dash0, oldX = dashboards[0], rawget(dashboards[0], "x")
+        themeOption:setValue(4)
+        viewportWidth = 2560
+        iconPanel:applyLayout()
+        local openL, openR = iconPanel._wingLeftW, iconPanel._wingRightW
+        local wingsFirst = iconPanel._style == 4 and not iconPanel._wingLFolded and not iconPanel._wingRFolded
+        viewportWidth = openL + dash0.width + openR + 100
+        dash0.x = openL - 20
+        iconPanel:applyLayout()
+        local leftShort = iconPanel._style == 1 and iconPanel.y + iconPanel.height == dash0.y + 7
+        dash0.x = openL + 120
+        iconPanel:applyLayout()
+        check(wingsFirst and leftShort and iconPanel._style == 4 and iconPanel._wingRFolded == true
+            and not iconPanel._wingLFolded and iconPanel.x + iconPanel._wingLeftW == dash0.x
+            and iconPanel.x + iconPanel.width <= viewportWidth,
+            "(wings-side-space) a left side 20px short of the open left wing falls back to metal; a right side too "
+                .. "narrow for the open right wing folds it; the panel stays on screen (x " .. iconPanel.x
+                .. ", w " .. iconPanel.width .. ", screen " .. viewportWidth .. ")")
+        dash0.x = oldX
+        viewportWidth = 1920
+        themeOption:setValue(1)
+        iconPanel:applyLayout()
+    end
 
     -- 英文完整主鈕比窄版剩餘空間長；原版 ISButton 不會自動裁切標題。
     local oldContinue, oldCancel = texts.UI_MinidoracatAutoDrive_HUDTripContinue,

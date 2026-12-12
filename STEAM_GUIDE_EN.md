@@ -16,7 +16,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3792675881
 [/olist]
 {{img:01-autodrive-hud-voice.jpg}}
 [list]
-[*] [b]Personal settings[/b]: the "Minidoracat Autodrive" page in ESC → Options → Mods, or MiniMap gear → Autodrive (HUD theme including the seven new dashboards, layout, scale and voice volume too); the new dashboards' colors are on the ESC page or in the picker opened by the HUD's "Style" button. In a Tesla Collection car, "FSD card opacity (Tesla)" makes the FSD card above the dashboard 80% or 60% opaque so it hides less of the road.
+[*] [b]Personal settings[/b]: the "Minidoracat Autodrive" page in ESC → Options → Mods (four groups: Driving, Voice & pauses, Display, Diagnostics), or the four matching "Autodrive:" categories under the MiniMap gear. HUD theme (including the seven new dashboards), layout and scale are under Display, voice volume under Voice & pauses; the new dashboards' colors are on the ESC page or in the picker opened by the HUD's "Style" button. In a Tesla Collection car, "FSD card opacity (Tesla)" makes the FSD card above the dashboard 80% or 60% opaque so it hides less of the road.
 [*] [b]Server rules[/b]: sandbox options.
 [/list]
 === 🧰 Devices and recipes
@@ -201,7 +201,7 @@ Plus a screwdriver.
 [*] [b]30 / 50 / 70 km/h[/b]: drive comfortably.
 [*] [b]MAX[/b]: corners and dodges faster with later lift-off, capped by vehicle and sandbox limits.
 [*] [b]Safety[/b]: safety checks are unchanged.
-[*] [b]Units[/b]: for mph and miles, set "Speed and distance units" to Imperial in the ESC mod options or the MiniMap gear's Autodrive category. The gear buttons then read 19 / 31 / 43; only the display changes, not the driving speed.
+[*] [b]Units[/b]: for mph and miles, set "Speed and distance units" to Imperial in the ESC mod options or the MiniMap gear's "Autodrive: Display" category. The gear buttons then read 19 / 31 / 43; only the display changes, not the driving speed.
 [/list]
 [h3]Take over anytime[/h3]
 [list]
@@ -319,7 +319,7 @@ Animals selected by neither are ignored.
 [/list]
 === ⚙️ Settings, power & fuel, server diagnostics
 [h3]Settings screens[/h3]
-The "Autodrive" category in MiniMap's Map Display Settings:
+Autodrive's categories in MiniMap's Map Display Settings ("Autodrive: Driving", "Voice & pauses", "Display", "Diagnostics"):
 {{img:04-minimap-autodrive-settings.jpg}}
 The "Minidoracat AutoDrive" sandbox page:
 {{img:03-autodrive-sandbox-settings-en.jpg}}
@@ -433,7 +433,7 @@ Separate 0–500% power and extra-fuel settings for GPS and autodrive (default 5
 [/list]
 [h3]Telemetry[/h3]
 [olist]
-[*] On the "Minidoracat Autodrive" page in ESC → Options → Mods (or MiniMap gear → Autodrive), enable "Export autodrive diagnostic log" (off by default; applies from the next drive)
+[*] On the "Minidoracat Autodrive" page in ESC → Options → Mods (or MiniMap gear → "Autodrive: Diagnostics"), enable "Export autodrive diagnostic log" (off by default; applies from the next drive)
 [*] Reproduce the problem
 [*] Press "Export diagnostics (one file)" on the same page: the file path is copied to your clipboard. Attach that .txt only; don't paste the path (it shows your PC account name)
 [/olist]
