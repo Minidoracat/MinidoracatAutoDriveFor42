@@ -1229,6 +1229,11 @@ do
     local T = MDADFSD.COLORS
     local function tick() nowMs = nowMs + 300; panel:update() end
     local function same(c, want) return c and c.r == want.r and c.g == want.g and c.b == want.b end
+    -- 大字狀態走 javaObject:DrawText（縮放）：記最後一筆、不配置（下面 500 次 prerender 量 0 KB），段尾還原
+    local bigDraw, savedJDraw = {}, panel.javaObject.DrawText
+    panel.javaObject.DrawText = function(_, font, s, x, y, z)
+        bigDraw.font, bigDraw.s, bigDraw.x, bigDraw.y, bigDraw.z = font, s, x, y, z
+    end
 
     dash.visible = false
     state.active, state.token, state.stopKey, state.stopAgoMs = true, "follow", nil, nil
@@ -1241,7 +1246,7 @@ do
     check(not panel.themeButton:isVisible() and not panel.volumeSlider:isVisible() and not panel.cycleButton:isVisible()
         and not panel.wingButton:isVisible(), "(fsd) theme, volume slider, gear cycle and wing chevron are not on the card")
     local kids = { panel.zombieButton, panel.corpseButton, panel.autoButton, panel.animalButton, panel.speedButton,
-        panel.voiceButton, panel.collapseButton, panel.actionButton, panel.capTip }
+        panel.voiceButton, panel.collapseButton, panel.actionButton, panel.capTip, panel.posButton }
     for i = 1, 4 do kids[#kids + 1] = panel.gearButtons[i] end
     local inside, overlap, allVisible = true, nil, true
     for i = 1, #kids do
@@ -1256,8 +1261,15 @@ do
         end
     end
     check(allVisible and inside and overlap == nil,
-        "(fsd) 4 driving styles, 5 policy keys, voice, collapse, main button and cap sit inside the card without overlap ("
-            .. tostring(overlap) .. ")")
+        "(fsd) 4 driving styles, 5 policy keys, voice, collapse, main button, cap and position key sit inside the card"
+            .. " without overlap (" .. tostring(overlap) .. ")")
+    -- 1212：巡航上限是底列一行（底邊貼場景底），位置鈕在同一行右端；場景占卡片一半
+    local cap, pb = panel.capTip, panel.posButton
+    check(cap.y + cap.height == panel._fSY + panel._fSH and cap.x == panel._fCX and pb.y == cap.y
+        and pb.x + pb.width == panel._fCX + panel._fCW and cap.x + cap.width <= pb.x
+        and cap.y >= panel.actionButton.y + panel.actionButton.height and panel._fSW == 253,
+        "(fsd-cap-bottom) cruise limit is one line on the bottom row with the position key at its right end ("
+            .. cap.x .. "," .. cap.y .. " " .. cap.width .. "x" .. cap.height .. " / pos " .. pb.x .. "," .. pb.y .. ")")
     check(panel._fState == "engaged" and same(panel._fChipC, T.accent) and panel._fChip == "FOLLOW"
         and same(panel._fCapC, T.accent) and same(panel._fPathC, T.accentFill),
         "(fsd-engaged) engaged: blue chip, blue cap, blue path (green is left for charging)")
@@ -1294,8 +1306,9 @@ do
         tick()
         nowMs = nowMs + 2100
         tick()
-        check(panel._fUnit == "km/h CRUISE LIMIT" and string.find(tostring(panel._fEta), "3.0 km", 1, true) ~= nil,
-            "(fsd-units) metric: km/h cap label and kilometres left (" .. tostring(panel._fUnit) .. " / " .. tostring(panel._fEta) .. ")")
+        check(panel._fCapV == "70 km/h" and panel.capTip.valueText == "70 km/h" and panel.capTip.labelText == "CRUISE LIMIT"
+            and string.find(tostring(panel._fEta), "3.0 km", 1, true) ~= nil,
+            "(fsd-units) metric: km/h cap and kilometres left (" .. tostring(panel._fCapV) .. " / " .. tostring(panel._fEta) .. ")")
         checkEq(panel._fWhy, "CORNER>18 km/h", "(fsd-units-slow) metric: slowing to the target in km/h")
         check(MDADFSD.distText(994) == "990 m" and MDADFSD.distText(152, true) == "500 ft"
             and MDADFSD.distText(153, true) == "0.1 mi" and MDADFSD.distText(nil, true) == nil,
@@ -1303,9 +1316,9 @@ do
         opts:getOption("Units"):setValue(2)
         opts:apply()
         tick()
-        check(panel._fUnit == "mph CRUISE LIMIT" and string.find(tostring(panel._fEta), "1.9 mi", 1, true) ~= nil
+        check(panel._fCapV == "43 mph" and string.find(tostring(panel._fEta), "1.9 mi", 1, true) ~= nil
             and panel._capText == "43",
-            "(fsd-units) imperial: mph cap label, 70 km/h shown as 43, miles left (" .. tostring(panel._fUnit) .. " / "
+            "(fsd-units) imperial: mph cap, 70 km/h shown as 43, miles left (" .. tostring(panel._fCapV) .. " / "
                 .. tostring(panel._fEta) .. " / " .. tostring(panel._capText) .. ")")
         checkEq(panel._fWhy, "CORNER>11 mph", "(fsd-units-slow) imperial: slowing to the target in mph")
         opts:getOption("Units"):setValue(1)
@@ -1317,8 +1330,8 @@ do
         tick()
         nowMs = nowMs + 1100 -- 降速短原因要恢復滿 1 秒才換回
         tick()
-        check(panel._fUnit == "km/h CRUISE LIMIT" and panel._fState == "engaged",
-            "(fsd-units) back to metric restores km/h (" .. tostring(panel._fUnit) .. " / " .. tostring(panel._fState) .. ")")
+        check(panel._fCapV == panel._capText .. " km/h" and panel._fState == "engaged",
+            "(fsd-units) back to metric restores km/h (" .. tostring(panel._fCapV) .. " / " .. tostring(panel._fState) .. ")")
     end
     local snap = MDADScene.get(0, nowMs)
     check(snap and snap.version == 1 and snap.pathN == 2 and snap.pathX[1] == 0 and snap.pathY[1] == 2
@@ -1341,6 +1354,19 @@ do
     local energy = false
     for i = 1, #drawn do if tostring(drawn[i]):find("BAT", 1, true) then energy = true end end
     check(not energy, "(fsd-energy) the battery-shown-as-fuel line is not drawn on the card")
+    check(bigDraw.s == panel._fChip and bigDraw.z == panel._fBigZ and bigDraw.font == panel._fBigF
+        and bigDraw.x == panel._fCX + panel._fDotS + 6,
+        "(fsd-big-status) the state word is drawn scaled through javaObject:DrawText (" .. tostring(bigDraw.s) .. ")")
+    -- 假字型 Large 高＝Small 高：一要縮就低於 Small 字高，改 Small 字型照寬縮（不截字）
+    texts.UI_MinidoracatAutoDrive_HUDStatusFollow = string.rep("W", 40)
+    tick()
+    local bigRoom = panel._fCW - panel._fDotS - 6
+    check(panel._fChip == texts.UI_MinidoracatAutoDrive_HUDStatusFollow and panel._fBigF == UIFont.Small
+        and math.abs(panel._fBigZ * 280 - bigRoom) < 0.01,
+        "(fsd-big-status-fit) a word too long even at Small height switches to the Small font and scales to the column ("
+            .. tostring(panel._fBigF) .. " z=" .. tostring(panel._fBigZ) .. ")")
+    texts.UI_MinidoracatAutoDrive_HUDStatusFollow = "FOLLOW"
+    tick()
     check(panel.polys == 12 and panel.stencil == 0, "(fsd) scene = road 1 + curbs 2 + path 1 + car 5 (4 sides + top) + ego 3"
         .. " polygons inside a balanced stencil (" .. panel.polys .. ")")
     -- 2026-10-25 使用者裁定：停著的車對路面與場景底色 ≥3:1（WCAG 相對亮度）
@@ -1391,16 +1417,24 @@ do
     check(scans == 1, "(fsd-passive) manual driving: the expanded card scans passively (" .. scans .. ")")
     state.stopKey, state.stopAgoMs = nil, nil
     arriveMs = 1000
+    panel._tripLabel = "DINER" -- 行程站名（readItinerary 只在行程變了才重寫，這裡直接給）
     tick()
     check(panel._fState == "arrived" and same(panel._fChipC, T.ok) and panel._fsdDone
         and panel.actionButton.title == "UI_MinidoracatAutoDrive_FsdDone",
         "(fsd-arrived) arrived: green chip with trip time, main button finishes")
+    check(panel._fEta == nil and not panel.etaTip:isVisible(),
+        "(fsd-arrived-no-dup) arrived: the station name is not repeated on the ETA line (" .. tostring(panel._fEta) .. ")")
+    panel._tripLabel = nil
     click(panel.actionButton)
     tick()
     check(cleared == 1 and panel._fState == "standby" and same(panel._fChipC, T.text2)
         and same(panel.actionButton.backgroundColor, T.accentFill) and same(panel._fPathC, T.text3),
         "(fsd-standby) Done clears the arrival; standby is grey with a blue start key")
 
+    -- 晶片右端的展開箭頭（1212）：假 getTexture 記路徑，查 MOD 樹有這張圖
+    local texPaths, arrows = {}, 0
+    getTexture = function(path) texPaths[path] = true return {} end
+    function ISPanel:drawTextureScaled() arrows = arrows + 1 end
     click(panel.collapseButton)
     tick()
     local visibleKids = 0
@@ -1408,6 +1442,24 @@ do
     check(panel._collapsed and panel.height < 40 and visibleKids == 1 and panel.collapseButton.width == panel.width
         and panel.y + panel.height + 8 == ts.y and panel._fPill ~= nil,
         "(fsd-pill) the card folds into one chip above the dashboard; tapping it expands")
+    panel:prerender()
+    local arrowFile = io.open("MOD/MinidoracatAutoDriveFor42/Contents/mods/MinidoracatAutoDriveFor42/42/"
+        .. "media/ui/MinidoracatAutoDrive/hud_chevron_up.png", "rb")
+    if arrowFile then arrowFile:close() end
+    check(panel._fPill == "READY | CRUISE LIMIT " .. panel._fCapV and arrows == 1 and arrowFile ~= nil
+        and texPaths["media/ui/MinidoracatAutoDrive/hud_chevron_up.png"]
+        and panel.width == panel._fPad * 2 + panel._fDotS + 6 + #panel._fPill * 7 + panel._fArrowS + 6,
+        "(fsd-pill) chip = state | cap label value unit, then the expand arrow (" .. tostring(panel._fPill) .. " / "
+            .. panel.width .. ")")
+    texts.UI_MinidoracatAutoDrive_HUDCruiseCap = string.rep("W", 70)
+    panel:applyLayout() -- 欄名只在整版重排時讀
+    tick()
+    check(panel._fPill == "READY | " .. panel._fCapV and panel.width <= ts.w,
+        "(fsd-pill) a chip wider than the dashboard drops the cap label first (" .. tostring(panel._fPill) .. ")")
+    texts.UI_MinidoracatAutoDrive_HUDCruiseCap = "CRUISE LIMIT"
+    panel:applyLayout()
+    tick()
+    getTexture, ISPanel.drawTextureScaled = nil, nil
     local scansFolded = scans
     tick()
     check(scans == scansFolded, "(fsd-passive) a folded card does not scan")
@@ -1552,6 +1604,21 @@ do
             "(fsd-pos-narrow) 1280 wide: neither side fits, back above the dashboard (" .. panel.x .. "," .. panel.y .. ")")
         viewportWidth, ts.x = 1920, tsX
         tick()
+        -- 1212 位置鈕：展開的卡片上點它開選單，四個位置、目前那項停用；選別項當場換位置
+        pos(1)
+        click(panel.posButton)
+        local menu = ISContextMenu.lastMenu
+        local names = {}
+        for i = 1, #menu.options do names[i] = menu.options[i].name end
+        check(panel.posButton:isVisible() and #menu.options == 4 and menu.options[1].notAvailable
+            and not menu.options[3].notAvailable and menu.x == panel.x + panel.posButton.x
+            and menu.y == panel.y + panel.posButton.y + panel.posButton.height
+            and names[3] == "UI_MinidoracatAutoDrive_FSDCardPosRight",
+            "(fsd-pos-menu) the position key lists the four spots, the current one disabled (" .. table.concat(names, ",") .. ")")
+        check(not menu:pick("UI_MinidoracatAutoDrive_FSDCardPosAbove"), "(fsd-pos-menu) picking the current spot does nothing")
+        check(menu:pick("UI_MinidoracatAutoDrive_FSDCardPosRight") and MDAD.HUD.fsdCardPos() == 3 and panel._fPosAt == 3
+            and panel.x == ts.x + ts.w + 8,
+            "(fsd-pos-menu) picking Right writes the option and moves the card at once (" .. panel.x .. ")")
         -- 小地圖壓到右側：換左側；移開回右側。只靠 refresh 的 reposition，不整版重排
         pos(3)
         local mm = { x = 1300, y = 800, w = 300, h = 280, shown = true }
@@ -1797,11 +1864,144 @@ do
         pinOpt:setValue(true)
     end
 
+    -- 1212 16 語字寬（scripts/dash_width.lua 的遊戲字型與真翻譯）：卡片寬 464（S≈0.92）與 506，控制列（含接續藥丸）與右欄
+    -- 七種狀態都在卡片內、不重疊，主鈕字不被截；大字狀態縮到放得下，字高不小於 Small（Small 字型也放不下才照寬縮）；
+    -- 每種狀態收合的晶片不比卡片寬。找不到遊戲字型印 SKIP。
+    do
+        local DW = dofile("scripts/dash_width.lua")
+        UIFont.Large = "large"
+        if not DW.lang("EN") then
+            print("[SKIP] (fsd-width) game fonts not found (set PZ_PATH)")
+        else
+            local tm = textManager
+            local savedMS, savedFH, savedGT = tm.MeasureStringX, tm.getFontHeight, getText
+            local savedEta, savedDist = state.eta, state.etaDist
+            local bad, bigBad = {}, {}
+            local function clash(tag, list, x0, x1)
+                for i = 1, #list do
+                    local a = list[i]
+                    if a:isVisible() then
+                        if a.x < x0 or a.x + a.width > x1 or a.y < 0 or a.y + a.height > panel.height then
+                            return tag .. " out " .. (a.title or "?") .. " " .. a.x .. "+" .. a.width
+                        end
+                        for j = i + 1, #list do
+                            local b = list[j]
+                            if b:isVisible() and a.x < b.x + b.width and b.x < a.x + a.width and a.y < b.y + b.height
+                                and b.y < a.y + a.height then
+                                return tag .. " overlap " .. (a.title or "?") .. "/" .. (b.title or "?")
+                            end
+                        end
+                    end
+                end
+            end
+            local states = {
+                { "follow", function() state.active, state.token = true, "follow" end, "engaged" },
+                { "assist", function() state.active, state.token = true, "yield" end, "assist" },
+                { "unstick", function() state.active, state.token = true, "unstick" end, "slowing" },
+                { "blocked", function() state.active, state.token = true, "blocked" end, "blocked" },
+                { "takeover", function()
+                    state.active, state.token = false, nil
+                    state.stopKey, state.stopAgoMs = "UI_MinidoracatAutoDrive_StopStuck", 65000
+                end, "takeover" },
+                { "arrived", function()
+                    state.stopKey, state.stopAgoMs, arriveMs = nil, nil, 1000
+                    panel._tripLabel = "Muldraugh Police Station"
+                end, "arrived" },
+                { "standby", function() arriveMs, panel._tripLabel = nil, nil end, "standby" },
+            }
+            state.eta, state.etaDist = 600, 3000
+            for _, lang in ipairs(DW.LANGS) do
+                local L = DW.lang(lang)
+                tm.MeasureStringX, tm.getFontHeight, getText = L.measure, L.height, L.text
+                for _, w in ipairs({ 464, 506 }) do
+                    ts.w = w
+                    local tag = lang .. "@" .. w
+                    state.active, state.token = true, "follow"
+                    tick()
+                    panel._contAvail = true
+                    panel:applyLayout()
+                    local row = { panel.zombieButton, panel.corpseButton, panel.autoButton, panel.animalButton,
+                        panel.speedButton, panel.voiceButton, panel.collapseButton, panel.contButton }
+                    for i = 1, 4 do row[#row + 1] = panel.gearButtons[i] end
+                    local why = clash(tag .. " row", row, 0, panel.width)
+                    if not panel.contButton:isVisible() then why = tag .. " row: no continuation pill" end
+                    if why then bad[#bad + 1] = why end
+                    panel._contAvail = false
+                    panel:applyLayout()
+                    for _, s in ipairs(states) do
+                        s[2]()
+                        tick()
+                        tick()
+                        local cx, cw = panel._fCX, panel._fCW
+                        local col = { panel.detourButton, panel.actionButton, panel.homeButton, panel.capTip,
+                            panel.posButton, panel.statusTip, panel.etaTip }
+                        why = clash(tag .. " " .. s[1], col, cx, cx + cw)
+                        if panel._fState ~= s[3] then why = tag .. " " .. s[1] .. " state " .. tostring(panel._fState) end
+                        local ab = panel.actionButton
+                        if not why and tm:MeasureStringX(UIFont.Small, ab.title) > ab.width then
+                            why = tag .. " " .. s[1] .. " main key clipped: " .. ab.title
+                        end
+                        for _, t in ipairs({ panel._fWhy or "", panel._fEta or "" }) do
+                            if not why and tm:MeasureStringX(UIFont.Small, t) > cw then why = tag .. " " .. s[1] .. " line: " .. t end
+                        end
+                        if why then bad[#bad + 1] = why end
+                        local room = cw - panel._fDotS - 6
+                        local f, z = panel._fBigF, panel._fBigZ
+                        local bw, bh = tm:MeasureStringX(f, panel._fChip) * z, tm:getFontHeight(f) * z
+                        if bw > room + 0.01 or (f == UIFont.Large and bh < tm:getFontHeight(UIFont.Small) - 0.01)
+                            or panel._fBigY < panel._fChipY then
+                            bigBad[#bigBad + 1] = tag .. " " .. s[1] .. " " .. tostring(panel._fChip) .. " "
+                                .. string.format("%.0f/%d z=%.2f", bw, room, z)
+                        end
+                        click(panel.collapseButton)
+                        tick()
+                        if panel.width > ts.w then bad[#bad + 1] = tag .. " " .. s[1] .. " chip " .. panel.width .. " > " .. ts.w end
+                        click(panel.collapseButton)
+                        tick()
+                    end
+                end
+            end
+            tm.MeasureStringX, tm.getFontHeight, getText = savedMS, savedFH, savedGT
+            state.eta, state.etaDist = savedEta, savedDist
+            check(#bad == 0, "(fsd-width) 16 languages x 464/506: control row with the continuation pill and the right column"
+                .. " in seven states stay inside the card without overlap or clipped keys (" .. table.concat(bad, "; ") .. ")")
+            check(#bigBad == 0, "(fsd-big-status-fit) 16 languages x 464/506: the big state word fits its column at no less"
+                .. " than Small height (" .. table.concat(bigBad, "; ") .. ")")
+        end
+        UIFont.Large = nil
+        ts.w = 506
+        state.active, state.token, state.stopKey, state.stopAgoMs, arriveMs = false, nil, nil, nil, nil
+        panel._tripLabel = nil
+        tick()
+        panel:applyLayout()
+        tick()
+    end
+
+    panel.javaObject.DrawText = savedJDraw
     MinidoracatTeslaAPI = nil
     dash.visible = true
     tick()
     check(not panel._fsd and panel.capTip.fsd == nil and panel.themeButton:isVisible() and not panel._collapsed,
         "(fsd) other cars keep the four themes; a chip forced by the charge card does not follow the player out")
+    -- 1212 H0：位置鈕只屬 FSD 卡片；四主題展開與收合都不出現（剛離開卡片時它還開著，這裡就是收掉的證明）
+    do
+        local themeOpt = optionSets.MinidoracatAutoDrive:getOption("HUDTheme")
+        local savedTheme, shown = themeOpt:getValue(), {}
+        for s = 1, 4 do
+            themeOpt:setValue(s)
+            for _, folded in ipairs({ false, true }) do
+                panel:setCollapsed(folded)
+                tick()
+                if panel.posButton:isVisible() then shown[#shown + 1] = s .. (folded and "/folded" or "") end
+            end
+        end
+        themeOpt:setValue(savedTheme)
+        panel:setCollapsed(false)
+        tick()
+        check(#shown == 0 and not panel.posButton:isVisible(),
+            "(pos-hidden-outside-fsd) the card position key never shows on the four themes, open or folded ("
+                .. table.concat(shown, ",") .. ")")
+    end
     check(panel:onMouseDown(5, 5) == false and panel:onMouseUp() == false,
         "(fsd-drag-up-nontesla) other cars: the panel passes presses through and returns false on release")
     check(pin.x == 40 and pin.y == 30, "(fsd-pin-drag) other cars still use their own dragged spot")
