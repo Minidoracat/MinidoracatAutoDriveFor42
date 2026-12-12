@@ -1110,7 +1110,9 @@ local SLOW_CATEGORY = {
     band = "road", obb = "road", sweep = "road", corridor = "road", stale = "road",
     sensor = "road", warm = "road", state = "road", progress = "road",
     dodge = "dodge", ["dodge-defer"] = "dodge", blocked = "dodge", launch = "dodge", contact = "dodge", soft = "dodge",
-    zombie = "zombie", ["zombie-lane"] = "zombie", corpse = "zombie",
+    ["start-near"] = "dodge", lag = "dodge", ["proof-tight"] = "dodge", cut = "dodge", ["blocked-approach"] = "dodge",
+    curve = "curve",
+    zombie = "zombie", ["zombie-lane"] = "zombie", corpse = "zombie", ["summon-zombie"] = "zombie",
     ["animal-stop"] = "animal", ["animal-crawl"] = "animal", ["animal-gentle"] = "animal", ["player-stop"] = "player",
     moving = "traffic", traffic = "traffic", ["traffic-yield"] = "traffic",
     ["return"] = "return", ["return-unsafe"] = "return", ["return-hold"] = "return",
@@ -1906,6 +1908,7 @@ function MDADHUDPanel:applyLayout()
     self._etaLabel = getText("UI_MinidoracatAutoDrive_HUDEta")
     self._gearLabel = getText("UI_MinidoracatAutoDrive_HUDGear")
     local m = measure(self, scale)
+    self:measurePin()
     -- 貼著換掉原版儀表的選配 MOD（Tesla 儀表）：改畫 FSD 卡片（MDAD_FSD.lua），主題不適用。其他車照舊走下面四主題。
     self._fsd = false
     self.capTip.fsd = nil
@@ -2385,7 +2388,40 @@ function MDADHUDPanel:refreshDiagLine(token, target, reason)
     self._diagW = textWidth(UIFont.Small, self._diagText) + 8
 end
 
--- 固定顯示的速度明細：左欄名、右數值。顏色的基準是實際上限 ceiling（巡航上限與車輛極速取小，見 refreshSpeedTip）：
+-- 速度明細（1212）的框寬與單／雙欄：換版面時用最長字串量一次（數值以 "120" 代），執行中不翻欄。
+-- 雙欄寬 <= 字高x36（1x 684）且 <= 畫面寬-16 才雙欄；單位只寫在答案卡，數值欄不帶。
+HUD.PIN_CATS = { "plan", "curve", "vis", "road", "dodge", "zombie", "animal", "player", "traffic", "return", "tow", "other" }
+function MDADHUDPanel:measurePin()
+    local P = "UI_MinidoracatAutoDrive_"
+    local function tw(text) return textWidth(UIFont.Small, text, nil) end
+    local ll = maximum(maximum(tw(getText(P .. "HUDSpeedRowVehicle")),
+        tw(getText(P .. "HUDSpeedRowServer"))),
+        maximum(tw(getText(P .. "HUDSpeedRowSandbox")),
+            tw(getText(P .. "HUDSpeedRowGear"))))
+    local lv = maximum(maximum(tw(getText(P .. "HUDSpeedVehicleReal", "120", "96")),
+        tw(getText(P .. "HUDSpeedServerNone"))),
+        maximum(tw(getText(P .. "HUDSpeedGearMax")), tw("120")))
+    local rl = maximum(maximum(tw(getText(P .. "HUDSpeedRowCurve")),
+        tw(getText(P .. "HUDSpeedRowVis"))), tw(getText(P .. "HUDSpeedRowFactor")))
+    local rv = tw("120")
+    for _, c in ipairs(HUD.PIN_CATS) do
+        rv = maximum(rv, tw(getText(P .. "HUDSpeedFactorValue", "120", getText(P .. "HUDStatusSlow_" .. c))))
+    end
+    local left = maximum(14 + ll + 12 + lv, tw(getText(P .. "HUDSpeedColCaps")))
+    local right = maximum(14 + rl + 12 + rv, tw(getText(P .. "HUDSpeedColLive")))
+    -- 圖例與答案卡第 1 行（卡片內再縮 4px）也要放得下
+    local floor = maximum(tw(getText(P .. "HUDSpeedLegend")),
+        tw(getText(P .. "HUDSpeedRowTarget") .. " 120 / " .. getText(P .. "HUDCruiseCap")
+            .. " 120 " .. self._unitText) + 8) + 16
+    local two = maximum(8 + left + 16 + right + 8, floor)
+    self._pinTwo = two <= (self._smallH or 16) * 36 and two <= getPlayerScreenWidth(self.playerNum) - 16
+    self._pinW = self._pinTwo and two or maximum(8 + maximum(left, right) + 8, floor)
+    self._pinColW = left
+end
+
+-- 固定顯示的速度明細：答案卡（目前目標／巡航上限＋主因）在上，下面「上限來源」「即時限制」兩段（雙欄或上下）、末行圖例。
+-- rows 索引固定：1-4 上限來源、5 巡航上限、6-8 即時限制、9 目前目標、10 主因。
+-- 顏色的基準是實際上限 ceiling（巡航上限與車輛極速取小，見 refreshSpeedTip）：
 -- 上限類數值高於它＝綠（有餘裕），壓在它以下＝紅（正在減速）；目標到它＝綠、被壓低＝琥珀。顏色之外，末列圖例與
 -- 「主因」一列用文字說明，不靠顏色單獨表意。只在 250ms refresh 建表與量寬。
 function MDADHUDPanel:buildPinRows(n, vmax, sandMax, gearCap, cruise, target, why, category, curveCap, visCap,
@@ -2420,19 +2456,23 @@ function MDADHUDPanel:buildPinRows(n, vmax, sandMax, gearCap, cruise, target, wh
         { "UI_MinidoracatAutoDrive_HUDSpeedRowWhy", why, category and C.slowText
             or type(target) == "number" and C.green or C.muted },
     }
-    local labelW, valueW = 0, 0
-    for i = 1, #rows do
-        local r = rows[i]
-        r[1] = getText(r[1])
-        labelW = maximum(labelW, textWidth(UIFont.Small, r[1]))
-        valueW = maximum(valueW, textWidth(UIFont.Small, r[2]))
-    end
+    for i = 1, #rows do rows[i][1] = getText(rows[i][1]) end
     self._pinLegend = getText("UI_MinidoracatAutoDrive_HUDSpeedLegend")
+    self._pinCaps = getText("UI_MinidoracatAutoDrive_HUDSpeedColCaps")
+    self._pinLive = getText("UI_MinidoracatAutoDrive_HUDSpeedColLive")
     local lineH = (self._smallH or 16) + 1
     local pad = 8
-    self._pinRows, self._pinLineH, self._pinValueW = rows, lineH, valueW
-    self._pinW = maximum(labelW + valueW + 30, textWidth(UIFont.Small, self._pinLegend) + pad * 2)
-    self._pinH = lineH * (#rows + 1) + pad * 2 + 6
+    -- 答案卡第 1 行「目前目標 N / 巡航上限 N 單位」；第 2 行「主因 …」，框內放不下改短類別字（全文在巡航上限 tooltip）
+    self._pinAnsL = rows[9][1] .. " "
+    self._pinAnsVX = textWidth(UIFont.Small, self._pinAnsL, nil)
+    self._pinAnsRX = self._pinAnsVX + textWidth(UIFont.Small, rows[9][2], nil)
+    self._pinAnsR = " / " .. rows[5][1] .. " " .. rows[5][2] .. " " .. self._unitText
+    self._pinWhyX = textWidth(UIFont.Small, rows[10][1] .. " ", nil)
+    if category and self._pinWhyX + textWidth(UIFont.Small, why, nil) > self._pinW - pad * 2 - 8 then
+        rows[10][2] = getText("UI_MinidoracatAutoDrive_HUDStatusSlow_" .. category)
+    end
+    self._pinRows, self._pinLineH = rows, lineH
+    self._pinH = pad * 2 + lineH * 2 + 8 + 6 + lineH * (self._pinTwo and 5 or 9) + (self._pinTwo and 0 or 3) + 3 + lineH
     -- 預設停靠：對齊巡航上限欄、夾在面板寬內、貼面板上緣外（拖曳過就改用記住的位置；FSD 卡片改放側邊，見 placeSpeedPin）
     local anchor = self._dPinX or ((self._capX or 0) + textWidth(UIFont.Small, self._capLabel or "", self._tz) / 2)
     self._pinX = math.max(0, math.min(self.width - self._pinW, math.floor(anchor - self._pinW / 2)))
@@ -2576,21 +2616,44 @@ function MDADHUDPanel:drawSpeedPin(target)
     local textC, mutedC = pal and pal.text or C.text, pal and pal.muted or C.muted
     fill(target, x, y, w, h, surface, "round")
     border(target, x, y, w, h, edge, "round")
-    local ty, valueRight = y + 8, x + w - 8
-    for i = 1, #rows do
+    -- 答案卡
+    local cardH = lineH * 2 + 8
+    border(target, 8, 8, w - 16, cardH, edge, "round")
+    local t, why = rows[9], rows[10]
+    target:drawText(self._pinAnsL, 12, 12, mutedC.r, mutedC.g, mutedC.b, mutedC.a, UIFont.Small)
+    target:drawText(t[2], 12 + self._pinAnsVX, 12, t[3].r, t[3].g, t[3].b, t[3].a, UIFont.Small)
+    target:drawText(self._pinAnsR, 12 + self._pinAnsRX, 12, textC.r, textC.g, textC.b, textC.a, UIFont.Small)
+    target:drawText(why[1], 12, 12 + lineH, mutedC.r, mutedC.g, mutedC.b, mutedC.a, UIFont.Small)
+    target:drawText(why[2], 12 + self._pinWhyX, 12 + lineH, why[3].r, why[3].g, why[3].b, why[3].a, UIFont.Small)
+    local ty = 8 + cardH + 6
+    if self._pinTwo then
+        local colW = self._pinColW
+        self:drawPinCol(target, 1, 4, 8, 8 + colW, ty, self._pinCaps, textC, mutedC)
+        self:drawPinCol(target, 6, 8, 8 + colW + 16, w - 8, ty, self._pinLive, textC, mutedC)
+        target:drawRect(8 + colW + 8, ty + 2, 1, lineH * 5 - 4, C.faint.a, C.faint.r, C.faint.g, C.faint.b)
+        ty = ty + lineH * 5
+    else
+        self:drawPinCol(target, 1, 4, 8, w - 8, ty, self._pinCaps, textC, mutedC)
+        ty = ty + lineH * 5 + 3
+        self:drawPinCol(target, 6, 8, 8, w - 8, ty, self._pinLive, textC, mutedC)
+        ty = ty + lineH * 4
+    end
+    target:drawRect(6, ty + 1, w - 12, 1, C.faint.a, C.faint.r, C.faint.g, C.faint.b)
+    target:drawText(self._pinLegend, 8, ty + 3, mutedC.r, mutedC.g, mutedC.b, mutedC.a, UIFont.Small)
+end
+
+-- 一段：小標題＋rows[from..to]（左側色條、欄名、右對齊數值）
+function MDADHUDPanel:drawPinCol(target, from, to, x, right, ty, head, textC, mutedC)
+    local rows, lineH = self._pinRows, self._pinLineH
+    target:drawText(head, x, ty, textC.r, textC.g, textC.b, textC.a, UIFont.Small)
+    for i = from, to do
+        ty = ty + lineH
         local r = rows[i]
         local c = r[3]
-        local labelColor = r[4] and textC or mutedC
-        target:drawRect(x + 6, ty + 3, 3, lineH - 6, c.a, c.r, c.g, c.b)
-        target:drawText(r[1], x + 14, ty, labelColor.r, labelColor.g, labelColor.b, labelColor.a, UIFont.Small)
-        target:drawTextRight(r[2], valueRight, ty, c.r, c.g, c.b, c.a, UIFont.Small)
-        ty = ty + lineH
-        if i == 4 or i == 8 then
-            target:drawRect(x + 6, ty + 1, w - 12, 1, C.faint.a, C.faint.r, C.faint.g, C.faint.b)
-            ty = ty + 3
-        end
+        target:drawRect(x, ty + 3, 3, lineH - 6, c.a, c.r, c.g, c.b)
+        target:drawText(r[1], x + 8, ty, mutedC.r, mutedC.g, mutedC.b, mutedC.a, UIFont.Small)
+        target:drawTextRight(r[2], right, ty, c.r, c.g, c.b, c.a, UIFont.Small)
     end
-    target:drawText(self._pinLegend, x + 8, ty, mutedC.r, mutedC.g, mutedC.b, mutedC.a, UIFont.Small)
 end
 
 -- 改道鈕接在狀態字後面；塞不進速度欄前就不顯示（極窄分割畫面）。
@@ -3835,28 +3898,9 @@ end
 if PZAPI and PZAPI.ModOptions then
     modOptions = PZAPI.ModOptions:create(OPTION_ID, "UI_MinidoracatAutoDrive_Options")
     modOptions:addDescription("UI_MinidoracatAutoDrive_OptionsDescription")
-    modOptions:addTickBox("ShowTrajectory", "UI_MinidoracatAutoDrive_ShowTrajectory", true,
-        "UI_MinidoracatAutoDrive_ShowTrajectory_tooltip")
-    local trajectoryWidthOption = modOptions:addComboBox("TrajectoryWidth",
-        "UI_MinidoracatAutoDrive_TrajectoryWidth")
-    trajectoryWidthOption:addItem("UI_MinidoracatAutoDrive_TrajectoryWidthThin", false)
-    trajectoryWidthOption:addItem("UI_MinidoracatAutoDrive_TrajectoryWidthStandard", true)
-    trajectoryWidthOption:addItem("UI_MinidoracatAutoDrive_TrajectoryWidthThick", false)
-    modOptions:addTickBox("VoiceEnabled", "UI_MinidoracatAutoDrive_VoiceEnabled", true,
-        "UI_MinidoracatAutoDrive_VoiceEnabled_tooltip")
-    modOptions:addSlider("VoiceVolume", "UI_MinidoracatAutoDrive_VoiceVolume",
-        0, 100, VOICE_VOLUME_STEP, VOICE_VOLUME_DEFAULT,
-        "UI_MinidoracatAutoDrive_VoiceVolume_tooltip")
-    local voiceLanguageOption = modOptions:addComboBox("VoiceLanguage",
-        "UI_MinidoracatAutoDrive_VoiceLanguage", "UI_MinidoracatAutoDrive_VoiceLanguage_tooltip")
-    for i = 1, #VOICE_LANG_KEYS do
-        voiceLanguageOption:addItem(VOICE_LANG_KEYS[i], i == 1)
-    end
-    local voiceActorOption = modOptions:addComboBox("VoiceActor",
-        "UI_MinidoracatAutoDrive_VoiceActor", "UI_MinidoracatAutoDrive_VoiceActor_tooltip")
-    for i, key in ipairs(HUD.voiceActorKeys()) do
-        voiceActorOption:addItem(key, i == 1)
-    end
+    -- 1212 H4：和 MiniMap 齒輪視窗同樣分四組（駕駛／語音與暫停／顯示與外觀／診斷與回報），組前小標題、組間分隔線
+    -- （PZAPI/ModOptions.lua:28、:36）。id 不變，ModOptions.ini 照 id 存取，重排不影響已存的值。
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionDrive") end
     modOptions:addTickBox("AutoDetour", "UI_MinidoracatAutoDrive_AutoDetour", true,
         "UI_MinidoracatAutoDrive_AutoDetour_tooltip")
     modOptions:addTickBox("SideEscape", "UI_MinidoracatAutoDrive_SideEscape", false,
@@ -3879,44 +3923,36 @@ if PZAPI and PZAPI.ModOptions then
     for i = 1, #MANUAL_RESUME_KEYS do
         manualResumeOption:addItem(MANUAL_RESUME_KEYS[i], i == 1)
     end
-    modOptions:addTickBox("SpeedDetails", "UI_MinidoracatAutoDrive_SpeedDetails", false,
-        "UI_MinidoracatAutoDrive_SpeedDetails_tooltip")
-    modOptions:addTickBox("DiagLine", "UI_MinidoracatAutoDrive_DiagLine", false,
-        "UI_MinidoracatAutoDrive_DiagLine_tooltip")
-    modOptions:addTickBox("PauseOnStuck", "UI_MinidoracatAutoDrive_PauseOnStuck", true,
-        "UI_MinidoracatAutoDrive_PauseOnStuck_tooltip")
-    modOptions:addTickBox("PauseOnArrival", "UI_MinidoracatAutoDrive_PauseOnArrival", true,
-        "UI_MinidoracatAutoDrive_PauseOnArrival_tooltip")
     local uturnOption = modOptions:addComboBox("UTurnMode",
         "UI_MinidoracatAutoDrive_UTurnMode", "UI_MinidoracatAutoDrive_UTurnMode_tooltip")
     for i = 1, #UTURN_KEYS do
         uturnOption:addItem(UTURN_KEYS[i], i == 1)
     end
-    -- 回報導航問題：按鈕複製 GitHub 表單網址（PZAPI addButton＝ModOptions.lua:230；
-    -- MainOptions.lua:2978-2980 以 setOnClick(onclick, args) 接線，onclick(target, button)）。
-    -- ESC 選項是本機主玩家的，固定 playerNum 0。
-    if type(modOptions.addButton) == "function" then
-        modOptions:addButton("ReportIssue", "UI_MinidoracatAutoDrive_ReportIssue",
-            "UI_MinidoracatAutoDrive_ReportIssue_tooltip",
-            function() copyDiag(0, "copyReportLink") end)
+
+    if type(modOptions.addSeparator) == "function" then modOptions:addSeparator() end
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionVoice") end
+    modOptions:addTickBox("VoiceEnabled", "UI_MinidoracatAutoDrive_VoiceEnabled", true,
+        "UI_MinidoracatAutoDrive_VoiceEnabled_tooltip")
+    modOptions:addSlider("VoiceVolume", "UI_MinidoracatAutoDrive_VoiceVolume",
+        0, 100, VOICE_VOLUME_STEP, VOICE_VOLUME_DEFAULT,
+        "UI_MinidoracatAutoDrive_VoiceVolume_tooltip")
+    local voiceLanguageOption = modOptions:addComboBox("VoiceLanguage",
+        "UI_MinidoracatAutoDrive_VoiceLanguage", "UI_MinidoracatAutoDrive_VoiceLanguage_tooltip")
+    for i = 1, #VOICE_LANG_KEYS do
+        voiceLanguageOption:addItem(VOICE_LANG_KEYS[i], i == 1)
     end
-    modOptions:addTickBox("ExportTelemetry", "UI_MinidoracatAutoDrive_ExportTelemetry", false,
-        "UI_MinidoracatAutoDrive_ExportTelemetry_tooltip")
-    modOptions:addTickBox("ShareDiagnostics", "UI_MinidoracatAutoDrive_ShareDiagnostics", true,
-        "UI_MinidoracatAutoDrive_ShareDiagnostics_tooltip")
-    local telemetryRetention = modOptions:addComboBox("TelemetryRetentionDays",
-        "UI_MinidoracatAutoDrive_TelemetryRetentionDays")
-    telemetryRetention:addItem("UI_MinidoracatAutoDrive_TelemetryRetention1", false)
-    telemetryRetention:addItem("UI_MinidoracatAutoDrive_TelemetryRetention3", false)
-    telemetryRetention:addItem("UI_MinidoracatAutoDrive_TelemetryRetention7", true)
-    telemetryRetention:addItem("UI_MinidoracatAutoDrive_TelemetryRetention14", false)
-    telemetryRetention:addItem("UI_MinidoracatAutoDrive_TelemetryRetention30", false)
-    -- 匯出診斷（1010，client/MDAD_DiagExport.lua）：環境資訊＋最近幾趟紀錄合成一個 .txt，紀錄關著也匯出環境。
-    if type(modOptions.addButton) == "function" then
-        modOptions:addButton("ExportDiag", "UI_MinidoracatAutoDrive_ExportDiag",
-            "UI_MinidoracatAutoDrive_ExportDiag_tooltip",
-            function() if MDADDiagExport then MDADDiagExport.start(0) end end)
+    local voiceActorOption = modOptions:addComboBox("VoiceActor",
+        "UI_MinidoracatAutoDrive_VoiceActor", "UI_MinidoracatAutoDrive_VoiceActor_tooltip")
+    for i, key in ipairs(HUD.voiceActorKeys()) do
+        voiceActorOption:addItem(key, i == 1)
     end
+    modOptions:addTickBox("PauseOnStuck", "UI_MinidoracatAutoDrive_PauseOnStuck", true,
+        "UI_MinidoracatAutoDrive_PauseOnStuck_tooltip")
+    modOptions:addTickBox("PauseOnArrival", "UI_MinidoracatAutoDrive_PauseOnArrival", true,
+        "UI_MinidoracatAutoDrive_PauseOnArrival_tooltip")
+
+    if type(modOptions.addSeparator) == "function" then modOptions:addSeparator() end
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionDisplay") end
     local theme = modOptions:addComboBox("HUDTheme", "UI_MinidoracatAutoDrive_HUDTheme")
     for i = 1, #THEME_KEYS do theme:addItem(THEME_KEYS[i], i == 1) end
     -- 新儀表各款的色調（DashToneA..R2；P2 選擇視窗也寫這裡），緊接在 HUD 主題後面。掛在 HUD 表上呼叫，不開區塊 local。
@@ -3949,6 +3985,46 @@ if PZAPI and PZAPI.ModOptions then
     modOptions:addComboBox("Units", "UI_MinidoracatAutoDrive_Units", "UI_MinidoracatAutoDrive_Units_tooltip")
     modOptions:getOption("Units"):addItem("UI_MinidoracatAutoDrive_UnitsMetric", true)
     modOptions:getOption("Units"):addItem("UI_MinidoracatAutoDrive_UnitsImperial", false)
+    modOptions:addTickBox("ShowTrajectory", "UI_MinidoracatAutoDrive_ShowTrajectory", true,
+        "UI_MinidoracatAutoDrive_ShowTrajectory_tooltip")
+    local trajectoryWidthOption = modOptions:addComboBox("TrajectoryWidth",
+        "UI_MinidoracatAutoDrive_TrajectoryWidth")
+    trajectoryWidthOption:addItem("UI_MinidoracatAutoDrive_TrajectoryWidthThin", false)
+    trajectoryWidthOption:addItem("UI_MinidoracatAutoDrive_TrajectoryWidthStandard", true)
+    trajectoryWidthOption:addItem("UI_MinidoracatAutoDrive_TrajectoryWidthThick", false)
+    modOptions:addTickBox("SpeedDetails", "UI_MinidoracatAutoDrive_SpeedDetails", false,
+        "UI_MinidoracatAutoDrive_SpeedDetails_tooltip")
+
+    if type(modOptions.addSeparator) == "function" then modOptions:addSeparator() end
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionDiag") end
+    -- 匯出診斷（1010，client/MDAD_DiagExport.lua）：環境資訊＋最近幾趟紀錄合成一個 .txt，紀錄關著也匯出環境。
+    -- 回報先用它，所以排在這組第一個。
+    if type(modOptions.addButton) == "function" then
+        modOptions:addButton("ExportDiag", "UI_MinidoracatAutoDrive_ExportDiag",
+            "UI_MinidoracatAutoDrive_ExportDiag_tooltip",
+            function() if MDADDiagExport then MDADDiagExport.start(0) end end)
+    end
+    -- 回報導航問題：按鈕複製 GitHub 表單網址（PZAPI addButton＝ModOptions.lua:230；
+    -- MainOptions.lua:2978-2980 以 setOnClick(onclick, args) 接線，onclick(target, button)）。
+    -- ESC 選項是本機主玩家的，固定 playerNum 0。
+    if type(modOptions.addButton) == "function" then
+        modOptions:addButton("ReportIssue", "UI_MinidoracatAutoDrive_ReportIssue",
+            "UI_MinidoracatAutoDrive_ReportIssue_tooltip",
+            function() copyDiag(0, "copyReportLink") end)
+    end
+    modOptions:addTickBox("ExportTelemetry", "UI_MinidoracatAutoDrive_ExportTelemetry", false,
+        "UI_MinidoracatAutoDrive_ExportTelemetry_tooltip")
+    local telemetryRetention = modOptions:addComboBox("TelemetryRetentionDays",
+        "UI_MinidoracatAutoDrive_TelemetryRetentionDays")
+    telemetryRetention:addItem("UI_MinidoracatAutoDrive_TelemetryRetention1", false)
+    telemetryRetention:addItem("UI_MinidoracatAutoDrive_TelemetryRetention3", false)
+    telemetryRetention:addItem("UI_MinidoracatAutoDrive_TelemetryRetention7", true)
+    telemetryRetention:addItem("UI_MinidoracatAutoDrive_TelemetryRetention14", false)
+    telemetryRetention:addItem("UI_MinidoracatAutoDrive_TelemetryRetention30", false)
+    modOptions:addTickBox("DiagLine", "UI_MinidoracatAutoDrive_DiagLine", false,
+        "UI_MinidoracatAutoDrive_DiagLine_tooltip")
+    modOptions:addTickBox("ShareDiagnostics", "UI_MinidoracatAutoDrive_ShareDiagnostics", true,
+        "UI_MinidoracatAutoDrive_ShareDiagnostics_tooltip")
     function modOptions:apply()
         applyAllOptions()
     end
@@ -4061,18 +4137,11 @@ local function registerMiniMapSettings()
                 return setClientOption(id, value)
             end }
     end
-    local spec = {
-        label = "UI_MinidoracatAutoDrive_Section",
-        icon = "gauge",
-        group = "addon",
-        order = 15,
+    -- 1212 H4：四個分類（家族 order 15～15.3、圖標見主 MOD addon-api.md 3.13），id 與 ESC 共用不變。
+    -- 分類內畫的順序由主 MOD 固定為 ticks → combos → sliders → actions。
+    local drive = {
+        label = "UI_MinidoracatAutoDrive_SectionDrive", icon = "gauge", group = "addon", order = 15,
         ticks = {
-            { label = "UI_MinidoracatAutoDrive_ShowTrajectory",
-                tooltip = "UI_MinidoracatAutoDrive_ShowTrajectory_tooltip",
-                default = true, get = trajectoryVisible, set = setTrajectoryVisible },
-            { label = "UI_MinidoracatAutoDrive_VoiceEnabled",
-                tooltip = "UI_MinidoracatAutoDrive_VoiceEnabled_tooltip",
-                default = true, get = voiceEnabled, set = setVoiceEnabled },
             { label = "UI_MinidoracatAutoDrive_AutoDetour",
                 tooltip = "UI_MinidoracatAutoDrive_AutoDetour_tooltip",
                 default = true, get = autoDetour, set = setAutoDetour },
@@ -4082,35 +4151,44 @@ local function registerMiniMapSettings()
             { label = "UI_MinidoracatAutoDrive_ZombieDodge",
                 tooltip = "UI_MinidoracatAutoDrive_ZombieDodge_tooltip",
                 default = true, get = zombieDodge, set = setZombieDodge },
-            { label = "UI_MinidoracatAutoDrive_ExportTelemetry",
-                tooltip = "UI_MinidoracatAutoDrive_ExportTelemetry_tooltip",
-                default = false, get = telemetryEnabled, set = setTelemetryEnabled },
-            { label = "UI_MinidoracatAutoDrive_ShareDiagnostics",
-                tooltip = "UI_MinidoracatAutoDrive_ShareDiagnostics_tooltip",
-                default = true, get = shareDiagnostics, set = setShareDiagnostics },
+        },
+        combos = {
+            { label = "UI_MinidoracatAutoDrive_AnimalDodge",
+                tooltip = "UI_MinidoracatAutoDrive_AnimalDodge_tooltip",
+                items = HUD.ANIMAL_DODGE_KEYS,
+                default = 2,
+                get = HUD.animalDodge, set = HUD.setAnimalDodge },
+            { label = "UI_MinidoracatAutoDrive_PerceptionDistance",
+                tooltip = "UI_MinidoracatAutoDrive_PerceptionDistance_tooltip",
+                items = PERCEPTION_KEYS,
+                default = PERCEPTION_DEFAULT,
+                get = perceptionIndex, set = setPerceptionIndex },
+            { label = "UI_MinidoracatAutoDrive_ManualResume",
+                tooltip = "UI_MinidoracatAutoDrive_ManualResume_tooltip",
+                items = MANUAL_RESUME_KEYS,
+                default = 1,
+                get = manualResumeIndex, set = setManualResumeIndex },
+            { label = "UI_MinidoracatAutoDrive_UTurnMode",
+                tooltip = "UI_MinidoracatAutoDrive_UTurnMode_tooltip",
+                items = UTURN_KEYS,
+                default = 1,
+                get = uturnIndex, set = setUTurnIndex },
+        },
+    }
+    local voice = {
+        label = "UI_MinidoracatAutoDrive_SectionVoice", icon = "bell", group = "addon", order = 15.1,
+        ticks = {
+            { label = "UI_MinidoracatAutoDrive_VoiceEnabled",
+                tooltip = "UI_MinidoracatAutoDrive_VoiceEnabled_tooltip",
+                default = true, get = voiceEnabled, set = setVoiceEnabled },
             { label = "UI_MinidoracatAutoDrive_PauseOnStuck",
                 tooltip = "UI_MinidoracatAutoDrive_PauseOnStuck_tooltip",
                 default = true, get = pauseOnStuck, set = setPauseOnStuck },
             { label = "UI_MinidoracatAutoDrive_PauseOnArrival",
                 tooltip = "UI_MinidoracatAutoDrive_PauseOnArrival_tooltip",
                 default = true, get = pauseOnArrival, set = setPauseOnArrival },
-            { label = "UI_MinidoracatAutoDrive_SpeedDetails",
-                tooltip = "UI_MinidoracatAutoDrive_SpeedDetails_tooltip",
-                default = false, get = speedDetails, set = setSpeedDetails },
-            { label = "UI_MinidoracatAutoDrive_DiagLine",
-                tooltip = "UI_MinidoracatAutoDrive_DiagLine_tooltip",
-                default = false, get = HUD.diagLine, set = HUD.setDiagLine },
         },
         combos = {
-            { label = "UI_MinidoracatAutoDrive_TrajectoryWidth",
-                tooltip = "UI_MinidoracatAutoDrive_TrajectoryWidth_tooltip",
-                items = {
-                    "UI_MinidoracatAutoDrive_TrajectoryWidthThin",
-                    "UI_MinidoracatAutoDrive_TrajectoryWidthStandard",
-                    "UI_MinidoracatAutoDrive_TrajectoryWidthThick",
-                },
-                default = TRAJECTORY_WIDTH_DEFAULT,
-                get = trajectoryWidth, set = setTrajectoryWidth },
             { label = "UI_MinidoracatAutoDrive_VoiceLanguage",
                 tooltip = "UI_MinidoracatAutoDrive_VoiceLanguage_tooltip",
                 items = VOICE_LANG_KEYS,
@@ -4121,6 +4199,77 @@ local function registerMiniMapSettings()
                 items = HUD.voiceActorKeys(),
                 default = 1,
                 get = HUD.voiceActorIndex, set = HUD.setVoiceActorIndex },
+        },
+    }
+    -- 顯示與外觀：HUD 主題後面緊接新儀表各款色調（和 ESC 頁同序；儀表檔沒載入就沒有）
+    local displayCombos = { hudCombo("HUDTheme", THEME_KEYS, STYLE_METAL) }
+    if MDADDash then
+        for i = 1, #MDADDash.IDS do
+            local id, items = MDADDash.IDS[i], {}
+            for j, name in ipairs(MDADDash.TONE_NAMES[MDADDash.family(id)]) do
+                items[j] = "UI_MinidoracatAutoDrive_DashTone_" .. name
+            end
+            displayCombos[#displayCombos + 1] = hudCombo("DashTone" .. id, items, 1, nil)
+        end
+    end
+    for _, combo in ipairs({
+        hudCombo("HUDLayout", {
+            "UI_MinidoracatAutoDrive_HUDLayoutFull",
+            "UI_MinidoracatAutoDrive_HUDLayoutCompact",
+        }, LAYOUT_FULL, nil),
+        hudCombo("HUDScale", {
+            "UI_MinidoracatAutoDrive_HUDScale75",
+            "UI_MinidoracatAutoDrive_HUDScale100",
+            "UI_MinidoracatAutoDrive_HUDScale125",
+        }, 2, "UI_MinidoracatAutoDrive_HUDScale_tooltip"),
+        hudCombo("FSDOpacity", {
+            "UI_MinidoracatAutoDrive_FSDOpacity100",
+            "UI_MinidoracatAutoDrive_FSDOpacity80",
+            "UI_MinidoracatAutoDrive_FSDOpacity60",
+        }, 1, "UI_MinidoracatAutoDrive_FSDOpacity_tooltip"),
+        hudCombo("FSDCardPos", HUD.FSD_CARD_POS_KEYS, 1, "UI_MinidoracatAutoDrive_FSDCardPos_tooltip"),
+        hudCombo("Units", {
+            "UI_MinidoracatAutoDrive_UnitsMetric",
+            "UI_MinidoracatAutoDrive_UnitsImperial",
+        }, 1, "UI_MinidoracatAutoDrive_Units_tooltip"),
+        { label = "UI_MinidoracatAutoDrive_TrajectoryWidth",
+            tooltip = "UI_MinidoracatAutoDrive_TrajectoryWidth_tooltip",
+            items = {
+                "UI_MinidoracatAutoDrive_TrajectoryWidthThin",
+                "UI_MinidoracatAutoDrive_TrajectoryWidthStandard",
+                "UI_MinidoracatAutoDrive_TrajectoryWidthThick",
+            },
+            default = TRAJECTORY_WIDTH_DEFAULT,
+            get = trajectoryWidth, set = setTrajectoryWidth },
+    }) do
+        displayCombos[#displayCombos + 1] = combo
+    end
+    local display = {
+        label = "UI_MinidoracatAutoDrive_SectionDisplay", icon = "sidebar", group = "addon", order = 15.2,
+        ticks = {
+            { label = "UI_MinidoracatAutoDrive_ShowTrajectory",
+                tooltip = "UI_MinidoracatAutoDrive_ShowTrajectory_tooltip",
+                default = true, get = trajectoryVisible, set = setTrajectoryVisible },
+            { label = "UI_MinidoracatAutoDrive_SpeedDetails",
+                tooltip = "UI_MinidoracatAutoDrive_SpeedDetails_tooltip",
+                default = false, get = speedDetails, set = setSpeedDetails },
+        },
+        combos = displayCombos,
+    }
+    local diag = {
+        label = "UI_MinidoracatAutoDrive_SectionDiag", icon = "document", group = "addon", order = 15.3,
+        ticks = {
+            { label = "UI_MinidoracatAutoDrive_ExportTelemetry",
+                tooltip = "UI_MinidoracatAutoDrive_ExportTelemetry_tooltip",
+                default = false, get = telemetryEnabled, set = setTelemetryEnabled },
+            { label = "UI_MinidoracatAutoDrive_DiagLine",
+                tooltip = "UI_MinidoracatAutoDrive_DiagLine_tooltip",
+                default = false, get = HUD.diagLine, set = HUD.setDiagLine },
+            { label = "UI_MinidoracatAutoDrive_ShareDiagnostics",
+                tooltip = "UI_MinidoracatAutoDrive_ShareDiagnostics_tooltip",
+                default = true, get = shareDiagnostics, set = setShareDiagnostics },
+        },
+        combos = {
             { label = "UI_MinidoracatAutoDrive_TelemetryRetentionDays",
                 tooltip = "UI_MinidoracatAutoDrive_TelemetryRetentionDays_tooltip",
                 items = {
@@ -4135,74 +4284,40 @@ local function registerMiniMapSettings()
                     return optionIndex("TelemetryRetentionDays", 3, 5)
                 end,
                 set = setTelemetryRetentionIndex },
-            { label = "UI_MinidoracatAutoDrive_ManualResume",
-                tooltip = "UI_MinidoracatAutoDrive_ManualResume_tooltip",
-                items = MANUAL_RESUME_KEYS,
-                default = 1,
-                get = manualResumeIndex, set = setManualResumeIndex },
-            { label = "UI_MinidoracatAutoDrive_UTurnMode",
-                tooltip = "UI_MinidoracatAutoDrive_UTurnMode_tooltip",
-                items = UTURN_KEYS,
-                default = 1,
-                get = uturnIndex, set = setUTurnIndex },
-            { label = "UI_MinidoracatAutoDrive_PerceptionDistance",
-                tooltip = "UI_MinidoracatAutoDrive_PerceptionDistance_tooltip",
-                items = PERCEPTION_KEYS,
-                default = PERCEPTION_DEFAULT,
-                get = perceptionIndex, set = setPerceptionIndex },
-            { label = "UI_MinidoracatAutoDrive_AnimalDodge",
-                tooltip = "UI_MinidoracatAutoDrive_AnimalDodge_tooltip",
-                items = HUD.ANIMAL_DODGE_KEYS,
-                default = 2,
-                get = HUD.animalDodge, set = HUD.setAnimalDodge },
-            hudCombo("HUDTheme", THEME_KEYS, STYLE_METAL),
-            hudCombo("HUDLayout", {
-                "UI_MinidoracatAutoDrive_HUDLayoutFull",
-                "UI_MinidoracatAutoDrive_HUDLayoutCompact",
-            }, LAYOUT_FULL),
-            hudCombo("HUDScale", {
-                "UI_MinidoracatAutoDrive_HUDScale75",
-                "UI_MinidoracatAutoDrive_HUDScale100",
-                "UI_MinidoracatAutoDrive_HUDScale125",
-            }, 2, "UI_MinidoracatAutoDrive_HUDScale_tooltip"),
-            hudCombo("FSDOpacity", {
-                "UI_MinidoracatAutoDrive_FSDOpacity100",
-                "UI_MinidoracatAutoDrive_FSDOpacity80",
-                "UI_MinidoracatAutoDrive_FSDOpacity60",
-            }, 1, "UI_MinidoracatAutoDrive_FSDOpacity_tooltip"),
-            hudCombo("FSDCardPos", HUD.FSD_CARD_POS_KEYS, 1, "UI_MinidoracatAutoDrive_FSDCardPos_tooltip"),
-            hudCombo("Units", {
-                "UI_MinidoracatAutoDrive_UnitsMetric",
-                "UI_MinidoracatAutoDrive_UnitsImperial",
-            }, 1, "UI_MinidoracatAutoDrive_Units_tooltip"),
         },
     }
     if api.settingsApiVersion >= 2 then
-        spec.actions = {
+        -- 匯出診斷（單一檔案）排第一：回報先用它，要更早的紀錄才壓縮整個資料夾
+        diag.actions = {
+            { label = "UI_MinidoracatAutoDrive_ExportDiag",
+                tooltip = "UI_MinidoracatAutoDrive_ExportDiag_tooltip",
+                run = function(pn) if MDADDiagExport then MDADDiagExport.start(pn) end end },
+            { label = "UI_MinidoracatAutoDrive_ReportIssue",
+                tooltip = "UI_MinidoracatAutoDrive_ReportIssue_tooltip",
+                run = function(pn) copyDiag(pn, "copyReportLink") end },
             { label = "UI_MinidoracatAutoDrive_CopyLatestTelemetry",
                 tooltip = "UI_MinidoracatAutoDrive_CopyLatestTelemetry_tooltip",
                 run = function(pn) copyDiag(pn, "copyLatestPath") end },
             { label = "UI_MinidoracatAutoDrive_CopyTelemetryFolder",
                 tooltip = "UI_MinidoracatAutoDrive_CopyTelemetryFolder_tooltip",
                 run = function(pn) copyDiag(pn, "copyFolderPath") end },
-            { label = "UI_MinidoracatAutoDrive_ReportIssue",
-                tooltip = "UI_MinidoracatAutoDrive_ReportIssue_tooltip",
-                run = function(pn) copyDiag(pn, "copyReportLink") end },
-            { label = "UI_MinidoracatAutoDrive_ExportDiag",
-                tooltip = "UI_MinidoracatAutoDrive_ExportDiag_tooltip",
-                run = function(pn) if MDADDiagExport then MDADDiagExport.start(pn) end end },
         }
     end
     -- v3 以下忽略 sliders：音量仍可從 ESC 與 HUD 拉桿改，不另做 combo 退路。
     if api.settingsApiVersion >= 4 then
-        spec.sliders = {
+        voice.sliders = {
             { label = "UI_MinidoracatAutoDrive_VoiceVolume",
                 tooltip = "UI_MinidoracatAutoDrive_VoiceVolume_tooltip",
                 min = 0, max = 100, step = VOICE_VOLUME_STEP, default = VOICE_VOLUME_DEFAULT,
                 fmt = "%d%%", get = voiceVolume, set = setVoiceVolume },
         }
     end
-    if api.registerSettingsSection(MDAD.MOD_ID, spec) == true then
+    -- 四個都註冊（同 owner 重註冊＝熱更新）；任一失敗就不記版本，下次 OnGameBoot 整組再試
+    local ok = api.registerSettingsSection(MDAD.MOD_ID, drive) == true
+    ok = api.registerSettingsSection(MDAD.MOD_ID .. ".voice", voice) == true and ok
+    ok = api.registerSettingsSection(MDAD.MOD_ID .. ".display", display) == true and ok
+    ok = api.registerSettingsSection(MDAD.MOD_ID .. ".diag", diag) == true and ok
+    if ok then
         miniMapSettingsApi = api.settingsApiVersion
     end
 end

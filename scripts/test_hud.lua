@@ -81,6 +81,22 @@ local texts = {
     UI_MinidoracatAutoDrive_HUDSpeedServerNone = "NOLIMIT",
     UI_MinidoracatAutoDrive_HUDSpeedGearMax = "GEARMAX",
     UI_MinidoracatAutoDrive_HUDSpeedFactorValue = "%1/%2",
+    UI_MinidoracatAutoDrive_HUDSpeedColCaps = "CAPS",
+    UI_MinidoracatAutoDrive_SectionDrive = "AD: Driving",
+    UI_MinidoracatAutoDrive_SectionVoice = "AD: Voice & pauses",
+    UI_MinidoracatAutoDrive_SectionDisplay = "AD: Display",
+    UI_MinidoracatAutoDrive_SectionDiag = "AD: Diagnostics",
+    UI_MinidoracatAutoDrive_HUDSpeedColLive = "LIVE",
+    UI_MinidoracatAutoDrive_HUDSpeedRowVehicle = "VEHICLE",
+    UI_MinidoracatAutoDrive_HUDSpeedRowServer = "SERVER",
+    UI_MinidoracatAutoDrive_HUDSpeedRowSandbox = "SANDBOX",
+    UI_MinidoracatAutoDrive_HUDSpeedRowGear = "GEAR",
+    UI_MinidoracatAutoDrive_HUDSpeedRowCurve = "CORNER LIMIT",
+    UI_MinidoracatAutoDrive_HUDSpeedRowVis = "VIS LIMIT",
+    UI_MinidoracatAutoDrive_HUDSpeedRowFactor = "FACTOR LIMIT",
+    UI_MinidoracatAutoDrive_HUDSpeedRowTarget = "TARGET",
+    UI_MinidoracatAutoDrive_HUDSpeedRowWhy = "WHY",
+    UI_MinidoracatAutoDrive_HUDSpeedLegend = "GREEN HEADROOM, RED/AMBER HOLDING",
     UI_MinidoracatAutoDrive_HUDSpeed = "SPEED",
     UI_MinidoracatAutoDrive_SlowWhy_curve = "CURVE",
     UI_MinidoracatAutoDrive_SlowWhy_none = "NONE",
@@ -410,9 +426,13 @@ end
 
 local optionSets = {}
 local function newOptions(id)
-    local options = { id = id, dict = {} }
+    -- order：ESC 頁由上到下的列（"#"＋小標題鍵、"-"＝分隔線、其餘＝option id），(esc-titles) 用
+    local options = { id = id, dict = {}, order = {} }
     function options:addDescription() end
+    function options:addTitle(name) self.order[#self.order + 1] = "#" .. name end
+    function options:addSeparator() self.order[#self.order + 1] = "-" end
     function options:addComboBox(optionId)
+        self.order[#self.order + 1] = optionId
         local option = { selected = 1, items = {} }
         function option:addItem(_, selected)
             self.items[#self.items + 1] = true
@@ -424,6 +444,7 @@ local function newOptions(id)
         return option
     end
     function options:addTickBox(optionId, _, default)
+        self.order[#self.order + 1] = optionId
         local option = { value = default == true, default = default == true }
         function option:getValue() return self.value end
         function option:setValue(value) self.value = value == true end
@@ -432,6 +453,7 @@ local function newOptions(id)
     end
     -- PZAPI/ModOptions.lua:206-215：slider option 只有 value（數字）
     function options:addSlider(optionId, _, min, max, step, default)
+        self.order[#self.order + 1] = optionId
         local option = { value = default, default = default, min = min, max = max, step = step }
         function option:getValue() return self.value end
         function option:setValue(value) self.value = value end
@@ -441,6 +463,7 @@ local function newOptions(id)
     -- PZAPI/ModOptions.lua:230-245：button option 只記 onclick；MainOptions.lua:2979
     -- 以 setOnClick(onclick, args) 接線，點擊呼叫 onclick(target, button)。
     function options:addButton(optionId, name, tooltip, onclick)
+        self.order[#self.order + 1] = optionId
         local option = { type = "button", name = name, tooltip = tooltip, onclick = onclick }
         self.dict[optionId] = option
         return option
@@ -615,18 +638,24 @@ MDADOverlay = {
     clearTrail = function() trajectoryClearCalls = trajectoryClearCalls + 1 end,
     setTrajectoryWidth = function(value) trajectoryWidthSet = value; return true end,
 }
-local registeredMiniMapSection = nil
-local registeredMiniMapOwner = nil
+-- 1212 H4：四個分類各一個 owner；mm(kind, id) 跨分類以 option id 找 tick／combo／slider／action
+local miniMapSections = {}
 local miniMapRegisterCalls = 0
 MinidoracatMiniMapAPI = {
     settingsApiVersion = 1,
     registerSettingsSection = function(owner, spec)
         miniMapRegisterCalls = miniMapRegisterCalls + 1
-        registeredMiniMapOwner = owner
-        registeredMiniMapSection = spec
+        miniMapSections[owner] = spec
         return true
     end,
 }
+local function mm(kind, id)
+    for _, spec in pairs(miniMapSections) do
+        for _, item in ipairs(spec[kind] or {}) do
+            if item.label == "UI_MinidoracatAutoDrive_" .. id then return item end
+        end
+    end
+end
 
 local realRequire = require
 local source = "MOD/MinidoracatAutoDriveFor42/Contents/mods/MinidoracatAutoDriveFor42/42/media/lua/client/MDAD_HUD.lua"
@@ -2563,7 +2592,8 @@ do
     UIManager, VehicleUtils, ISVehicleMenu, ISVehiclePartMenu, ISRadioWindow = nil, nil, nil, nil, nil
     getGameSpeed, setGameSpeed, getSoundManager, BaseVehicle, getPerformance = nil, nil, nil, nil, nil
     Keyboard, KeybindId, getKeyName = nil, nil, nil
-    MDADDash, MDADDashKey = nil, nil
+    -- 遊戲裡儀表檔比 HUD 早載入、之後不會消失；(mm-ids-unchanged) 重註冊時放回來，驗齒輪視窗也有各款色調
+    MDADDashForOptions, MDADDash, MDADDashKey = MDADDash, nil, nil
     tick()
 end
 check(panel._capLabelY < panel._capValueY and panel._capValueX == panel._capX
@@ -2945,7 +2975,46 @@ do
         checkEq(panel._pinRows[8][2], "25/" .. texts["UI_MinidoracatAutoDrive_HUDStatusSlow_" .. case[2]],
             case[1] .. " factor is categorised as " .. case[2])
     end
+    -- (speed-cat-unmapped) 1212 M3：Driver 實際會送的七個理由碼過去落到 other（安全減速），各歸到它真正的類別
+    for _, case in ipairs({ { "start-near", "dodge" }, { "lag", "dodge" }, { "proof-tight", "dodge" }, { "cut", "dodge" },
+            { "blocked-approach", "dodge" }, { "curve", "curve" }, { "summon-zombie", "zombie" } }) do
+        info[8], info[9] = 25, case[1]
+        panel:refresh(t0 + 4520)
+        checkEq(panel._pinRows[8][2], "25/" .. texts["UI_MinidoracatAutoDrive_HUDStatusSlow_" .. case[2]],
+            "(speed-cat-unmapped) " .. case[1] .. " factor is categorised as " .. case[2])
+    end
     info[8], info[9] = nil, nil
+    -- (pin-why-short) 主因全文超出框內寬：答案卡改短類別字，全文仍在巡航上限 tooltip
+    do
+        local longWhy = string.rep("A", 120)
+        texts.UI_MinidoracatAutoDrive_SlowWhy_curve = longWhy
+        panel:refresh(t0 + 4530)
+        local why = panel._pinRows[10][2]
+        check(why == texts.UI_MinidoracatAutoDrive_HUDStatusSlow_curve
+            and panel._pinWhyX + #why * 7 <= panel._pinW - 24 and panel.capTip.tooltip:find(longWhy, 1, true),
+            "(pin-why-short) a main reason wider than the box falls back to the short category; the full text stays in the tooltip ("
+                .. tostring(why) .. ")")
+        texts.UI_MinidoracatAutoDrive_SlowWhy_curve = "CURVE"
+        panel:refresh(t0 + 4540)
+        checkEq(panel._pinRows[10][2], "CURVE", "(pin-why-short) a main reason that fits stays in full")
+    end
+    -- (pin-units) 單位只寫在答案卡，英制換算數值並寫 mph；數值欄不帶單位
+    do
+        local units = optionSets.MinidoracatAutoDrive:getOption("Units")
+        units:setValue(2)
+        panel:applyLayout()
+        panel:refresh(t0 + 4550)
+        local r = panel._pinRows
+        check(panel._pinAnsR == " / " .. r[5][1] .. " 75 mph" and r[1][2] == "75"
+            and r[9][2] == string.format("%d", math.floor(info[4] * 0.621371 + 0.5))
+            and not r[1][2]:find("mph", 1, true),
+            "(pin-units) imperial details convert values and write the unit once on the answer card ("
+                .. tostring(panel._pinAnsR) .. " / " .. tostring(r[9][2]) .. ")")
+        units:setValue(1)
+        panel:applyLayout()
+        panel:refresh(t0 + 4560)
+        checkEq(panel._pinAnsR, " / " .. panel._pinRows[5][1] .. " 120 km/h", "(pin-units) metric answer card ends with km/h")
+    end
     -- 伺服器速限 70：極速 70 的車實際只到 ~58（引擎以放大後車速對照極速），車輛列顯示換算值
     MDAD.Drive.serverSpeedLimit = function() return 70 end
     info[1] = 70
@@ -2981,7 +3050,20 @@ do
     check(box.y == panel.y - box.height - 4, "with room the default dock is not moved")
     box.drawTextRight = function() pinDraws = pinDraws + 1 end
     box:prerender()
-    check(pinDraws == 10, "pinned details draw every row (" .. pinDraws .. ")")
+    check(pinDraws == 7, "pinned details draw every limit row value (" .. pinDraws .. ")")
+    -- (pin-answer-first) 答案卡（目前目標／巡航上限，下一行主因）是框裡最先畫的字，位置在所有限制列之上
+    do
+        local drawn, ys, rightY = {}, {}, math.huge
+        box.drawText = function(_, s, _, y) drawn[#drawn + 1] = s; ys[#ys + 1] = y end
+        box.drawTextRight = function(_, _, _, y) rightY = math.min(rightY, y) end
+        box:prerender()
+        box.drawText = nil
+        local r = panel._pinRows
+        check(drawn[1] == panel._pinAnsL and drawn[2] == r[9][2] and drawn[3] == " / " .. r[5][1] .. " 120 km/h"
+            and drawn[4] == r[10][1] and drawn[5] == r[10][2] and ys[5] < rightY,
+            "(pin-answer-first) the answer card (target / cruise limit, then main reason) is drawn first, above every limit row")
+        box.drawTextRight = function() pinDraws = pinDraws + 1 end
+    end
     click(panel.collapseButton)
     panel:refresh(t0 + 5000)
     check(box.visible, "the details window is separate: collapsing the HUD keeps it")
@@ -3281,56 +3363,72 @@ check(type(options) == "table", "ModOptions namespace registered")
 check(options:getOption("ShowTrajectory"):getValue() == true
     and options:getOption("TrajectoryWidth"):getValue() == 2,
     "trajectory options register visible=true and standard width defaults")
-check(type(registeredMiniMapSection) == "table"
-    and registeredMiniMapOwner == "MinidoracatAutoDriveFor42"
-    and registeredMiniMapSection.lane == nil
-    and registeredMiniMapSection.actions == nil,
-    "v1 MiniMap spec registers ticks/combos without actions or host layout fields")
--- 齒輪視窗分類（settings v5 欄位；舊主 MOD 忽略）：label 用短名、不用 ESC 頁標題
-check(registeredMiniMapSection.label == "UI_MinidoracatAutoDrive_Section"
-    and registeredMiniMapSection.icon == "gauge"
-    and registeredMiniMapSection.group == "addon"
-    and registeredMiniMapSection.order == 15
-    and registeredMiniMapSection.sliders == nil,
-    "MiniMap section carries the short label, gauge icon, addon group, order 15 and no v4 sliders on v1")
--- 每個 tick／combo 的 default 必須等於 ESC 的預設（label 尾段＝option id）；
--- v5 的「重設此分類」跳過沒 default 的 tick，漏寫就會把開著的選項重設成 false。
+-- (mm-sections-4) 1212 H4：齒輪視窗拆成四個分類（駕駛／語音與暫停／顯示與外觀／診斷與回報），各自 owner、圖標與 order；
+-- v1 不帶 actions／sliders 與主 MOD 版面欄位
 do
-    local section = registeredMiniMapSection
-    checkEq(#section.ticks, 11, "MiniMap section keeps eleven ticks")
-    for i, tick in ipairs(section.ticks) do
-        local id = tick.label:gsub("^UI_MinidoracatAutoDrive_", "")
-        local esc = options:getOption(id)
-        check(esc ~= nil and type(tick.default) == "boolean" and tick.default == esc.default,
-            "tick " .. i .. " (" .. id .. ") has an explicit default equal to the ESC default")
+    local P, ok = "MinidoracatAutoDriveFor42", true
+    local want = {
+        [P] = { "SectionDrive", "gauge", 15 }, [P .. ".voice"] = { "SectionVoice", "bell", 15.1 },
+        [P .. ".display"] = { "SectionDisplay", "sidebar", 15.2 }, [P .. ".diag"] = { "SectionDiag", "document", 15.3 },
+    }
+    local n = 0
+    for owner, spec in pairs(miniMapSections) do
+        n = n + 1
+        local w = want[owner]
+        ok = ok and w ~= nil and spec.label == "UI_MinidoracatAutoDrive_" .. w[1] and spec.icon == w[2]
+            and spec.order == w[3] and spec.group == "addon" and spec.lane == nil and spec.actions == nil
+            and spec.sliders == nil and texts["UI_MinidoracatAutoDrive_" .. w[1]] ~= nil
     end
-    checkEq(#section.combos, 14, "MiniMap section has eight setting combos plus six HUD combos")
-    for i, combo in ipairs(section.combos) do
-        local id = combo.label:gsub("^UI_MinidoracatAutoDrive_", "")
-        local esc = options:getOption(id)
-        check(esc ~= nil and combo.default == esc.default and #combo.items == #esc.items,
-            "combo " .. i .. " (" .. id .. ") mirrors the ESC default and item count")
+    check(ok and n == 4, "(mm-sections-4) MiniMap gets four sections (drive/voice/display/diag) with their own owner, icon and order 15..15.3")
+end
+-- 每個 tick／combo 的 default 必須等於 ESC 的預設——v5 的「重設此分類」跳過沒 default 的 tick，漏寫就會把開著的選項重設成 false。
+do
+    for _, spec in pairs(miniMapSections) do
+        for i, tick in ipairs(spec.ticks or {}) do
+            local id = tick.label:gsub("^UI_MinidoracatAutoDrive_", "")
+            local esc = options:getOption(id)
+            check(esc ~= nil and type(tick.default) == "boolean" and tick.default == esc.default,
+                "tick " .. id .. " has an explicit default equal to the ESC default")
+        end
+        for i, combo in ipairs(spec.combos or {}) do
+            local id = combo.label:gsub("^UI_MinidoracatAutoDrive_", "")
+            local esc = options:getOption(id)
+            check(esc ~= nil and combo.default == esc.default and #combo.items == #esc.items,
+                "combo " .. id .. " mirrors the ESC default and item count")
+        end
     end
-    check(section.combos[9].label == "UI_MinidoracatAutoDrive_HUDTheme"
-        and #section.combos[9].items == 11
-        and section.combos[9].items[1] == "UI_MinidoracatAutoDrive_HUDThemeMetal"
-        and section.combos[10].label == "UI_MinidoracatAutoDrive_HUDLayout"
-        and section.combos[10].items[2] == "UI_MinidoracatAutoDrive_HUDLayoutCompact"
-        and section.combos[11].label == "UI_MinidoracatAutoDrive_HUDScale"
-        and section.combos[11].items[1] == "UI_MinidoracatAutoDrive_HUDScale75"
-        and section.combos[9].default == 1 and section.combos[10].default == 1
-        and section.combos[11].default == 2
-        and section.combos[12].label == "UI_MinidoracatAutoDrive_FSDOpacity"
-        and #section.combos[12].items == 3 and section.combos[12].default == 1
-        and section.combos[12].tooltip == "UI_MinidoracatAutoDrive_FSDOpacity_tooltip"
-        and section.combos[13].label == "UI_MinidoracatAutoDrive_FSDCardPos" and #section.combos[13].items == 4
-        and section.combos[13].default == 1 and section.combos[13].tooltip == "UI_MinidoracatAutoDrive_FSDCardPos_tooltip",
-        "HUD theme/layout/scale/FSD-opacity/FSD-position combos follow the existing combos with defaults 1/1/2/1/1")
+    local theme, layout, scale = mm("combos", "HUDTheme"), mm("combos", "HUDLayout"), mm("combos", "HUDScale")
+    local fsdO, fsdP = mm("combos", "FSDOpacity"), mm("combos", "FSDCardPos")
+    check(#theme.items == 11 and theme.items[1] == "UI_MinidoracatAutoDrive_HUDThemeMetal"
+        and layout.items[2] == "UI_MinidoracatAutoDrive_HUDLayoutCompact"
+        and scale.items[1] == "UI_MinidoracatAutoDrive_HUDScale75"
+        and theme.default == 1 and layout.default == 1 and scale.default == 2
+        and #fsdO.items == 3 and fsdO.default == 1 and fsdO.tooltip == "UI_MinidoracatAutoDrive_FSDOpacity_tooltip"
+        and #fsdP.items == 4 and fsdP.default == 1 and fsdP.tooltip == "UI_MinidoracatAutoDrive_FSDCardPos_tooltip"
+        and miniMapSections["MinidoracatAutoDriveFor42.display"].combos[1] == theme,
+        "HUD theme/layout/scale/FSD-opacity/FSD-position combos keep defaults 1/1/2/1/1; theme leads the display section")
+end
+-- (esc-titles) ESC 頁同樣四組：組前小標題（和齒輪視窗分類同一組翻譯鍵）、組間分隔線；匯出診斷是診斷組第一個
+do
+    local order = table.concat(options.order, " ")
+    local titles = {}
+    for _, row in ipairs(options.order) do
+        if row:sub(1, 1) == "#" or row == "-" then titles[#titles + 1] = row end
+    end
+    checkEq(table.concat(titles, " "),
+        "#UI_MinidoracatAutoDrive_SectionDrive - #UI_MinidoracatAutoDrive_SectionVoice - #UI_MinidoracatAutoDrive_SectionDisplay"
+            .. " - #UI_MinidoracatAutoDrive_SectionDiag",
+        "(esc-titles) ESC options get four titled groups separated by lines")
+    check(order:find("#UI_MinidoracatAutoDrive_SectionDrive AutoDetour ", 1, true)
+        and order:find("#UI_MinidoracatAutoDrive_SectionVoice VoiceEnabled ", 1, true)
+        and order:find("#UI_MinidoracatAutoDrive_SectionDisplay HUDTheme ", 1, true)
+        and order:find("#UI_MinidoracatAutoDrive_SectionDiag ExportDiag ReportIssue ", 1, true),
+        "(esc-titles) each ESC group starts with its first option; export diagnostics leads the diag group (" .. order .. ")")
 end
 -- 診斷行（1010，DiagLine 預設關）：開著時 HUD 上方一行「限速理由碼 目標/實速 狀態 rev」，refresh 算好、prerender 零
 -- getter／零翻譯／零量測；獨立頂層框貼面板上緣外側，四個主題都不碰面板，停靠的速度明細框在它上面。
 do
-    local tick = registeredMiniMapSection.ticks[11]
+    local tick = mm("ticks", "DiagLine")
     check(tick.label == "UI_MinidoracatAutoDrive_DiagLine" and tick.default == false and tick.get() == false
         and options:getOption("DiagLine") ~= nil and options:getOption("DiagLine").default == false
         and MDAD.HUD.diagLine() == false,
@@ -3398,7 +3496,7 @@ end
 -- GEAR_MPH 寫錯一格＝(units-gear) 換算紅；speedShown 不貼巡航上限、帶邊沒遲滯、refresh 沒把上限傳進去或手動時也傳＝(units-cap) 紅。
 do
     local H = MDAD.HUD
-    local units, esc = registeredMiniMapSection.combos[14], options:getOption("Units")
+    local units, esc = mm("combos", "Units"), options:getOption("Units")
     check(units.label == "UI_MinidoracatAutoDrive_Units" and #units.items == 2 and units.default == 1
         and units.items[1] == "UI_MinidoracatAutoDrive_UnitsMetric" and units.items[2] == "UI_MinidoracatAutoDrive_UnitsImperial"
         and units.tooltip == "UI_MinidoracatAutoDrive_Units_tooltip" and esc ~= nil and esc.default == 1
@@ -3485,7 +3583,7 @@ do
     panel:refresh(nowMs)
     checkEq(panel._speedText, "44", "(units-hyst) back at 43.68 mph it keeps showing 44")
     state.cap = 70
-    local tick = registeredMiniMapSection.ticks[11]
+    local tick = mm("ticks", "DiagLine")
     tick.set(true)
     panel:refresh(nowMs)
     checkEq(panel._diagText, "curve-coast 18/70 follow 9999z", "(units-diag) the diag line stays in km/h")
@@ -3516,23 +3614,23 @@ do
     options:apply()
     panel:refresh(nowMs)
 end
-check(registeredMiniMapSection.ticks[2].label == "UI_MinidoracatAutoDrive_VoiceEnabled"
-    and registeredMiniMapSection.ticks[2].get() == true,
+check(mm("ticks", "VoiceEnabled").label == "UI_MinidoracatAutoDrive_VoiceEnabled"
+    and mm("ticks", "VoiceEnabled").get() == true,
     "MiniMap section exposes the voice tick between trajectory and telemetry")
-registeredMiniMapSection.ticks[2].set(false)
+mm("ticks", "VoiceEnabled").set(false)
 check(MDAD.HUD.voiceEnabled() == false
     and options:getOption("VoiceEnabled"):getValue() == false,
     "MiniMap voice tick writes the shared VoiceEnabled option")
-registeredMiniMapSection.ticks[2].set(true)
-check(registeredMiniMapSection.ticks[3].label == "UI_MinidoracatAutoDrive_AutoDetour"
-    and registeredMiniMapSection.ticks[3].get() == true
+mm("ticks", "VoiceEnabled").set(true)
+check(mm("ticks", "AutoDetour").label == "UI_MinidoracatAutoDrive_AutoDetour"
+    and mm("ticks", "AutoDetour").get() == true
     and MDAD.HUD.autoDetour() == true,
     "auto-detour tick defaults on (0928m) and sits before telemetry")
-registeredMiniMapSection.ticks[3].set(false)
+mm("ticks", "AutoDetour").set(false)
 check(MDAD.HUD.autoDetour() == false
     and options:getOption("AutoDetour"):getValue() == false,
     "MiniMap auto-detour tick writes the shared AutoDetour option")
-registeredMiniMapSection.ticks[3].set(true)
+mm("ticks", "AutoDetour").set(true)
 check(options:getOption("ExportTelemetry"):getValue() == false
     and options:getOption("TelemetryRetentionDays"):getValue() == 3
     and MDAD.HUD.telemetryEnabled() == false
@@ -3554,37 +3652,33 @@ check(not MDAD.HUD.setTelemetryRetentionDays(2)
     and optionSaveCalls == invalidRetentionSaves,
     "invalid retention days rejected without saving")
 -- 側向脫困 tick（1006 實驗；2026-10-06 使用者裁定：玩家選項、預設關）坐在改道之後
-check(registeredMiniMapSection.ticks[4].label == "UI_MinidoracatAutoDrive_SideEscape"
-    and registeredMiniMapSection.ticks[4].get() == false
+check(mm("ticks", "SideEscape").label == "UI_MinidoracatAutoDrive_SideEscape"
+    and mm("ticks", "SideEscape").get() == false
     and MDAD.HUD.sideEscape() == false
     and options:getOption("SideEscape") ~= nil,
     "side-escape tick defaults off and sits right after auto-detour")
-registeredMiniMapSection.ticks[4].set(true)
+mm("ticks", "SideEscape").set(true)
 check(MDAD.HUD.sideEscape() == true
     and options:getOption("SideEscape"):getValue() == true,
     "MiniMap side-escape tick writes the shared SideEscape option")
 check(MDAD.HUD.setSideEscape(false) and MDAD.HUD.sideEscape() == false,
     "HUD.setSideEscape writes back off")
 -- 閃避殭屍 tick（0906c；預設開）坐在側向脫困與診斷之間
-check(registeredMiniMapSection.ticks[5].label == "UI_MinidoracatAutoDrive_ZombieDodge"
-    and registeredMiniMapSection.ticks[5].get() == true
+check(mm("ticks", "ZombieDodge").label == "UI_MinidoracatAutoDrive_ZombieDodge"
+    and mm("ticks", "ZombieDodge").get() == true
     and MDAD.HUD.zombieDodge() == true,
     "zombie-dodge tick defaults on and sits between side-escape and telemetry")
-registeredMiniMapSection.ticks[5].set(false)
+mm("ticks", "ZombieDodge").set(false)
 check(MDAD.HUD.zombieDodge() == false
     and options:getOption("ZombieDodge"):getValue() == false,
     "MiniMap zombie-dodge tick writes the shared ZombieDodge option")
-registeredMiniMapSection.ticks[5].set(true)
-registeredMiniMapSection.ticks[6].set(false)
+mm("ticks", "ZombieDodge").set(true)
+mm("ticks", "ExportTelemetry").set(false)
 check(not MDAD.HUD.telemetryEnabled()
     and options:getOption("ExportTelemetry"):getValue() == false,
     "MiniMap telemetry tick writes the same AutoDrive ModOptions value")
 do
-    local stuckTick, arrivalTick
-    for _, tick in ipairs(registeredMiniMapSection.ticks) do
-        if tick.label == "UI_MinidoracatAutoDrive_PauseOnStuck" then stuckTick = tick end
-        if tick.label == "UI_MinidoracatAutoDrive_PauseOnArrival" then arrivalTick = tick end
-    end
+    local stuckTick, arrivalTick = mm("ticks", "PauseOnStuck"), mm("ticks", "PauseOnArrival")
     check(stuckTick and stuckTick.get() == true and MDAD.HUD.pauseOnStuck() == true
         and options:getOption("PauseOnStuck"):getValue() == true,
         "受困暫停在 MiniMap、ESC 與 Driver getter 預設開啟")
@@ -3622,12 +3716,12 @@ do
         and MDAD.HUD.pauseOnStuck() == true,
         "ESC 開啟抵達暫停不更動受困暫停")
 end
-registeredMiniMapSection.combos[4].set(5)
+mm("combos", "TelemetryRetentionDays").set(5)
 check(MDAD.HUD.telemetryRetentionDays() == 30
     and options:getOption("TelemetryRetentionDays"):getValue() == 5,
     "MiniMap retention combo writes shared option as days")
 -- 語音語言 combo（2026-09-02）：index 1 跟隨、2..4＝Voice.PACKS；MiniMap 與 ESC 共用同一 option
-local voiceLangCombo = registeredMiniMapSection.combos[2]
+local voiceLangCombo = mm("combos", "VoiceLanguage")
 check(voiceLangCombo.label == "UI_MinidoracatAutoDrive_VoiceLanguage"
     and #voiceLangCombo.items == 4
     and voiceLangCombo.items[1] == "UI_MinidoracatAutoDrive_VoiceLangAuto"
@@ -3644,7 +3738,7 @@ check(not MDAD.HUD.setVoiceLanguageIndex(5) and not MDAD.HUD.setVoiceLanguageInd
     and MDAD.HUD.voiceLanguage() == "ja" and optionSaveCalls == voiceLangSaves,
     "out-of-range voice language index rejected without saving")
 -- 語音聲音 combo（2026-09-29）：index＝Voice.ACTORS 順序，1＝stacy 為預設；MiniMap 與 ESC 共用
-local voiceActorCombo = registeredMiniMapSection.combos[3]
+local voiceActorCombo = mm("combos", "VoiceActor")
 check(voiceActorCombo.label == "UI_MinidoracatAutoDrive_VoiceActor"
     and #voiceActorCombo.items == 3
     and voiceActorCombo.items[1] == "UI_MinidoracatAutoDrive_VoiceActor_stacy"
@@ -3666,7 +3760,7 @@ checkEq(MDAD.HUD.voiceActor(), "stacy", "corrupt voice actor option reads back a
 voiceActorCombo.set(1)
 -- 手動介入後 combo（2026-09-06 使用者裁定預設「不自動恢復」）：index 1＝0ms（介入即關閉），
 -- 2..5＝2/3/5/10 秒；Driver 讀 manualResumeMs、MiniMap 與 ESC 共用同一 option
-local manualResumeCombo = registeredMiniMapSection.combos[5]
+local manualResumeCombo = mm("combos", "ManualResume")
 check(manualResumeCombo.label == "UI_MinidoracatAutoDrive_ManualResume"
     and #manualResumeCombo.items == 5
     and manualResumeCombo.items[1] == "UI_MinidoracatAutoDrive_ManualResumeOff"
@@ -3690,7 +3784,7 @@ manualResumeCombo.set(1)
 checkEq(MDAD.HUD.manualResumeMs(), 0, "back to off = 0 ms")
 -- 調頭方式 combo（2026-09-06 使用者裁定預設「溫和」）：index 1＝gentle、2＝fast；Driver 每次
 -- 調頭開始讀 uturnMode；MiniMap 與 ESC 共用同一 option
-local uturnCombo = registeredMiniMapSection.combos[6]
+local uturnCombo = mm("combos", "UTurnMode")
 check(uturnCombo.label == "UI_MinidoracatAutoDrive_UTurnMode"
     and #uturnCombo.items == 2
     and uturnCombo.items[1] == "UI_MinidoracatAutoDrive_UTurnGentle"
@@ -3711,7 +3805,7 @@ options:getOption("UTurnMode"):setValue(9)
 checkEq(MDAD.HUD.uturnMode(), "gentle", "corrupt U-turn option reads back as gentle")
 uturnCombo.set(1)
 do
-    local perception = registeredMiniMapSection.combos[7]
+    local perception = mm("combos", "PerceptionDistance")
     checkEq(MDAD.HUD.perceptionDistance(), 120, "new sensing default is 120 metres")
     perception.set(1)
     checkEq(MDAD.HUD.perceptionDistance(), 48, "MiniMap can select the lower sensing distance")
@@ -3730,7 +3824,7 @@ do
     local escAnimal = options:getOption("AnimalDodge")
     check(escAnimal ~= nil and #escAnimal.items == 3 and escAnimal:getValue() == 2,
         "ESC registers the AnimalDodge combo with three items and large animals as default")
-    local animal = registeredMiniMapSection.combos[8]
+    local animal = mm("combos", "AnimalDodge")
     check(animal.label == "UI_MinidoracatAutoDrive_AnimalDodge"
         and animal.items == MDAD.HUD.ANIMAL_DODGE_KEYS and #animal.items == 3
         and animal.default == 2 and animal.get() == 2,
@@ -3759,11 +3853,11 @@ check(options:getOption("ShowTrajectory"):getValue() == false
     and trajectoryClearCalls > 0
     and optionSaveCalls == trajectorySaves + 1,
     "visibility setter updates ModOptions, clears active trails, and persists")
-registeredMiniMapSection.ticks[1].set(true)
+mm("ticks", "ShowTrajectory").set(true)
 check(MDAD.HUD.trajectoryVisible()
     and options:getOption("ShowTrajectory"):getValue() == true,
     "MiniMap tick callback writes the same AutoDrive ModOptions value")
-registeredMiniMapSection.combos[1].set(3)
+mm("combos", "TrajectoryWidth").set(3)
 check(MDAD.HUD.trajectoryWidth() == 3
     and options:getOption("TrajectoryWidth"):getValue() == 3
     and trajectoryWidthSet == 3,
@@ -3774,8 +3868,8 @@ check(not MDAD.HUD.setTrajectoryWidth(4)
     "invalid trajectory width is rejected without saving")
 MDAD.HUD.setTrajectoryWidth(2)
 fire(Events.OnGameBoot)
-check(miniMapRegisterCalls == 1,
-    "OnGameBoot does not duplicate a successful MiniMap settings registration")
+check(miniMapRegisterCalls == 4,
+    "OnGameBoot does not duplicate a successful MiniMap settings registration (four sections once)")
 local copyLatestPn = nil
 local copyFolderPn = nil
 local copyReportPn = nil
@@ -3795,12 +3889,20 @@ MDADDiagnostics = {
 }
 MinidoracatMiniMapAPI.settingsApiVersion = 2
 fire(Events.OnGameBoot)
-checkEq(miniMapRegisterCalls, 2, "API v2 upgrade re-registers settings once")
-check(registeredMiniMapSection.actions ~= nil,
-    "v2 MiniMap spec exposes actions")
-local latestAction = registeredMiniMapSection.actions[1]
-local folderAction = registeredMiniMapSection.actions[2]
-local reportAction = registeredMiniMapSection.actions[3]
+checkEq(miniMapRegisterCalls, 8, "API v2 upgrade re-registers the four sections once")
+-- (mm-diag-export-first) 回報先用「匯出診斷（單一檔案）」：診斷分類的動作它排第一，其他三個分類沒有動作
+do
+    local acts, others = miniMapSections["MinidoracatAutoDriveFor42.diag"].actions, 0
+    for owner, spec in pairs(miniMapSections) do
+        if owner ~= "MinidoracatAutoDriveFor42.diag" and spec.actions then others = others + 1 end
+    end
+    check(acts and #acts == 4 and acts[1].label == "UI_MinidoracatAutoDrive_ExportDiag"
+        and acts[2].label == "UI_MinidoracatAutoDrive_ReportIssue" and others == 0,
+        "(mm-diag-export-first) v2 diag section leads with export diagnostics, then report issue")
+end
+local latestAction = mm("actions", "CopyLatestTelemetry")
+local folderAction = mm("actions", "CopyTelemetryFolder")
+local reportAction = mm("actions", "ReportIssue")
 check(latestAction.label == "UI_MinidoracatAutoDrive_CopyLatestTelemetry"
     and type(latestAction.tooltip) == "string" and latestAction.tooltip ~= ""
     and type(latestAction.run) == "function"
@@ -3837,10 +3939,10 @@ do
     local exportPn = nil
     local savedExport = MDADDiagExport
     MDADDiagExport = { start = function(pn) exportPn = pn; return true end }
-    local action = registeredMiniMapSection.actions[4]
+    local action = mm("actions", "ExportDiag")
     check(action and action.label == "UI_MinidoracatAutoDrive_ExportDiag"
         and action.tooltip == "UI_MinidoracatAutoDrive_ExportDiag_tooltip" and type(action.run) == "function",
-        "MiniMap v2 actions end with the export-diagnostics action")
+        "MiniMap v2 diag actions include the export-diagnostics action")
     if action then action.run(1) end
     checkEq(exportPn, 1, "export action starts the export for the given playerNum")
     local button = options:getOption("ExportDiag")
@@ -3855,9 +3957,9 @@ end
 -- 主 MOD 升到 v4：重註冊一次，多出語音音量滑桿（同一個 VoiceVolume option）
 MinidoracatMiniMapAPI.settingsApiVersion = 4
 fire(Events.OnGameBoot)
-checkEq(miniMapRegisterCalls, 3, "API v4 upgrade re-registers settings once")
+checkEq(miniMapRegisterCalls, 12, "API v4 upgrade re-registers the four sections once")
 do
-    local sliders = registeredMiniMapSection.sliders
+    local sliders = miniMapSections["MinidoracatAutoDriveFor42.voice"].sliders
     local slider = sliders and sliders[1]
     local esc = options:getOption("VoiceVolume")
     check(slider ~= nil and #sliders == 1
@@ -3873,9 +3975,9 @@ do
         "MiniMap volume slider writes and persists the shared VoiceVolume option")
     esc:setValue(before)
     -- HUD 外觀 combo 走 setClientOption（apply＋save）：HUD 立刻換主題／佈局，與 ESC 套用同一路徑
-    local theme = registeredMiniMapSection.combos[9]
-    local layout = registeredMiniMapSection.combos[10]
-    local scale = registeredMiniMapSection.combos[11]
+    local theme = mm("combos", "HUDTheme")
+    local layout = mm("combos", "HUDLayout")
+    local scale = mm("combos", "HUDScale")
     saves = optionSaveCalls
     check(theme.set(3) and layout.set(2) and scale.set(3)
         and panel._style == 3 and panel._layout == 2
@@ -3895,10 +3997,53 @@ end
 MinidoracatMiniMapAPI.settingsApiVersion = 5
 fire(Events.OnGameBoot)
 fire(Events.OnGameBoot)
-checkEq(miniMapRegisterCalls, 4, "API v5 upgrade re-registers settings exactly once")
-check(registeredMiniMapSection.sliders ~= nil and registeredMiniMapSection.actions ~= nil
-    and registeredMiniMapSection.order == 15,
+checkEq(miniMapRegisterCalls, 16, "API v5 upgrade re-registers the four sections exactly once")
+check(mm("sliders", "VoiceVolume") ~= nil and mm("actions", "ExportDiag") ~= nil
+    and miniMapSections.MinidoracatAutoDriveFor42.order == 15,
     "v5 spec keeps actions, the volume slider and the v5 fields")
+-- (mm-sections-4) 四個分類任一個被拒（回 false）就不記版本：下次 OnGameBoot 整組重註冊，全部成功後才停
+do
+    local api, realRegister = MinidoracatMiniMapAPI, MinidoracatMiniMapAPI.registerSettingsSection
+    api.registerSettingsSection = function(owner, spec)
+        local ok = realRegister(owner, spec)
+        return ok and owner ~= "MinidoracatAutoDriveFor42.voice"
+    end
+    api.settingsApiVersion = 6
+    MDADDash = MDADDashForOptions
+    local calls = miniMapRegisterCalls
+    fire(Events.OnGameBoot)
+    fire(Events.OnGameBoot)
+    local retried = miniMapRegisterCalls - calls
+    api.registerSettingsSection = realRegister
+    fire(Events.OnGameBoot)
+    fire(Events.OnGameBoot)
+    MDADDash = nil
+    check(retried == 8 and miniMapRegisterCalls - calls == 12,
+        "(mm-sections-4) one rejected section keeps the version unrecorded so the next boot re-registers all four ("
+            .. retried .. "/" .. (miniMapRegisterCalls - calls) .. ")")
+    api.settingsApiVersion = 5
+end
+-- (mm-ids-unchanged) 滑桿（v4）與儀表色調都在時，四分類的 tick／combo／slider 聯集＝ESC 頁所有非按鈕選項，
+-- 不多不少、不重複（id 都沒改）
+do
+    local seen, missing, extra, dup = {}, {}, {}, {}
+    for _, spec in pairs(miniMapSections) do
+        for _, kind in ipairs({ "ticks", "combos", "sliders" }) do
+            for _, item in ipairs(spec[kind] or {}) do
+                local id = item.label:gsub("^UI_MinidoracatAutoDrive_", "")
+                if seen[id] then dup[#dup + 1] = id end
+                seen[id] = true
+                if not options:getOption(id) then extra[#extra + 1] = id end
+            end
+        end
+    end
+    for id, option in pairs(options.dict) do
+        if option.type ~= "button" and not seen[id] then missing[#missing + 1] = id end
+    end
+    check(#missing == 0 and #extra == 0 and #dup == 0 and seen.DashToneA and seen.VoiceVolume,
+        "(mm-ids-unchanged) the four sections hold exactly the ESC options (missing " .. table.concat(missing, ",")
+            .. " / extra " .. table.concat(extra, ",") .. " / dup " .. table.concat(dup, ",") .. ")")
+end
 options:getOption("HUDTheme"):setValue(2)
 options:getOption("HUDLayout"):setValue(2)
 options:getOption("HUDScale"):setValue(1)
@@ -5149,6 +5294,34 @@ do
         print("(hud-width) metal 1920 widths: " .. table.concat(widths, " "))
         check(#bad == 0, "(hud-width) 16 languages lay out the two-line full metal and glass HUD at 1920 ("
             .. table.concat(bad, "; ") .. ")")
+        -- (pin-two-col) 速度明細：1x 預設字級下 CN／CH／KO／EN／TR／JP／PL 雙欄（寬 <= 字高x36），其餘 9 語單欄；都在畫面內
+        -- (pin-one-col-fallback) 畫面太窄（寬-16 放不下雙欄）時連 CH 也退單欄
+        local TWO = { CN = true, CH = true, KO = true, EN = true, TR = true, JP = true, PL = true }
+        local pinBad, pinW = {}, {}
+        for _, lang in ipairs(W.LANGS) do
+            local L = W.lang(lang)
+            textManager.MeasureStringX, textManager.getFontHeight, getText = L.measure, L.height, L.text
+            iconPanel:applyLayout()
+            pinW[#pinW + 1] = lang .. "=" .. iconPanel._pinW .. (iconPanel._pinTwo and "x2" or "x1")
+            if iconPanel._pinTwo ~= (TWO[lang] == true) or iconPanel._pinW > viewportWidth - 16
+                or iconPanel._pinTwo and iconPanel._pinW > iconPanel._smallH * 36 then
+                pinBad[#pinBad + 1] = lang .. " w=" .. iconPanel._pinW .. " two=" .. tostring(iconPanel._pinTwo)
+            end
+        end
+        local L = W.lang("CH")
+        textManager.MeasureStringX, textManager.getFontHeight, getText = L.measure, L.height, L.text
+        local savedVw = viewportWidth
+        iconPanel:applyLayout()
+        viewportWidth = iconPanel._pinW + 15
+        iconPanel:applyLayout()
+        local narrowOne = iconPanel._pinTwo == false and iconPanel._pinW <= viewportWidth - 16
+        viewportWidth = savedVw
+        textManager.MeasureStringX, textManager.getFontHeight, getText = savedMS, savedFH, savedGT
+        iconPanel:applyLayout()
+        print("(pin-two-col) speed details 1x widths: " .. table.concat(pinW, " "))
+        check(#pinBad == 0, "(pin-two-col) speed details go two-column in exactly the 7 languages that fit 36 font heights ("
+            .. table.concat(pinBad, "; ") .. ")")
+        check(narrowOne, "(pin-one-col-fallback) a screen narrower than the two-column box drops CH to one column")
     end
 end
 
