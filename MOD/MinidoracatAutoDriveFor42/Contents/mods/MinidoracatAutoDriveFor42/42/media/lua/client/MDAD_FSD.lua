@@ -135,6 +135,11 @@ local function fits(s, w)
     return s ~= nil and textW(UIFont.Small, s) <= w
 end
 
+-- 大字狀態縮到 Small 字高還放得下（F.refresh 的縮放下限；抵達站名放不下就退「已抵達」）
+function F.bigFits(p, s, w)
+    return s ~= nil and textW(UIFont.Large, s) * (p._fontH or 16) <= w * (p._fLargeH or 24)
+end
+
 -- 沿路線還剩多遠：數值與進位規則同 HUD 的滑鼠提示（HUD.distParts），這裡只接短單位字。
 F.DIST_UNIT = { "km", "m", "mi", "ft" }
 function F.distText(m, imperial)
@@ -157,6 +162,7 @@ local function hideAll(p)
     p.wingButton:setVisible(false)
     p.voiceButton:setVisible(false)
     p.detourButton:setVisible(false)
+    p.posButton:setVisible(false)
     p.statusTip:setVisible(false)
     p.capTip:setVisible(false)
     p.etaTip:setVisible(false)
@@ -332,9 +338,14 @@ function F.layout(p, m)
     p._fS, p._fPad, p._fGap, p._fCtrlH = S, pad, gap, ctrlH
     p._fDotS = max(6, floor(8 * S + 0.5))
     p._fPillH = fontH + max(6, floor(10 * S + 0.5))
+    -- 晶片右端的展開箭頭（1212）：缺圖就不畫、晶片照字寬
+    local okA, arrow = pcall(getTexture, "media/ui/MinidoracatAutoDrive/hud_chevron_up.png")
+    p._fArrow = okA and arrow or nil
+    p._fArrowS = p._fArrow and max(10, floor(14 * S + 0.5)) or 0
     local largeH = getTextManager():getFontHeight(UIFont.Large)
     local half = floor(gap / 2)
-    local colH = fontH * 3 + largeH + ctrlH + half * 3 + gap
+    -- 右欄（1212）：大字狀態 largeH、說明、預計抵達、主鈕列、底列（巡航上限＋位置鈕）
+    local colH = largeH + half + fontH + half + fontH + gap + ctrlH + half + fontH
     local sceneH = max(colH, floor(118 * S + 0.5))
     -- 充電卡開著就當場收成晶片（2026-10-27 使用者裁定：展開的卡片疊在充電卡上會蓋到畫面中央的車）。只改這次版面、
     -- 不寫 modData＝玩家的收合選擇不變：原本就收合的不算被迫，充電卡關掉照舊收著；被迫的那次關掉就展開回來。
@@ -346,16 +357,24 @@ function F.layout(p, m)
     end
     if p._collapsed then return F.sizePill(p) end
     local W = p._tsW
-    local sceneW = floor(W * 0.58 + 0.5)
+    -- 場景占一半（1212，原 0.58）：右欄要放得下 16 語的大字狀態與［改道］［停止］
+    local sceneW = floor(W * 0.5 + 0.5)
     p._fSX, p._fSY, p._fSW, p._fSH = pad, pad, sceneW, sceneH
     local cx = pad + sceneW + pad
     p._fCX, p._fCW = cx, W - cx - pad
     p._fChipY = pad
-    p._fWhyY = pad + fontH + half
-    p._fCapY = p._fWhyY + fontH + half
     p._fLargeH = largeH
-    p._fEtaY = p._fCapY + largeH + half
-    p._fBtnY = pad + sceneH - ctrlH
+    p._fWhyY = pad + largeH + half
+    p._fEtaY = p._fWhyY + fontH + half
+    p._fCapY = pad + sceneH - fontH
+    p._fBtnY = p._fCapY - half - ctrlH
+    -- 位置鈕：底列右端（巡航上限同一行），點了開選單（F.onPos）
+    local pb = p.posButton
+    rect(pb, W - pad - fontH, p._fCapY, fontH, fontH)
+    local hud = MDAD.HUD
+    if hud.setGlyph then hud.setGlyph(pb, "move", "...", S) end
+    pb.tooltip = getText("UI_MinidoracatAutoDrive_FSDCardPos")
+    pb:setVisible(true)
     local wF, wB = D0 / (D0 + FAR), D0 / (D0 + NEAR)
     local inv = 1 / (1 - wF)
     local ph = sceneH * 0.96 / ((wB - wF) * inv)
@@ -364,37 +383,40 @@ function F.layout(p, m)
     p._fPK = KF * ph * inv / D0
     p:setWidth(W)
     p:setHeight(pad + sceneH + gap + ctrlH + pad)
-    -- 下排：左邊檔位分段鈕，右邊策略鍵（＋接續藥丸）、語音、收合
+    -- 下排：左邊檔位分段鈕，右邊策略鍵（＋接續藥丸）、語音、收合。
     local rowY = pad + sceneH + gap
     local gw = max(floor(44 * S + 0.5), m.gearW)
-    local x = pad
-    for i = 1, 4 do
-        rect(p.gearButtons[i], x, rowY, gw, ctrlH)
-        p.gearButtons[i]:setVisible(true)
-        x = x + gw
-    end
     local sgap = max(3, floor(6 * S + 0.5))
-    x = W - pad - ctrlH
+    local pols = m.controlsOn and { p.speedButton, p.animalButton, p.autoButton, p.corpseButton, p.zombieButton }
+        or { p.corpseButton, p.zombieButton }
+    local cont = p._contAvail and m.contW > 0
+    -- 放不下（接續藥丸在時會壓到第 4 顆檔位，1212 前的缺陷）依序：策略鍵收成方鈕（缺圖退文字寬時；說明留在 tooltip）、
+    -- 縮間距。n＝間距數（右邊每顆前一個＋檔位與右邊之間一個）。
+    local n = 1 + (m.controlsOn and 1 or 0) + #pols + (cont and 1 or 0)
+    local free = W - 2 * pad - ctrlH * (m.controlsOn and 2 or 1) - (cont and m.contW or 0)
+    local pw = m.policyW > m.ctrlH and m.policyW or ctrlH
+    if #pols * pw + 4 * gw + n * sgap > free then pw = ctrlH end
+    if #pols * pw + 4 * gw + n * sgap > free then sgap = max(1, floor((free - #pols * pw - 4 * gw) / n)) end
+    local x = W - pad - ctrlH
     rect(p.collapseButton, x, rowY, ctrlH, ctrlH)
     if m.controlsOn then
         x = x - sgap - ctrlH
         rect(p.voiceButton, x, rowY, ctrlH, ctrlH)
         p.voiceButton:setVisible(true)
     end
-    local pols = m.controlsOn and { p.speedButton, p.animalButton, p.autoButton, p.corpseButton, p.zombieButton }
-        or { p.corpseButton, p.zombieButton }
-    -- 圖示可用＝方鈕；缺圖退文字寬，那樣放不下（會壓到檔位）就照樣收成方鈕，說明留在 tooltip
-    local pw = m.policyW > m.ctrlH and m.policyW or ctrlH
-    if x - #pols * (pw + sgap) - m.contW - sgap < p.gearButtons[4].x + gw then pw = ctrlH end
     for i = 1, #pols do
         x = x - sgap - pw
         rect(pols[i], x, rowY, pw, ctrlH)
         pols[i]:setVisible(true)
     end
-    if p._contAvail and m.contW > 0 then
+    if cont then
         x = x - sgap - m.contW
         p:placeContButton(x, rowY, m.contW, ctrlH, m)
         p.contButton:setVisible(true)
+    end
+    for i = 1, 4 do
+        rect(p.gearButtons[i], pad + (i - 1) * gw, rowY, gw, ctrlH)
+        p.gearButtons[i]:setVisible(true)
     end
     p.actionButton:setVisible(true)
     F.reposition(p)
@@ -422,8 +444,24 @@ local function placeButtons(p, st)
         tint(p.detourButton, T.accentFill, T.white)
         x = x + w + gap
     end
-    local aw = width(p.actionButton)
-    rect(p.actionButton, x, y, aw, h)
+    -- 主鈕依這一輪的空間選全名或短字（HUD updateButtons 用上一輪的鈕寬選，換狀態時會卡在短字）；短字時全名放進 tooltip 開頭
+    local ab, room = p.actionButton, p._fCX + cw - x
+    local full, short = p._actionFull, p._actionShort
+    if not p._fsdDone and full and short then
+        local want = textW(UIFont.Small, full) + padX <= room and full or short
+        if ab.title ~= want then
+            local tip = ab.tooltip
+            if want == full then
+                ab.tooltip = tip ~= full and tip and tip:sub(#full + 2) or nil -- 拿掉 updateButtons 補的「全名\n」
+            else
+                ab.tooltip = tip and (full .. "\n" .. tip) or full
+            end
+            ab:setTitle(want)
+        end
+    end
+    local aw = width(ab)
+    if aw > room then aw = room end
+    rect(ab, x, y, aw, h)
     x = x + aw + gap
     local home = not p._active and p._homeAvail == true and x + h <= p._fCX + cw
     p.homeButton:setVisible(home)
@@ -480,7 +518,7 @@ function F.refresh(p, token, now)
     elseif st == "arrived" then
         local label = p._tripLabel
         chip, chipC = label and getText("UI_MinidoracatAutoDrive_FsdArrived", label), T.ok
-        if not fits(chip, cw) then chip = getText("UI_MinidoracatAutoDrive_FsdArrivedNoName") end
+        if not F.bigFits(p, chip, cw) then chip = getText("UI_MinidoracatAutoDrive_FsdArrivedNoName") end
         if not p._active then why = getText("UI_MinidoracatAutoDrive_FsdTripTime", p._clockText) end
     else
         chip = p._statusText
@@ -496,23 +534,32 @@ function F.refresh(p, token, now)
         p._fPathC, p._fPathA = T.text3, 0.5
     end
     p._fCapC = (p._active and st ~= "assist") and T.accent or T.text2
-    p._fUnit = p._unitText .. " " .. p._capLabel
+    p._fCapV = p._capText .. " " .. p._unitText
     -- 預計抵達：剩幾分 | 幾 km | 目的地 | 第 N/M 站；放不下依序丟站數、目的地。分隔字用 ASCII（Kahlua 字面值只收 ASCII，verify 擋）。
-    local eta = p._active and p._etaMin ~= nil and p._etaText or nil
+    -- 抵達態不另列預計抵達（1212：大字已寫站名，說明列是行程時間）
+    local eta = st ~= "arrived" and p._active and p._etaMin ~= nil and p._etaText or nil
     local dist = eta and F.distText(p._etaDist, p._imperial) or nil
     local counter = p._tripTotal and p._tripTotal > 1 and p._tripCounter or nil
     local function join(a, b) return a and b and (a .. " | " .. b) or a or b end
     local short = join(eta, dist)
-    local line = join(join(short, p._tripLabel), counter)
-    if not fits(line, p._fCW or 200) then line = join(short, p._tripLabel) end
-    if not fits(line, p._fCW or 200) then line = short end
+    local line = nil
+    if st ~= "arrived" then
+        line = join(join(short, p._tripLabel), counter)
+        if not fits(line, p._fCW or 200) then line = join(short, p._tripLabel) end
+        if not fits(line, p._fCW or 200) then line = short end
+    end
     p._fEta = line
     p._fsdDone = st == "arrived" and not p._active and not p._tripActionKey
+    local pad, dotS = p._fPad or 8, p._fDotS or 8
     if p._collapsed then
-        local pill = (chip or "") .. "  " .. p._capText .. " " .. p._unitText
-        if eta then pill = pill .. " | " .. eta end
+        -- 晶片＝狀態 | 欄名 值 單位 | 剩幾分＋展開箭頭，不比卡片寬；放不下依序丟欄名、剩幾分
+        local arrowS = p._fArrowS or 0
+        local room = (p._tsW or DESIGN_W) - pad * 2 - dotS - 6 - (arrowS > 0 and arrowS + 6 or 0)
+        local pill = join(join(chip, p._capLabel .. " " .. p._fCapV), eta)
+        if not fits(pill, room) then pill = join(join(chip, p._fCapV), eta) end
+        if not fits(pill, room) then pill = join(chip, p._fCapV) end
         p._fPill = pill
-        local w = (p._fPad or 8) * 2 + 12 + textW(UIFont.Small, pill)
+        local w = pad + dotS + 6 + textW(UIFont.Small, pill) + (arrowS > 0 and arrowS + 6 or 0) + pad
         if w ~= p._fPillW then
             p._fPillW = w
             F.sizePill(p)
@@ -523,9 +570,22 @@ function F.refresh(p, token, now)
         tint(cb, T.clear, T.text)
         return
     end
+    -- 大字狀態：Large 照寬縮（最小縮到 Small 字高）；再放不下改 Small 字型照寬縮，不截字
+    local big, zoom, bigH = UIFont.Large, 1, p._fLargeH or 24
+    local fontH = p._fontH or 16
+    if chip then
+        local w = textW(big, chip)
+        if w > cw then zoom = cw / w end
+        if zoom * bigH < fontH then
+            big, bigH, w = UIFont.Small, fontH, textW(UIFont.Small, chip)
+            zoom = w > cw and cw / w or 1
+        end
+    end
+    p._fBigF, p._fBigZ = big, zoom
+    p._fBigY = (p._fChipY or pad) + floor(((p._fLargeH or 24) - bigH * zoom) / 2)
     F.restyle(p, st)
     placeButtons(p, st)
-    local x, fontH = p._fCX, p._fontH or 16
+    local x = p._fCX
     -- 說明列滑過：完整停止原因＋幾分鐘前／卡頓數據／降速明細
     local tip = p._lowFpsTip or p._stopTip or (p._slowCategory and p._speedTip) or nil
     local showTip = why ~= nil and tip ~= nil
@@ -534,13 +594,16 @@ function F.refresh(p, token, now)
         p.statusTip.tooltip = tip
     end
     p.statusTip:setVisible(showTip)
-    -- 巡航上限：整塊點一下切速度明細、滑過看降速明細（沿用 HUD 的 capTip，畫法見 F.drawCap）
+    -- 巡航上限（底列一行 Small：欄名 值 單位）：整塊點一下切速度明細、滑過看降速明細（沿用 HUD 的 capTip，畫法見
+    -- F.drawCap）。右端讓給位置鈕；放不下先丟欄名。
     local cap = p.capTip
-    cap.valueText, cap.labelText, cap.valueColor, cap.pinned = p._capText, p._fUnit, p._fCapC, p._speedPin
-    cap.valueX = 0
-    cap.labelX = textW(UIFont.Large, p._capText) + floor(6 * p._fS + 0.5)
-    cap.labelY = p._fLargeH - fontH - 2
-    rect(cap, x, p._fCapY, cap.labelX + textW(UIFont.Small, p._fUnit) + 4, p._fLargeH)
+    local label = p._capLabel
+    local lw = textW(UIFont.Small, label) + floor(6 * p._fS + 0.5)
+    local vw = textW(UIFont.Small, p._fCapV)
+    if lw + vw + 4 > p._fCW - fontH - (p._fGap or 8) then label, lw = "", 0 end
+    cap.valueText, cap.labelText, cap.valueColor, cap.pinned = p._fCapV, label, p._fCapC, p._speedPin
+    cap.labelX, cap.valueX, cap.labelY = 0, lw, 0
+    rect(cap, x, p._fCapY, lw + vw + 4, fontH)
     cap.tooltip = p._speedTip
     cap:setVisible(true)
     local tripTip = line and p._tripTip or nil
@@ -573,6 +636,7 @@ function F.restyle(p, st)
     local cb = p.collapseButton
     if hud.setGlyph then hud.setGlyph(cb, "chevron_down", getText("UI_MinidoracatAutoDrive_HUDHideButton"), p._fS) end
     tint(cb, T.surface, T.text2)
+    tint(p.posButton, T.clear, T.text3)
     local ab = p.actionButton
     if p._fsdDone then
         ab:setTitle(getText("UI_MinidoracatAutoDrive_FsdDone"))
@@ -592,6 +656,24 @@ function F.update(p, now)
     if p._collapsed or not p.vehicle or not MDADScene then return end
     if MDADOverlay and not MDAD.Drive.isActive(p.playerNum) then MDADOverlay.scanPassive(p.playerNum, p.vehicle, now) end
     MDADScene.build(p.playerNum, p.vehicle, now, p._tripLabel)
+end
+
+-- 位置鈕（1212）：選單列四個位置（同選項 FSDCardPos），目前那項停用；選了寫選項（apply 照 ESC 改選項那條路重排）。
+-- 照 HUD onContinuation 的開法。
+function F.onPos(p)
+    if not (ISContextMenu and type(ISContextMenu.get) == "function") then return end
+    local b = p.posButton
+    local menu = ISContextMenu.get(p.playerNum, p:getAbsoluteX() + b.x, p:getAbsoluteY() + b.y + b.height)
+    if not menu then return end
+    local keys, cur = MDAD.HUD.FSD_CARD_POS_KEYS, F.posMode()
+    for i = 1, #keys do
+        local o = menu:addOption(getText(keys[i]), p, F.onPosPick, i)
+        if o and i == cur then o.notAvailable = true end -- addOption 可能回 nil（ISContextMenu.lua:874-878）
+    end
+end
+
+function F.onPosPick(_, v)
+    MDAD.HUD.setFsdCardPos(v)
 end
 
 -- 「完成」：收掉抵達紀錄回到待命（Drive.clearArrive），不發車。
@@ -702,6 +784,11 @@ function F.draw(p)
         local y = floor((p.height - fontH) / 2)
         dot(p, pad, floor((p.height - dotS) / 2), dotS, c)
         if p._fPill then p:drawText(p._fPill, pad + dotS + 6, y, c.r, c.g, c.b, c.a, UIFont.Small) end
+        local s = p._fArrowS or 0
+        if p._fArrow and s > 0 then
+            c = T.text2
+            p:drawTextureScaled(p._fArrow, p.width - pad - s, floor((p.height - s) / 2), s, s, c.a, c.r, c.g, c.b)
+        end
         return
     end
     fill(p, 0, 0, p.width, p.height, T.bg)
@@ -709,8 +796,10 @@ function F.draw(p)
     drawScene(p, MDADScene and MDADScene.get(p.playerNum, now) or nil, now)
     local x = p._fCX
     local c = p._fChipC or T.text2
-    dot(p, x, p._fChipY + floor((fontH - dotS) / 2), dotS, c)
-    if p._fChip then p:drawText(p._fChip, x + dotS + 6, p._fChipY, c.r, c.g, c.b, c.a, UIFont.Small) end
+    dot(p, x, p._fChipY + floor(((p._fLargeH or fontH) - dotS) / 2), dotS, c)
+    if p._fChip and p._fBigZ then
+        p.javaObject:DrawText(p._fBigF, p._fChip, x + dotS + 6, p._fBigY, p._fBigZ, c.r, c.g, c.b, c.a)
+    end
     if p._fWhy then
         c = p._fWhyC
         p:drawText(p._fWhy, x, p._fWhyY, c.r, c.g, c.b, c.a, UIFont.Small)
@@ -739,7 +828,7 @@ function F.overlay(p)
     underline(p, p.voiceButton)
 end
 
--- 巡航上限熱區（MDADHUDCapZone，fsd 旗標）：大字數值＋單位與欄名；滑過淡底，速度明細開著加 accent 底線。
+-- 巡航上限熱區（MDADHUDCapZone，fsd 旗標）：一行 Small「欄名 值 單位」；滑過淡底，速度明細開著加 accent 底線。
 function F.drawCap(z)
     if z.mouseOver then
         local h = T.hover
@@ -749,8 +838,8 @@ function F.drawCap(z)
         local a = T.accent
         z:drawRect(0, z.height - 2, z.width, 2, a.a, a.r, a.g, a.b)
     end
-    local c = z.valueColor or T.text2
-    z:drawText(z.valueText, z.valueX or 0, 0, c.r, c.g, c.b, c.a, UIFont.Large)
-    c = T.text2
-    z:drawText(z.labelText, z.labelX or 0, z.labelY or 0, c.r, c.g, c.b, c.a, UIFont.Small)
+    local c = T.text2
+    z:drawText(z.labelText, z.labelX or 0, 0, c.r, c.g, c.b, c.a, UIFont.Small)
+    c = z.valueColor or T.text2
+    z:drawText(z.valueText, z.valueX or 0, 0, c.r, c.g, c.b, c.a, UIFont.Small)
 end
