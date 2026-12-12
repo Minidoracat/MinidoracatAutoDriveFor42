@@ -266,6 +266,8 @@ local EK = {
     "raw",
     -- 1212b upload-drop（D.dropUploads）：關掉分享（optout）或沙盒（sandbox）作廢上傳時，丟掉的片段數（收集中的片段＋待送片段；why 共用上面的鍵）
     "clips",
+    -- 1213a leg end（Driver Drive.legEndNote，GH#9）：實際跟的路線最後一點（why＝arrived／road_end，tx ty d 沿用上面的鍵）
+    "ex", "ey",
 }
 
 local function logOnce(msg)

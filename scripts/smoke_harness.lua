@@ -34121,7 +34121,7 @@ end
 MinidoracatMiniMapAPI.getNavTarget = function() return nil end
 checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_RouteNotReady", "(t6-not-stopped) 單站沒目的地＋未停穩先報路線")
 M.stops, MinidoracatMiniMapAPI.getNavTarget = savedStops, savedGetTarget
-checkEq(MDAD.Drive.REV, "1212e", "(rev) Drive.REV bumped to 1212e")
+checkEq(MDAD.Drive.REV, "1213a", "(rev) Drive.REV bumped to 1213a")
 ready(true)
 setTrip("draft")
 checkNil(MDAD.Drive.hudStartReason(0), "(t6) draft 有 pending：可開始行程")
@@ -34132,6 +34132,23 @@ checkNil(MDAD.Drive.hudStartReason(0), "(t6) waiting 可前往下一站")
 checkEq(M.starts, 0, "(t6) hudStartReason 不啟用目標")
 checkEq(M.claims, 0, "(t6) hudStartReason 不 claim")
 
+-- 1213a（GH#9）：跑 fn 期間攔 leg end 事件（Drive.legEndNote），存在 drive.legEv；主 chunk 的 local 已滿，掛在 drive 上
+function drive.legEndCapture(fn)
+    local old, oldSample, oldShould = MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.shouldSample
+    drive.legEv = nil
+    local s = MDAD.Drive.debugSession(0)
+    if s then s.diag = true end -- 這組行程情境沒開診斷（diagEnabled＝false）：只在 fn 期間打開
+    MDADDiagnostics.shouldSample = function() return false end
+    MDADDiagnostics.sample = function() return true end
+    MDADDiagnostics.event = function(pn, name, a, ...)
+        if name == "leg" and type(a) == "table" and a.phase == "end" then drive.legEv = a end
+        return old(pn, name, a, ...)
+    end
+    local ok, err = pcall(fn)
+    MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.shouldSample = old, oldSample, oldShould
+    if not ok then error(err, 0) end
+end
+
 -- ⑦ 到站：arrive＋停妥才回報，回報在清 session 之前
 ready(true)
 setTrip("draft")
@@ -34141,7 +34158,9 @@ dveh._x, dveh._y, dveh._speed, dveh._stopped = 298, 0, 0, true
 MDAD.Drive.debugSession(0).mode = "arrive"
 clearList(halos)
 drive.voiceLog = {}
-driveTick(dp, dveh)
+drive.legEndCapture(function() driveTick(dp, dveh) end)
+checkEq(drive.legEv and drive.legEv.why, "arrived", "(t7-leg) 收尾前記 leg end：why＝arrived（GH#9：footer 一律 r=arrive）")
+checkTrue(drive.legEv and drive.legEv.kind == nil, "(t7-leg) 沒有 disposition 的 Core（本 fixture）kind 缺")
 checkEq(M.reports, 1, "(t7) 停妥才回報，且只回報一次")
 checkEq(M.stops[1].status, "arrived", "(t7) 距離內記 arrived")
 checkEq(M.phase, "completed", "(t7) 沒有後續 pending＝completed")
@@ -34196,7 +34215,12 @@ do
         MDAD.Drive.debugSession(0).mode = "arrive"
         clearList(halos)
         drive.voiceLog = {}
-        driveTick(dp, dveh)
+        drive.legEndCapture(function() driveTick(dp, dveh) end)
+        local legEv = drive.legEv
+        checkEq(legEv and legEv.why, "road_end", tag .. "-leg 道路終點在診斷裡分得出來（GH#9）")
+        checkEq(legEv and legEv.d, 40, tag .. "-leg d＝停妥車心到目標 40 m")
+        checkTrue(legEv and type(legEv.ex) == "number" and type(legEv.ey) == "number",
+            tag .. "-leg 帶實際路線最後一點 ex ey")
         checkEq(M.reports, 1, tag .. " 一樣走正式回報")
         checkEq(M.stops[1].status, "pending", tag .. " road_end 不把站標成 arrived")
         checkEq(M.phase, "approach", tag .. " road_end 轉 approach")
@@ -34211,6 +34235,29 @@ do
         checkFalse(MDAD.Drive.isPausePending(), tag .. " 沒有語音可等，不留延遲暫停")
     end
     clientFlag, serverFlag, MDAD.HUD.pauseOnArrival = oldClient, oldServer, oldArrive
+    drive.paused, drive.pauseCalls = false, 0
+end
+
+-- (t9c) 1213a（GH#9，Astra 審查）：真的由 Follower 判 reached 進 arrive（那一幀清掉 lastTx），停妥後的 leg end 仍要帶目標。
+-- 路線 newRoute(40,0,0,4,0) 末點 (156,0)；站點在路外北方 40 m。
+do
+    ready(true)
+    setTrip("draft", 156, 40)
+    checkTrue(MDAD.Drive.continueItinerary(0), "(t9c) 出發")
+    pump()
+    dveh._x, dveh._y, dveh._speed, dveh._stopped = 156, 0, 0, true
+    drive.legEndCapture(function()
+        for _ = 1, 4 do
+            if not MDAD.Drive.isActive(0) then break end
+            nowMs = nowMs + 300
+            driveTick(dp, dveh)
+        end
+    end)
+    local e = drive.legEv or {}
+    checkEq(e.why, "road_end", "(t9c-leg) 真 reached 停在路網終點：why＝road_end")
+    checkTrue(e.tx == 156 and e.ty == 40 and e.d == 40,
+        "(t9c-leg) target clear 之後仍帶目標與距離（實得 tx=" .. tostring(e.tx) .. " ty=" .. tostring(e.ty) .. " d=" .. tostring(e.d) .. "）")
+    checkTrue(e.ex == 156 and e.ey == 0, "(t9c-leg) ex ey＝路線最後一點 (156,0)（實得 " .. tostring(e.ex) .. "," .. tostring(e.ey) .. "）")
     drive.paused, drive.pauseCalls = false, 0
 end
 
