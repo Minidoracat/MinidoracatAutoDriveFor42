@@ -859,20 +859,26 @@ else:
                                     vanilla=_vanilla):
         _now.setdefault(_key, []).append(_where)
     _total = sum(len(v) for v in _now.values())
-    _base = {}
+    _base, _unread = {}, []
     if os.path.isfile(_base_path):
         with open(_base_path, encoding="utf-8") as fh:
-            for _line in fh:
+            for _no, _line in enumerate(fh, 1):
                 if _line.strip() and not _line.startswith("#"):
-                    _n, _key = _line.rstrip("\n").split("\t", 1)
-                    _base[_key] = int(_n)
+                    _parts = _line.strip().split(None, 1)   # 手寫行用空白分隔也認
+                    if len(_parts) == 2 and _parts[0].isdigit():
+                        _base[_parts[1]] = int(_parts[0])
+                    else:
+                        _unread.append(f"scripts/kahlua_args_baseline.txt:{_no} 讀不懂（寫法：處數<Tab>key）：{_line.strip()}")
     # 被呼叫的函式有 ...（key 帶 v）：只認 baseline 裡手寫的行，--rebase-args 與還沒有 baseline 都不放行
     _vbad = [w for k in sorted(_now) if ARGS_VA.search(k) and len(_now[k]) > _base.get(k, 0) for w in _now[k]]
     _vhint = ("key 帶 v（被呼叫的函式有 ...）：vararg 函式剩下的固定參數一樣不補 nil，而且更容易收到殘值（LuaCallFrame.java:96-109；"
               "pitfalls.md「vararg 函式自己剩下的固定參數一樣不補」實測收到 103）。從第一個有人省略的參數起全部移進 ...，"
-              "函式第一行 local a, b = ...。這種 --rebase-args 不收：確定呼叫的不是那個函式（照方法名對錯）才在 baseline 手寫一行，"
-              "上面用 # 註明查證依據")
-    if "--rebase-args" in sys.argv and not _vanilla:
+              "函式第一行 local a, b = ...。計時動作的 new 相反：拿掉 ...、參數留固定（... 那幾個不會送到伺服器），再照該行說明處理。"
+              "這種 --rebase-args 不收：確定呼叫的不是那個函式（照方法名對錯）才在 baseline 手寫一行「處數<Tab>key」，"
+              "另加一行 # 註明是哪個 key 與查證依據")
+    if _unread:
+        fail(_t, _unread)
+    elif "--rebase-args" in sys.argv and not _vanilla:
         fail(_t, ["--rebase-args 要讀原版 Lua（設定 PZ_PATH）：沒有原版時報得比較少，建出來的 baseline 到有遊戲的機器會 FAIL"])
     elif _vbad and ("--rebase-args" in sys.argv or not os.path.isfile(_base_path)):
         fail(_t, _vbad + [_vhint])
@@ -883,7 +889,7 @@ else:
                  "# 或把選用參數改成 ... 接。只有確定呼叫的是 Java 方法，或最後一個引數的呼叫確定每條路都回夠多個值\n",
                  "# （key 裡是 ~，後面是那個呼叫的函式名）才加進來。\n",
                  "# key 的個數後面有 v＝被呼叫的函式有 ...：--rebase-args 不會加這種行，只保留手寫的（確定呼叫的不是\n",
-                 "# 那個函式才寫，上面用 # 註明查證依據）。\n"]
+                 "# 那個函式才寫，另加一行 # 註明是哪個 key 與查證依據）。\n"]
         _notes = []   # repo 自己寫的 # 說明（例：為什麼某幾筆留著）重寫時保留
         if os.path.isfile(_base_path):
             with open(_base_path, encoding="utf-8") as fh:
@@ -1082,8 +1088,8 @@ hits_and_nil = []
 for f in LUA_FILES:
     with open(f, encoding="utf-8", errors="replace") as fh:
         _src = lua_clean(fh.read())
-    hits_and_nil += [f"and-nil-or in {os.path.relpath(f, REPO)}:{_src.count(chr(10), 0, mm.start()) + 1}"
-                     for mm in AND_NIL_OR.finditer(_src)]
+    lua_rel = os.path.relpath(f, REPO).replace(os.sep, "/").split("/lua/", 1)[-1]   # verify_ignore.txt 寫 and-nil-or in client/…:
+    hits_and_nil += [f"and-nil-or in {lua_rel}:{_src.count(chr(10), 0, mm.start()) + 1}" for mm in AND_NIL_OR.finditer(_src)]
 fail("不寫 X and nil or Y（恆得 Y；改成 not X and Y or nil）", hits_and_nil) if hits_and_nil \
     else ok("不寫 X and nil or Y")
 
