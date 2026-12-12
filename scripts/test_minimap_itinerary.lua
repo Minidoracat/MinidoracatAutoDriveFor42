@@ -1,6 +1,6 @@
 -- 複用 AutoDrive 的引擎物件殼；再載入真 MiniMap 行程與尋路模組，不模擬六個 API。
 -- 從 AutoDrive repo 根執行；MiniMap repo 必須在同層（與真依賴相同）。
--- 可選 arg[1] 指向待驗證的 NavRoute.lua；其餘模組仍載入實際相鄰 repo。
+-- 可選 arg[1] 指向待驗證的 NavRoute.lua；arg[2] 可指定配套的 client 目錄。
 local function read(path)
     local file = assert(io.open(path, "rb"), "missing dependency: " .. path)
     local text = file:read("*a"); file:close(); return text
@@ -30,7 +30,7 @@ do
             getBoolOption = function(_, default) return default end,
             navGateAllows = function(pn, context) return MDAD.navGate(pn, context) end,
         }
-        local root = "../MinidoracatMiniMapFor42/MOD/MinidoracatMiniMapFor42/Contents/mods/MinidoracatMiniMapFor42/42/media/lua/client/"
+        local root = arg[2] or "../MinidoracatMiniMapFor42/MOD/MinidoracatMiniMapFor42/Contents/mods/MinidoracatMiniMapFor42/42/media/lua/client/"
         local compile = loadstring or load
         local function module(name, suffix)
             local path = name == "MinidoracatMiniMap_NavRoute.lua" and arg[1] or root .. name
@@ -674,6 +674,331 @@ do
             "auto-drive keeps driving the same claimed leg toward the new target")
         dveh._stopped, dveh._speed = true, 0
         resetTrip(false)
+        -- GH#9：真路網終點 (100,0)，車停在入口前；不能用手改 mode 模擬已抵達。
+        dveh = newVehicle({ battery = newItem("Base.CarBattery", { uses = 0.8 }),
+            engineRunning = true, profileFull = true, mass = 1200, speed = 0, x = 0, y = 0 })
+        -- 舊版主 MOD 沒有道路許可。新版另跑真 API；這裡隔離地表／實車條件。
+        local navVersion, permission = api.navApiVersion, api.canApproachNavLeg
+        if navVersion >= 15 then
+            assert(permission, "v15 must provide driveway permission")
+            engine.graph.approachRev = engine.customRev -- 手建圖，對齊主 MOD 發表時的道路版本
+        end
+        local function authorize(pn, ex, ey, tx, ty, pad, proof)
+            assert(pn == 0 and ex == 100 and ey == 0 and tx == 100 and ty == 24 and pad > 2 and pad <= 8)
+            return true, proof or {}
+        end
+        local function emptyRoads() return {} end
+        core.roadsActive, core.roadsVisible = emptyRoads, emptyRoads
+        core.roadsReady = function() return true end
+        local function driveway(obstacle, y, auto)
+            drive.fillWorld(-10, 125, -12, 60)
+            drive.putRoad(86, 114, -8, 55)
+            for _, sq in pairs(drive.world) do
+                sq.isOutside = function() return true end
+                sq.getRoom = function() return nil end
+            end
+            setHeading(dveh, 0)
+            resetTrip(not auto, 100, y or 24)
+            if auto then assert(api.getNavItinerary(0).autoContinue) end
+            drive.putMoving(97, 0, { _class = "IsoPlayer", isDead = function() return false end,
+                getVehicle = function() return dveh end })
+            api.navApiVersion, api.canApproachNavLeg = 15, permission or authorize
+            if obstacle then obstacle(drive.world[99 * 100000 + 15]) end
+            local s = takeControl()
+            local token, base = s.legToken, s.route
+            dveh._x = 97
+            for _ = 1, 10 do
+                pump()
+                if not MDAD.Drive.isActive(0) then break end
+            end
+            local t = api.getNavItinerary(0)
+            if obstacle or y then
+                assert(t.phase == "approach" and not t.claimed and t.stops[1].status == "pending"
+                    and not dveh._regulator, "unsafe driveway must stop and leave the station pending")
+                return
+            end
+            assert(t.claimed and api.getNavLeg(0) == token and t.phase == "navigating",
+                "clear paved driveway must keep the original claim past the road end")
+            assert(base.pts[#base.pts] == 0 and s.profileRoute.pts[#s.profileRoute.pts] == 24,
+                "drive to the real target without rewriting MiniMap's road")
+            return s
+        end
+        driveway(function() drive.putSolid(99, 15, "driveway_wall") end)
+        driveway(function() drive.putGate(99, 15, true, false) end)
+        driveway(function() drive.putTree(99, 15, "driveway_tree") end)
+        driveway(function() drive.putVehicleGeom(101, 15, 0, 1.8, 4.4, true) end)
+        driveway(function(sq) sq._floor = nil end)
+        driveway(function(sq) sq.isOutside = function() return false end end)
+        driveway(function() drive.putVehicle(99, 15, true) end)
+        driveway(function() drive.world[99 * 100000 + 15] = nil end)
+        driveway(function(sq) sq._floor = drive.floorObj("blends_natural_01_0", false) end)
+        driveway(function(sq) sq._floor = drive.floorObj("blends_natural_02_1", true) end)
+        driveway(function(sq) sq.getRoom = function() return {} end end)
+        driveway(nil, 50)
+        driveway(function(sq) sq._floor = drive.floorObj("blends_street_01_48", false) end)
+        driveway(function() drive.putSolid(94, 2, "rotation_corner") end)
+        driveway(function()
+            drive.putMoving(94, 2, { _class = "IsoPlayer", isDead = function() return false end,
+                getVehicle = function() return nil end })
+        end)
+        driveway(function()
+            api.canApproachNavLeg = function(_, _, _, _, _, pad) return pad < 6, {} end
+        end)
+        driveway(function() api.canApproachNavLeg = function() return false end end)
+        driveway(function() api.navApiVersion = 14 end)
+        driveway(function() api.canApproachNavLeg = nil end)
+        driveway(function() api.canApproachNavLeg = function() error("unavailable") end end)
+        driveway(function() api.canApproachNavLeg = function() return true, nil end end)
+        local reached = api.isNavLegReached
+        driveway(function() api.isNavLegReached = function() return nil end end)
+        api.isNavLegReached = reached
+        local pausedTail = driveway()
+        nowMs = nowMs + 46000
+        pump()
+        assert(MDAD.Drive.isActive(0) and pausedTail.mode == "follow" and not pausedTail.driveway.abort,
+            "pause must not expire the driveway")
+        drive.putSolid(98, 10, "sudden_wall")
+        pump()
+        assert(not dveh._regulator and MDAD.Drive.debugSession(0).mode == "arrive",
+            "a wall appearing after admission must stop the car, not start a detour")
+        pump()
+        local function aborted()
+            local trip = api.getNavItinerary(0)
+            assert(not trip.claimed and trip.phase == "paused" and trip.stops[1].status == "pending"
+                and not MDAD.Drive.isActive(0) and not dveh._regulator, "abort must never consume a stop or continue")
+        end
+        aborted()
+        for _, braking in ipairs({ false, true }) do
+            local s = driveway(nil, nil, true)
+            dveh._x, dveh._y = 99.5, 20
+            if braking then
+                dveh._stopped = false
+                pump()
+                assert(s.mode == "arrive" and not s.driveway.abort)
+                dveh._stopped = true
+            end
+            api.canApproachNavLeg = function() return false end
+            pump()
+            pump()
+            aborted()
+        end
+        driveway()
+        -- 入口已對正後，旁邊草地在旋轉圈內、直行車身外，不應誤攔。
+        setHeading(dveh, math.atan(24 / 3))
+        pump()
+        pump()
+        dveh._x, dveh._y = 97.25, 2
+        drive.world[94 * 100000 + 2]._floor = nil
+        pump()
+        pump()
+        assert(MDAD.Drive.isActive(0) and MDAD.Drive.debugSession(0).mode == "follow", "aligned at narrow entry")
+        -- 超出中心帶的車頭外角掃到草地。
+        dveh._x, dveh._y = 98.79, 10
+        setHeading(dveh, math.atan(24 / 3) - math.pi / 12)
+        drive.world[101 * 100000 + 12]._floor = nil
+        pump()
+        pump()
+        aborted()
+        local resume = hud.manualResumeMs
+        hud.manualResumeMs = function() return 600 end
+        for _, move in ipairs({ false, true }) do
+            local s = driveway()
+            dveh._steering = 0.6
+            pump()
+            assert(s.mode == "yield" and not dveh._regulator, "respect manual-resume preference")
+            dveh._steering = 0
+            if move then dveh._x = 99 end
+            pump()
+            pump()
+            assert(s.mode == "yield")
+            local beforeResume = #halos
+            pump()
+            if move then
+                assert(#halos > beforeResume and haloKey(#halos) == "UI_MinidoracatAutoDrive_ManualStop",
+                    "manual handback needs visible feedback")
+                assert(not MDAD.Drive.isActive(0) and not dveh._regulator, "do not resume outside the proven strip")
+            else
+                assert(s.mode == "follow" and s.legToken and s.driveway, "resume inside the proven strip")
+            end
+        end
+        hud.manualResumeMs = function() return 0 end
+        driveway()
+        dveh._steering = 0.6
+        pump()
+        dveh._steering = 0
+        assert(not MDAD.Drive.isActive(0) and api.getNavItinerary(0).phase == "navigating"
+            and not api.getNavItinerary(0).claimed, "manual steering takes over without consuming this stop")
+        hud.manualResumeMs = resume
+        driveway()
+        assert(core.navPauseItinerary(0, "manual"))
+        pump()
+        assert(not MDAD.Drive.isActive(0) and not dveh._regulator, "revoked claim ends driveway control")
+
+        -- 單站同 token 換站：不能把舊終點回報給新站，也不能提早結束讓位。
+        for _, during in ipairs({ "arrive", "driveway", "yield" }) do
+            resetTrip(false)
+            assert(core.navSetTarget(0, 100, 24, "A"))
+            MDAD.Drive.start(dp)
+            local held
+            for _ = 1, 50 do
+                pump()
+                held = MDAD.Drive.debugSession(0)
+                if held and held.legToken and held.mode == "follow" then break end
+            end
+            local before = assert(held.legToken)
+            dveh._x = 97
+            pump()
+            assert(held.mode == "arrive", "must actually reach the old road end")
+            if during ~= "arrive" then
+                pump()
+                assert(held.driveway, "must enter private tail before changing destination")
+            end
+            if during == "yield" then
+                hud.manualResumeMs = function() return 600 end
+                dveh._steering = 0.6
+                pump()
+                dveh._steering = 0
+                pump()
+                assert(held.mode == "yield")
+                hud.manualResumeMs = resume
+            end
+            assert(core.navSetTarget(0, 175, 0, "B"))
+            pump()
+            assert(held.legToken == before and held.lastTx == 175 and not held.driveway
+                and api.getNavItinerary(0).phase == "navigating", "new target during " .. during)
+            if during == "yield" then
+                assert(held.mode == "yield" and not dveh._regulator, "retarget must respect the remaining countdown")
+                pump()
+                assert(held.mode == "build" or held.mode == "follow", "resume after the original countdown")
+                for _ = 1, 10 do
+                    if held.mode == "follow" then break end
+                    pump()
+                end
+                assert(held.mode == "follow" and held.lastTx == 175, "follow the replacement route")
+            end
+        end
+
+        local tail = driveway()
+        setHeading(dveh, math.atan(24 / 3))
+        dveh._speed, dveh._stopped = 5, false
+        drive.putMoving(99, 20, { _class = "IsoZombie", isDead = function() return false end })
+        for k = 1, 12 do
+            if k == 5 or k == 9 then
+                MDAD.Drive.setSlowPref(0, "zombie", not MDAD.Drive.getSlowPref(0, "zombie"))
+                assert(tail.fstate.laneBias == 0, "policy change must not steer outside the proven line")
+            end
+            dveh._y = 13 + k * 0.4
+            dveh._x = 97 + dveh._y / 8
+            pump()
+        end
+        assert(tail.legToken and tail.profileRoute.pts[#tail.profileRoute.pts] == 24
+            and tail.fstate.laneBias == 0, "deviation refresh must not return to the main road")
+        dveh._x, dveh._y, dveh._speed, dveh._stopped = 99.5, 20, 0, true
+        for _ = 1, 5 do
+            pump()
+            if not MDAD.Drive.isActive(0) then break end
+        end
+        assert(api.getNavItinerary(0).stops[1].status == "arrived" and not tail.legToken,
+            "only after driving into the driveway does Core complete the station")
+        -- Riverside 東口：十格主路接四格直車道，不是整片柏油。車從左右車道停在入口前。
+        local function narrow(y, obstruction, shift, revoke)
+            shift = shift or 0
+            resetTrip(true, 100, 24)
+            setHeading(dveh, 0)
+            drive.fillWorld(-12, 135, -12, 50)
+            drive.putRoad(-12, 135, -5, 4)
+            drive.putRoad(98 + shift, 101 + shift, 5, 36)
+            -- 斜線先碰到入口左邊的圍牆，但沿主路對正再直走不會碰到。
+            if revoke then
+                drive.putTree(95, 5, "entrance_tree")
+            else
+                for x = 89, 97 + shift do drive.putSolid(x, y == 0 and 5 or 8, "entrance_wall") end
+            end
+            for _, sq in pairs(drive.world) do
+                sq.isOutside = function() return true end
+                sq.getRoom = function() return nil end
+            end
+            if obstruction then obstruction() end
+            api.canApproachNavLeg = permission or authorize
+            local s = takeControl()
+            dveh._x, dveh._y = 96, y
+            pump()
+            pump()
+            if obstruction then
+                assert(api.getNavItinerary(0).phase == "approach", "obstructed T must stay on road")
+                return
+            end
+            assert(s.driveway and s.driveway.alignAt, "narrow T needs forward alignment")
+            pump()
+            local p = s.profileRoute.pts
+            assert(p[3] > 100 and math.abs(p[4]) < 5, "approach the entrance along the road")
+            local turnY = s.driveway.nextLeg.pts[2]
+            dveh._x, dveh._y, dveh._stopped = 100 + shift, turnY, false
+            pump()
+            assert(s.mode == "arrive" and s.driveway.aligned)
+            if revoke then api.canApproachNavLeg = function() return false end end
+            dveh._stopped = true
+            pump()
+            if revoke then aborted() return end
+            pump()
+            assert(s.driveway and not s.driveway.alignAt and s.profileRoute.pts[3] == 100 + shift,
+                "turn into the four-tile driveway after stopping on its axis")
+            -- 東口實測轉完車心往路肩漂約 0.4 格；即使車尾略偏仍要留在鋪面上。
+            if y ~= 0 then dveh._y = turnY + (y > 0 and 0.4 or -0.4) end
+            setHeading(dveh, math.pi / 2 + 0.17)
+            pump()
+            setHeading(dveh, math.pi / 2)
+            pump()
+            assert(s.mode == "follow" and not s.driveway.abort, "rotation drift must not put the tail on grass")
+            if shift ~= 0 then
+                dveh._y = 19.05
+                pump()
+                assert(s.mode == "follow", "a shifted line must not finish outside the true five-tile circle")
+            end
+            dveh._y = 21
+            for k = 1, 5 do pump() end
+            assert(api.getNavItinerary(0).stops[1].status == "arrived", "narrow T reaches the real station")
+        end
+        narrow(0)
+        narrow(2.5)
+        narrow(-2.5)
+        narrow(0, nil, 1)
+        narrow(0, nil, 0, true)
+        -- 直線授權未覆蓋末錨前方五格的轉角；那裡可能另有停用道路。
+        local deadEnd = core.NavRouteCore.newBuild({
+            { name = "Dead End", width = 10, surface = "paved", pts = { 0, 0, 100, 0 } },
+        }, nil)
+        assert(core.NavRouteCore.step(deadEnd, 900))
+        deadEnd.graph.approachRev = engine.customRev
+        engine.graph = deadEnd.graph
+        resetTrip(true, 105, 24)
+        setHeading(dveh, 0)
+        drive.fillWorld(-12, 135, -12, 50)
+        drive.putRoad(-12, 135, -5, 4)
+        drive.putRoad(103, 106, 5, 36)
+        for _, sq in pairs(drive.world) do
+            sq.isOutside = function() return true end
+            sq.getRoom = function() return nil end
+        end
+        core.roadsVisible = function()
+            return { { enabled = false, road = { pts = {107, 0, 130, 0}, segWidth = {4} } } }
+        end
+        api.canApproachNavLeg = permission or function() return true, {} end
+        local beyond = takeControl()
+        assert(beyond.route.ex == 100 and beyond.route.ey == 0)
+        assert(api.canApproachNavLeg(0, 100, 0, 105, 24, 4.23), "the road outside this strip must not veto it")
+        dveh._x = 99
+        pump()
+        pump()
+        assert(not beyond.driveway and api.getNavItinerary(0).phase == "approach", "turn outside proof")
+        core.roadsVisible, engine.graph = emptyRoads, builder.graph
+        narrow(0, function() drive.putGate(100, 8, true, false) end)
+        narrow(0, function() drive.putVehicle(100, 1, true) end)
+        narrow(0, function() drive.putSolid(99, 9, "wall") end)
+        narrow(0, function() drive.putRoad(88, 110, 9, 9)
+            for x = 88, 110 do drive.world[x * 100000 + 9]._floor = nil end
+        end)
+        api.navApiVersion, api.canApproachNavLeg = navVersion, permission
         print("test_minimap_itinerary: PASS (real itinerary, graph, preview, driver, manual stops, automatic continuation and real-voice arrival pause)")
     end)()
 end

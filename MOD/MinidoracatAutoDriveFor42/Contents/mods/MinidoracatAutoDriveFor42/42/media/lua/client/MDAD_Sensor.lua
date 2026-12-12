@@ -2366,7 +2366,7 @@ end
 -- （格未載入、分類不明＝unloaded）；車輛改用真車體多邊形（stripHitsVehicle）：格級 isIntersectingSquare 整格算命中，
 -- 車頭前 0.3m 的前車與側帶共用一排格就被當成側邊有車（E2E 1006 sideescape A／A3 兩側都判 vehicle）。格級
 -- container 找到的車與 IsoCell 全域 Set 的車都驗多邊形；讀不到幾何＝unloaded（kind vehicleGeom）。
-function MDADSensor.sideScan(state, vehicle, cell, out, rx, ry, fx, fy, nx, ny, halfF, halfN)
+function MDADSensor.sideScan(state, vehicle, cell, out, rx, ry, fx, fy, nx, ny, halfF, halfN, driveway)
     if type(state) ~= "table" or vehicle == nil or cell == nil or out == nil
             or not finite(rx) or not finite(ry) or not finite(fx) or not finite(fy)
             or not finite(nx) or not finite(ny) or not finite(halfF) or halfF <= 0
@@ -2392,6 +2392,26 @@ function MDADSensor.sideScan(state, vehicle, cell, out, rx, ry, fx, fy, nx, ny, 
                 local hard, kind = probeSquareHard(state, square)
                 if hard == nil then return "unloaded", gx + 0.5, gy + 0.5, kind end
                 if hard then return "hard", gx + 0.5, gy + 0.5, kind end
+                -- 路網外沒有可依循的車道寬：整個掃掠帶每一格都要有室外鋪面。
+                if driveway then
+                    if square:isOutside() ~= true or square:getRoom() ~= nil then
+                        return "hard", gx + 0.5, gy + 0.5, "indoor"
+                    end
+                    local floor = square:getFloor()
+                    local surface = floor and floorSurfaceId(floor:getSpriteName())
+                    if isClient() and not SafeHouse.isSafehouseAllowTrepass(square, driveway) then
+                        return "hard", gx + 0.5, gy + 0.5, "safehouse"
+                    end
+                    if surface ~= SURFACE_PAVED then
+                        return "hard", gx + 0.5, gy + 0.5, "surface"
+                    end
+                    local moving = square:getMovingObjects()
+                    for i = 1, moving:size() do
+                        if MDADSensor.softKindOf(moving:get(i - 1)) == "player" then
+                            return "hard", gx + 0.5, gy + 0.5, "player"
+                        end
+                    end
+                end
                 local cv = square:getVehicleContainer()
                 if cv ~= nil and cv ~= vehicle and cv ~= state.selfTrailer then
                     local hit = MDADSensor.stripHitsVehicle(cv, out, rx, ry, fx, fy, nx, ny, halfF, halfN)
@@ -2424,14 +2444,14 @@ end
 
 -- 側向脫困的側帶探測（Driver Drive.sideProbe）：矩形由呼叫端給（車身側面往外要移入的那條帶）。回
 -- status,hitX,hitY,kind,detail（clear|hard|vehicle|unloaded，同 probeRear）；任何 getter／池向量失敗＝unloaded。
-function MDADSensor.probeSide(state, vehicle, cell, rx, ry, fx, fy, nx, ny, halfF, halfN)
+function MDADSensor.probeSide(state, vehicle, cell, rx, ry, fx, fy, nx, ny, halfF, halfN, driveway)
     if type(BaseVehicle) ~= "table" or type(BaseVehicle.allocVector3f) ~= "function" then
         return "unloaded", rx, ry, "vectorPool", nil
     end
     local out = BaseVehicle.allocVector3f()
     if out == nil then return "unloaded", rx, ry, "vectorPool", nil end
     local ok, status, hitX, hitY, kind = pcall(MDADSensor.sideScan, state, vehicle, cell, out,
-        rx, ry, fx, fy, nx, ny, halfF, halfN)
+        rx, ry, fx, fy, nx, ny, halfF, halfN, driveway)
     BaseVehicle.releaseVector3f(out)
     if not ok then return "unloaded", rx, ry, "getter", tostring(status) end
     return status, hitX, hitY, kind, nil
