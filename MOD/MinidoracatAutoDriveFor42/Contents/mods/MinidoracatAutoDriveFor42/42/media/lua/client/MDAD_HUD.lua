@@ -1925,6 +1925,7 @@ function MDADHUDPanel:applyLayout()
     local saved = optionIndex("HUDTheme", STYLE_METAL, STYLE_COUNT)
     self._style = MDADDash and MDADDash.styleIndex(saved) or saved
     self._wingsFallback, self._tz, self._stateY = false, nil, nil -- _stateY：只有雙行狀態欄（layoutStacked）會設
+    self._stopLines = nil
     self._layout = optionIndex("HUDLayout", LAYOUT_FULL, 2)
     local scale = optionScale()
     self._imperial = HUD.imperial()
@@ -2202,10 +2203,23 @@ function MDADHUDPanel:layoutStacked(scale, m)
         panelW = fullW
         local headerH = 0
         if style == STYLE_FAMILY then headerH = ctrlH + gap * 2 end
+        -- 只往上展開：面板底邊貼著儀表，所有控制的螢幕座標不變。舊框架沿用狀態提示。
+        local extraH = 0
+        if twoLine and self._expandedStop then
+            local ui = MinidoracatUI and MinidoracatUI.v1
+            if ui and ui.API_MAJOR == 1 and type(ui.API_REVISION) == "number" and ui.API_REVISION >= 16
+                    and ui.CAPABILITIES and ui.CAPABILITIES.textWrap and ui.Text and type(ui.Text.wrap) == "function" then
+                local ok, lines = pcall(ui.Text.wrap, self._expandedStop, panelW - pad * 2 - 16, UIFont.Small)
+                if ok and type(lines) == "table" and #lines > 0 then
+                    self._stopLines, self._stopY = lines, pad
+                    extraH = #lines * fontH + gap
+                end
+            end
+        end
         panelH = maximum(scaled(78, scale) + headerH,
-            pad * 2 + headerH + topH + buttonH + gap * 2 + 1)
+            pad * 2 + headerH + topH + buttonH + gap * 2 + 1) + extraH
         self:setControlsVisible(true, false, true, true, true)
-        local topY = pad + headerH
+        local topY = pad + headerH + extraH
         local bottomY = panelH - pad - buttonH
         local rightEdge = panelW - pad
         local energyRight = rightEdge
@@ -2970,7 +2984,7 @@ end
 
 -- 雙行狀態欄第 2 行（1212）：原因 → 行程字 → 「N/M」加框晶片，由左往右排在狀態欄寬內。放不下時逐項退讓：
 -- 原因全文 → 短句（被迫停止＝「N 分鐘前停止」）→ 不顯示；行程全句 → 目標名稱 → 不顯示；晶片最後讓。
--- 全文都還在 tooltip（狀態欄、主鈕）。只在 refresh 算，prerender 只畫快取。
+-- 被迫停止退成時間時，refresh 另把完整原因展開在面板頂端。prerender 只畫快取。
 function MDADHUDPanel:placeStatusLine2(full)
     local gap, z = self._detourGap, self._tz
     local x, right = self._statusX, self._statusX + self._tripMaxW
@@ -3187,7 +3201,7 @@ function MDADHUDPanel:refresh(now)
     policyCorpseOn, self._corpsePolicy = effectivePolicy(
         "CorpseSlowdown", self.playerNum, "corpse")
     self._stopTip = nil
-    local stopAgoMs
+    local stopAgoMs, stopSentence
     if self._active then
         -- 讓位中已放手＝倒數（2026-09-06 回饋「不知道放開會變回自動駕駛」）；按著＝「手動操作中」。
         if reason then
@@ -3214,9 +3228,9 @@ function MDADHUDPanel:refresh(now)
             local ago = mins < 1 and getText("UI_MinidoracatAutoDrive_HUDStopJustNow")
                 or getText("UI_MinidoracatAutoDrive_HUDStopAgo", string.format("%d", mins))
             self._statusText = getText(HUD.STOP_KEYS[reason] or "UI_MinidoracatAutoDrive_HUDStatusStop_other")
-            self._stopTip = getText(reason) .. "\n" .. ago
-            -- 雙行第 2 行：完整原因放得下才全文，否則「N 分鐘前停止」＋下一站（placeTripText 退讓）
-            self._whyFull, self._whyShort = getText(reason) .. " " .. ago, ago
+            stopSentence = getText(reason)
+            self._stopTip = stopSentence .. "\n" .. ago
+            self._whyFull, self._whyShort = stopSentence .. " " .. ago, ago
         else
             reason = reason or startReason or self._tripReasonKey
             -- M1（1212）：行程已完成時「行程狀態無法自動駕駛」不是原因（完成本來就沒有下一站），改顯示行程完成
@@ -3317,6 +3331,18 @@ function MDADHUDPanel:refresh(now)
     self._prep = token == "build"
     self:placeDetourButton()
     self:placeTripText()
+    local expanded = self._stateY and self._whyText ~= self._whyFull and stopSentence or nil
+    if expanded ~= self._expandedStop then
+        self._expandedStop = expanded
+        if self._stateY then
+            -- 只改高度，保留英制車速的遲滯基準，依新基線重放提示熱區與行程。
+            local speed = self._speedN
+            self:applyLayout()
+            self._speedN = speed
+            self:placeDetourButton()
+            self:placeTripText()
+        end
+    end
     self._voiceOn = voiceEnabled()
     if not self.volumeSlider.dragging then
         self.volumeSlider.value = voiceVolume()
@@ -3633,6 +3659,13 @@ function MDADHUDPanel:prerender()
     if self._showStatusText then
         if self._stateY then
             -- 雙行狀態欄：第 1 行 Medium 照 _stateZoom 縮到 fontH+4 高（UIElement.DrawText 的 zoom 版本）
+            if self._stopLines then
+                local color = self._whyColor
+                for i = 1, #self._stopLines do
+                    self:drawText(self._stopLines[i], self._statusX, self._stopY + (i - 1) * self._fontH,
+                        color.r, color.g, color.b, color.a, UIFont.Small)
+                end
+            end
             local c = self._stateColor
             self.javaObject:DrawText(UIFont.Medium, self._stateText, self._statusX, self._stateY, self._stateZoom,
                 c.r, c.g, c.b, c.a)

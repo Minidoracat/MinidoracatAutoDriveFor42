@@ -4935,7 +4935,7 @@ do
     panel:refresh(nowMs)
 
     -- 1212 雙行狀態欄（金屬完整版）：六種狀態主鈕同位同大；完成＝綠點＋行程完成（M1：TripState 不當原因）；
-    -- 尚無路線＝灰點＋短提示、主鈕中性；被迫停止＝紅字，第 2 行放不下全文時退「N 分鐘前停止」＋下一站。
+    -- 尚無路線＝灰點＋短提示、主鈕中性；被迫停止＝紅字，長句往上展開，原位留時間與行程。
     do
         local fontH = textManager:getFontHeight(UIFont.Small)
         local GREEN, MUTED, RED, TEXT, BLUE = { 0.47, 0.74, 0.45 }, { 0.62, 0.64, 0.61 }, { 0.78, 0.40, 0.34 },
@@ -5047,7 +5047,7 @@ do
                 "(status-width-areawait) HUDStatusAreaWait is measured in STATUS_WIDTH_KEYS (base="
                     .. tostring(baseMaxW) .. ", grown=" .. tostring(grownMaxW) .. ")")
         end
-        -- 被迫停止：完整原因＋多久前放得下就全文；放不下退「N 分鐘前停止」＋下一站，全文留 tooltip
+        -- 無框架時，仍能從提示看完整原因。
         state.stopKey, state.stopAgoMs = "UI_MinidoracatAutoDrive_AnimalBlockStop", 5 * 60000
         panel:refresh(nowMs)
         check(rgb(panel._stateColor, RED) and panel._whyText == "ANIMAL SENTENCE 5 MIN AGO"
@@ -5064,9 +5064,67 @@ do
         check(panel._whyText == "5 MIN AGO" and panel._tripText ~= nil and panel._tripTextX > panel._whyX
             and panel.statusTip.tooltip:find("ANIMAL ANIMAL", 1, true) ~= nil
             and lineRight <= panel._statusX + panel._tripMaxW,
-            "(status-stop-line2) too long a sentence falls back to the age plus the next stop inside the column; the sentence stays in the tooltip ("
-                .. tostring(panel._whyText) .. " / " .. tostring(panel._tripText) .. ")")
-        texts.UI_MinidoracatAutoDrive_AnimalBlockStop = sentence
+            "(status-stop-line2) without the framework the age, next stop and tooltip still fit")
+        do
+            local baseH, baseY = panel.height, panel.y
+            local actionY, gearY = panel.actionButton.y, panel.gearButtons[1].y
+            local savedUI, savedDraw = MinidoracatUI, panel.drawText
+            local calls, drawn = 0, {}
+            local first, last = string.rep("ANIMAL ", math.floor((panel.width - 64) / 49)) .. "STOP", "CHECK ROUTE"
+            texts.UI_MinidoracatAutoDrive_AnimalBlockStop = first .. " " .. last
+            MinidoracatUI = { v1 = { API_MAJOR = 1, API_REVISION = 16, CAPABILITIES = { textWrap = true },
+                Text = { wrap = function(text, width, font)
+                    calls = calls + 1
+                    if text == first .. " " .. last and width == panel.width - panel._statusX - panel._dotX
+                            and font == UIFont.Small then return { first, last } end
+                end } } }
+            panel:refresh(nowMs)
+            local extra = fontH * 2 + panel._detourGap
+            check(panel.height == baseH + extra and panel.y == baseY - extra
+                and panel.actionButton.y == actionY + extra and panel.gearButtons[1].y == gearY + extra
+                and panel._tripTextY == panel._tripDrawY and panel._tripText ~= nil and panel._whyText == "5 MIN AGO"
+                and panel.statusTip.visible and panel.statusTip.y == panel._stateY,
+                "(status-stop-expand) grow up without moving controls, hiding the tooltip or losing the next stop")
+            panel.drawText = function(_, text, x, y)
+                if x == panel._statusX and y < panel._stateY then drawn[#drawn + 1] = {text, y} end
+            end
+            local reads, measures = getTextCalls, measureCalls
+            panel:prerender()
+            panel.drawText = savedDraw
+            check(#drawn == 2 and drawn[1][1] == first and drawn[2][1] == last
+                and drawn[1][2] >= 0 and drawn[2][2] == drawn[1][2] + fontH
+                and drawn[2][2] + fontH <= panel._stateY and reads == getTextCalls and measures == measureCalls,
+                "(status-stop-draw) draw the complete reason above the status without remeasuring")
+            state.stopAgoMs = 6 * 60000
+            panel:refresh(nowMs)
+            check(calls == 1 and panel.height == baseH + extra,
+                "(status-stop-stable) an updated age does not rewrap the same long reason")
+            panel:setCollapsed(true)
+            panel:refresh(nowMs)
+            local folded = not panel._stopLines and panel.height < baseH
+            panel:setCollapsed(false)
+            panel:refresh(nowMs)
+            check(folded and panel.height == baseH + extra,
+                "(status-stop-fold) folding hides the reason; reopening restores it")
+            texts.UI_MinidoracatAutoDrive_AnimalBlockStop = sentence
+            panel:refresh(nowMs)
+            check(not panel._stopLines and panel.height == baseH and panel.y == baseY
+                and panel.actionButton.y == actionY and panel.gearButtons[1].y == gearY,
+                "(status-stop-shrink) a short reason restores the original panel")
+            texts.UI_MinidoracatAutoDrive_AnimalBlockStop = first .. " " .. last
+            panel:refresh(nowMs)
+            state.stopKey, state.stopAgoMs = nil, nil
+            panel:refresh(nowMs)
+            check(not panel._stopLines and panel.height == baseH and panel.y == baseY and not panel._stopTip,
+                "(status-stop-clear) clearing the forced stop leaves no banner or tooltip")
+            MinidoracatUI.v1.Text.wrap = function() error("unavailable") end
+            state.stopKey, state.stopAgoMs = "UI_MinidoracatAutoDrive_AnimalBlockStop", 0
+            panel:refresh(nowMs)
+            check(panel.height == baseH and panel.statusTip.visible and panel.statusTip.tooltip:find(last, 1, true),
+                "(status-stop-fallback) a failed wrap keeps the original panel and the complete tooltip")
+            texts.UI_MinidoracatAutoDrive_AnimalBlockStop = sentence
+            MinidoracatUI = savedUI
+        end
         state.stopKey, state.stopAgoMs = nil, nil
         -- 其他啟動守門：紅字，完整原因在第 2 行，主鈕按不下去＝中性
         state.startReason = "UI_MinidoracatAutoDrive_EngineOff"
