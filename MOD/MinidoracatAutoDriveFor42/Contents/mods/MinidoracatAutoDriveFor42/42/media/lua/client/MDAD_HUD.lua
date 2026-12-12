@@ -1286,7 +1286,7 @@ function MDADHUDSlider:onMouseWheel(del)
 end
 
 function MDADHUDSlider:prerender()
-    ISButton.updateTooltip(self)
+    if MDADDash then MDADDash.sliderPre(self) else ISButton.updateTooltip(self) end
     local trackW = self:trackWidth()
     local ratio = self.value / 100
     local x = math.floor(SLIDER_KNOB / 2)

@@ -131,7 +131,7 @@ end
 MDADDashKey = ISButton:derive("MDADDashKey")
 function MDADDashKey:prerender()
     self:updateTooltip()
-    D.tipAbove(self)
+    D.tipAbove(self.tooltipUI, self)
 end
 function MDADDashKey:render() end
 function MDADDashKey:onMouseUp(x, y)
@@ -143,22 +143,22 @@ end
 
 -- 儀表貼著畫面底：原版把提示放在按鈕下方（ISButton.lua:335-339），會被畫面底切掉或蓋住儀表。
 -- 先跑原版，再把預期位置改到按鈕上方；放不下（頂端）就留原位。ISToolTip:render 每幀讀 desiredX/Y（ISToolTip.lua:74-77）。
-function D.tipAbove(b)
-    local t = b.tooltipUI
+function D.tipAbove(t, anchor)
     if t and t.desiredY and t:isVisible() then
-        local y = b:getAbsoluteY() - t:getHeight() - 8
+        local y = anchor:getAbsoluteY() - t:getHeight() - 8
         if y >= 0 then t.desiredY = y end
     end
 end
 
 function D.zonePre(self)
     self:updateTooltip()
-    D.tipAbove(self)
+    D.tipAbove(self.tooltipUI, self)
 end
--- 音量拉桿不是 ISButton：新儀表不畫原版拉桿，但照舊更新並上移 tooltip（1212b C）
+-- 多行說明會讓 ISButton 把換行寬度改成 1000；恢復原版單行提示的寬度，整框放在儀表上方。
 function D.sliderPre(self)
     ISButton.updateTooltip(self)
-    D.tipAbove(self)
+    if self.tooltipUI then self.tooltipUI.maxLineWidth = 300 end
+    D.tipAbove(self.tooltipUI, self.target)
 end
 function D.noop() end
 

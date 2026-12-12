@@ -436,8 +436,8 @@ local function newOptions(id)
     function options:addComboBox(optionId)
         self.order[#self.order + 1] = optionId
         local option = { selected = 1, items = {} }
-        function option:addItem(_, selected)
-            self.items[#self.items + 1] = true
+        function option:addItem(name, selected)
+            self.items[#self.items + 1] = name
             if selected then self.selected = #self.items; self.default = #self.items end
         end
         function option:getValue() return self.selected end
@@ -2332,19 +2332,22 @@ do
     eng:prerender()
     checkEq(eng.tooltipUI.desiredY, panel.y + eng.y - 48, "(dash-tip) a key's tooltip moves above the key")
     eng.tooltipUI = nil
-    -- (dash-slider-tip) 1212b C：現代（A）與復古（R1）儀表的音量拉桿 prerender 都會更新並上移 tooltip，且不重畫原版拉桿
-    for _, case in ipairs({ { 5, "A" }, { 10, "R1" } }) do
+    -- 音量提示不能壓住儀表；只有金屬主題還需要拉桿自己畫滑軌。
+    for _, case in ipairs({ { 1, "metal" }, { 5, "A" }, { 10, "R1" } }) do
         useTheme(case[1])
         local sl = panel.volumeSlider
         sl.tipUpdates = 0
         local r0, t0 = sl.rects or 0, sl.textDraws or 0
-        sl.tooltipUI = { desiredX = 10, desiredY = 2000, isVisible = function() return true end,
-            getHeight = function() return 40 end }
+        sl.tooltipUI = { desiredX = 10, desiredY = 2000, maxLineWidth = 1000, isVisible = function() return true end,
+            getHeight = function() return 115 end }
         sl:prerender()
-        check(sl.tipUpdates == 1 and sl.tooltipUI.desiredY == panel.y + sl.y - 48
-            and (sl.rects or 0) == r0 and (sl.textDraws or 0) == t0,
-            "(dash-slider-tip) " .. case[2] .. " volume slider prerender updates and lifts its tooltip without drawing the vanilla slider (updates="
-                .. tostring(sl.tipUpdates) .. ", y=" .. tostring(sl.tooltipUI.desiredY) .. ", want=" .. tostring(panel.y + sl.y - 48) .. ")")
+        check(sl.tipUpdates == 1 and sl.tooltipUI.desiredY + sl.tooltipUI:getHeight() < panel.y
+            and sl.tooltipUI.maxLineWidth <= 300,
+            "(dash-slider-tip) " .. case[2] .. " volume help wraps and clears the entire panel")
+        if case[1] ~= 1 then
+            check((sl.rects or 0) == r0 and (sl.textDraws or 0) == t0,
+                "(dash-slider-tip) " .. case[2] .. " does not draw the vanilla slider")
+        end
         sl.tooltipUI = nil
     end
     useTheme(5)
@@ -3822,6 +3825,30 @@ do
         and miniMapSections["MinidoracatAutoDriveFor42.display"].label == "UI_MinidoracatAutoDrive_SectionDisplay"
         and miniMapSections["MinidoracatAutoDriveFor42.diag"].label == "UI_MinidoracatAutoDrive_SectionDiag",
         "(esc-titles) MiniMap gear sections use the same prefixed Section* labels")
+end
+-- (esc-combo-width) ESC 頁每個下拉選項在 16 語都放得下（遊戲字型 1x Small＋真翻譯，scripts/dash_width.lua）。原版下拉收合與
+-- 展開是同一個寬度（ISComboBox.lua:168），字從 x=10 畫、裁到 width－箭頭－6（:285-287）；預設字級 comboWidth＝195
+-- （MainOptions.lua:439，E2E1212b 實機 195x25），EN 截圖在約 167px 處被裁。門檻 164 留 3px。細節放提示，標籤寫短。
+do
+    local DW = dofile("scripts/dash_width.lua")
+    if not DW.lang("EN") then
+        print("[SKIP] (esc-combo-width) game fonts not found (set PZ_PATH)")
+    else
+        local over, n = {}, 0
+        for _, lang in ipairs(DW.LANGS) do
+            local L = DW.lang(lang)
+            for _, id in ipairs(options.order) do
+                local o = options.dict[id]
+                for _, key in ipairs(o and o.items or {}) do
+                    local w = L.measure(nil, UIFont.Small, L.text(key))
+                    n = n + 1
+                    if w > 164 then over[#over + 1] = lang .. " " .. (key:gsub("^UI_MinidoracatAutoDrive_", "")) .. "=" .. w end
+                end
+            end
+        end
+        check(n > 500 and #over == 0, "(esc-combo-width) every ESC dropdown item fits 164px in 16 languages ("
+            .. n .. " measured; over: " .. table.concat(over, ", ") .. ")")
+    end
 end
 -- 診斷行（1010，DiagLine 預設關）：開著時 HUD 上方一行「限速理由碼 目標/實速 狀態 rev」，refresh 算好、prerender 零
 -- getter／零翻譯／零量測；獨立頂層框貼面板上緣外側，四個主題都不碰面板，停靠的速度明細框在它上面。
