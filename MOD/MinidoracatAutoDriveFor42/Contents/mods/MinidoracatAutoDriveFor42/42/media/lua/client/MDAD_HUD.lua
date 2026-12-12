@@ -3984,7 +3984,9 @@ if PZAPI and PZAPI.ModOptions then
     modOptions:addDescription("UI_MinidoracatAutoDrive_OptionsDescription")
     -- 1212 H4：和 MiniMap 齒輪視窗同樣分四組（駕駛／語音與暫停／顯示與外觀／診斷與回報），組前小標題、組間分隔線
     -- （PZAPI/ModOptions.lua:28、:36）。id 不變，ModOptions.ini 照 id 存取，重排不影響已存的值。
-    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_EscDrive") end
+    -- 小標題用和齒輪分類同一組帶「自駕：」的 Section* 鍵：原版 Mods 分頁把所有 MOD 的選項排成同一長串，MOD 名稱只在
+    -- 開頭那條分隔線上（MainOptions.lua:2800-2804），捲到中段只看得到小標題（1212b 去掉前綴，實機 esc-ch-2..4 看不出是誰的；1212e 改回）。
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionDrive") end
     modOptions:addTickBox("AutoDetour", "UI_MinidoracatAutoDrive_AutoDetour", true,
         "UI_MinidoracatAutoDrive_AutoDetour_tooltip")
     modOptions:addTickBox("SideEscape", "UI_MinidoracatAutoDrive_SideEscape", false,
@@ -4014,7 +4016,7 @@ if PZAPI and PZAPI.ModOptions then
     end
 
     if type(modOptions.addSeparator) == "function" then modOptions:addSeparator() end
-    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_EscVoice") end
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionVoice") end
     modOptions:addTickBox("VoiceEnabled", "UI_MinidoracatAutoDrive_VoiceEnabled", true,
         "UI_MinidoracatAutoDrive_VoiceEnabled_tooltip")
     modOptions:addSlider("VoiceVolume", "UI_MinidoracatAutoDrive_VoiceVolume",
@@ -4036,7 +4038,7 @@ if PZAPI and PZAPI.ModOptions then
         "UI_MinidoracatAutoDrive_PauseOnArrival_tooltip")
 
     if type(modOptions.addSeparator) == "function" then modOptions:addSeparator() end
-    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_EscDisplay") end
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionDisplay") end
     local theme = modOptions:addComboBox("HUDTheme", "UI_MinidoracatAutoDrive_HUDTheme")
     for i = 1, #THEME_KEYS do theme:addItem(THEME_KEYS[i], i == 1) end
     -- 新儀表各款的色調（DashToneA..R2；P2 選擇視窗也寫這裡），緊接在 HUD 主題後面。掛在 HUD 表上呼叫，不開區塊 local。
@@ -4080,7 +4082,7 @@ if PZAPI and PZAPI.ModOptions then
         "UI_MinidoracatAutoDrive_SpeedDetails_tooltip")
 
     if type(modOptions.addSeparator) == "function" then modOptions:addSeparator() end
-    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_EscDiag") end
+    if type(modOptions.addTitle) == "function" then modOptions:addTitle("UI_MinidoracatAutoDrive_SectionDiag") end
     -- 匯出診斷（1010，client/MDAD_DiagExport.lua）：環境資訊＋最近幾趟紀錄合成一個 .txt，紀錄關著也匯出環境。
     -- 回報先用它，所以排在這組第一個。
     if type(modOptions.addButton) == "function" then

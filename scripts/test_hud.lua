@@ -3801,7 +3801,7 @@ do
         and miniMapSections["MinidoracatAutoDriveFor42.display"].combos[1] == theme,
         "HUD theme/layout/scale/FSD-opacity/FSD-position combos keep defaults 1/1/2/1/1; theme leads the display section")
 end
--- (esc-titles) 1212b X：ESC 頁四組用無「自駕：」前綴的 Esc* 鍵，齒輪視窗分類仍保留帶前綴的 Section* 鍵；匯出診斷是診斷組第一個
+-- (esc-titles) ESC 頁四組和齒輪分類用同一組帶「自駕：」的 Section* 鍵（原版 Mods 分頁是所有 MOD 一長串，1212e 改回）；匯出診斷是診斷組第一個
 do
     local order = table.concat(options.order, " ")
     local titles = {}
@@ -3809,19 +3809,19 @@ do
         if row:sub(1, 1) == "#" or row == "-" then titles[#titles + 1] = row end
     end
     checkEq(table.concat(titles, " "),
-        "#UI_MinidoracatAutoDrive_EscDrive - #UI_MinidoracatAutoDrive_EscVoice - #UI_MinidoracatAutoDrive_EscDisplay"
-            .. " - #UI_MinidoracatAutoDrive_EscDiag",
-        "(esc-titles) ESC options get four unprefixed titled groups separated by lines")
-    check(order:find("#UI_MinidoracatAutoDrive_EscDrive AutoDetour ", 1, true)
-        and order:find("#UI_MinidoracatAutoDrive_EscVoice VoiceEnabled ", 1, true)
-        and order:find("#UI_MinidoracatAutoDrive_EscDisplay HUDTheme ", 1, true)
-        and order:find("#UI_MinidoracatAutoDrive_EscDiag ExportDiag ReportIssue ", 1, true),
+        "#UI_MinidoracatAutoDrive_SectionDrive - #UI_MinidoracatAutoDrive_SectionVoice - #UI_MinidoracatAutoDrive_SectionDisplay"
+            .. " - #UI_MinidoracatAutoDrive_SectionDiag",
+        "(esc-titles) ESC options get four titled groups that name the mod, separated by lines")
+    check(order:find("#UI_MinidoracatAutoDrive_SectionDrive AutoDetour ", 1, true)
+        and order:find("#UI_MinidoracatAutoDrive_SectionVoice VoiceEnabled ", 1, true)
+        and order:find("#UI_MinidoracatAutoDrive_SectionDisplay HUDTheme ", 1, true)
+        and order:find("#UI_MinidoracatAutoDrive_SectionDiag ExportDiag ReportIssue ", 1, true),
         "(esc-titles) each ESC group starts with its first option; export diagnostics leads the diag group (" .. order .. ")")
     check(miniMapSections["MinidoracatAutoDriveFor42"].label == "UI_MinidoracatAutoDrive_SectionDrive"
         and miniMapSections["MinidoracatAutoDriveFor42.voice"].label == "UI_MinidoracatAutoDrive_SectionVoice"
         and miniMapSections["MinidoracatAutoDriveFor42.display"].label == "UI_MinidoracatAutoDrive_SectionDisplay"
         and miniMapSections["MinidoracatAutoDriveFor42.diag"].label == "UI_MinidoracatAutoDrive_SectionDiag",
-        "(esc-titles) MiniMap gear sections keep the prefixed Section* labels")
+        "(esc-titles) MiniMap gear sections use the same prefixed Section* labels")
 end
 -- 診斷行（1010，DiagLine 預設關）：開著時 HUD 上方一行「限速理由碼 目標/實速 狀態 rev」，refresh 算好、prerender 零
 -- getter／零翻譯／零量測；獨立頂層框貼面板上緣外側，四個主題都不碰面板，停靠的速度明細框在它上面。
