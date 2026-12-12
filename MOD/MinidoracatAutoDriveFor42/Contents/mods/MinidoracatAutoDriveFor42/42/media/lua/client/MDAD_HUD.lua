@@ -466,6 +466,8 @@ end
 -- 顯示單位（Units 選項：1 公制預設、2 英制）。只改顯示；Driver、telemetry、診斷行、沙盒一律 km/h。
 -- 倍率與單位字存在面板自己的 _spK／_unitText（applyLayout 更新），不放模組共用變數。
 HUD.MPH = 0.621371
+-- 側掛放不下退回金屬時，每位玩家只出一則 Toast（layoutWings）；側翼排成功就清掉
+HUD.wingsNoted = {}
 -- 選擇視窗開著時先讀它的預覽值（MDAD_DashPicker 的 preview.units），套用才寫進 Units
 function HUD.imperial()
     local pv = MDADDash and MDADDash.preview
@@ -1064,7 +1066,8 @@ end
 -- 減速藥丸：標題／精確策略提示／配色／可否點擊全由
 -- 「此刻有沒有在減速」×「政策是否交給玩家」決定；有圖示時標題退成圖示，
 -- 開關看染色（綠／灰），鎖定看 tooltip。
-local function applyPolicyButton(button, labelKey, glyph, on, playerChoice, tooltip, scale)
+-- nameKey：tooltip 首行「名稱：開／關」（1212）；動物鈕的既有 tooltip 已是這個格式，不傳。
+local function applyPolicyButton(button, labelKey, glyph, on, playerChoice, tooltip, scale, nameKey)
     local valueKey
     if playerChoice then
         valueKey = on and "UI_MinidoracatAutoDrive_HUDOn"
@@ -1074,7 +1077,9 @@ local function applyPolicyButton(button, labelKey, glyph, on, playerChoice, tool
             or "UI_MinidoracatAutoDrive_HUDForcedOff"
     end
     setGlyph(button, glyph, getText(labelKey) .. " " .. getText(valueKey), scale)
-    button.tooltip = tooltip
+    button.tooltip = nameKey
+        and getText("UI_MinidoracatAutoDrive_HUDTipHead", getText(nameKey), getText(valueKey)) .. "\n" .. tooltip
+        or tooltip
     styleButton(button, on and C.start or C.button, on and C.green or C.muted, playerChoice)
 end
 
@@ -1238,6 +1243,15 @@ function MDADHUDSlider:onMouseUpOutside(x, y)
     self:onMouseUp(x, y)
 end
 
+-- 拉桿 tooltip（1212 M13）：借 ISButton 的 updateTooltip（同 MDADHUDTipZone），字由 refresh 寫；隱藏時收掉。
+function MDADHUDSlider:setVisible(visible)
+    if not visible and self.tooltipUI and self.tooltipUI:getIsVisible() then
+        self.tooltipUI:setVisible(false)
+        self.tooltipUI:removeFromUIManager()
+    end
+    ISPanel.setVisible(self, visible)
+end
+
 function MDADHUDSlider:onMouseWheel(del)
     local step = del > 0 and -VOICE_VOLUME_STEP or VOICE_VOLUME_STEP
     self:setValue(self.value + step, true)
@@ -1245,6 +1259,7 @@ function MDADHUDSlider:onMouseWheel(del)
 end
 
 function MDADHUDSlider:prerender()
+    ISButton.updateTooltip(self)
     local trackW = self:trackWidth()
     local ratio = self.value / 100
     local x = math.floor(SLIDER_KNOB / 2)
@@ -1648,6 +1663,13 @@ function MDADHUDPanel:layoutWings(scale, m)
     self._wingsFallback = ctrlH * wingRows + gap * (wingRows - 1) > wingH
         or leftOpenW + dashW + rightFoldW > maxW
     if self._wingsFallback then
+        -- 退回金屬只提示一次（1212 M14）；側翼排成功才清掉，下次再退回才會再提示
+        if not HUD.wingsNoted[self.playerNum] then
+            HUD.wingsNoted[self.playerNum] = true
+            if MDADDiagnostics and MDADDiagnostics.toast then
+                MDADDiagnostics.toast(getText("UI_MinidoracatAutoDrive_HUDWingsFallbackToast"))
+            end
+        end
         self._style = STYLE_METAL
         self._wingRBlocked = false
         if self._tz then
@@ -1656,6 +1678,7 @@ function MDADHUDPanel:layoutWings(scale, m)
         end
         return self:layoutStacked(scale, m)
     end
+    HUD.wingsNoted[self.playerNum] = nil
     local foldL, foldR = self._wingL == true, self._wingR == true
     local function totalW()
         return (foldL and leftFoldW or leftOpenW) + dashW + (foldR and rightFoldW or rightOpenW)
@@ -3164,6 +3187,8 @@ function MDADHUDPanel:refresh(now)
         self.volumeSlider.value = voiceVolume()
     end
     self.volumeSlider.valueText = tostring(self.volumeSlider.value)
+    self.volumeSlider.tooltip = getText("UI_MinidoracatAutoDrive_HUDTipHead", getText("UI_MinidoracatAutoDrive_VoiceVolume"),
+        self.volumeSlider.valueText .. "%") .. "\n" .. getText("UI_MinidoracatAutoDrive_VoiceVolume_tooltip")
     self:updateButtons()
     if self._fsd then MDADFSD.refresh(self, token, now) end
     if self._dash then MDADDash.refresh(self, token, now, cap) end
@@ -3185,7 +3210,10 @@ function MDADHUDPanel:updateButtons()
     aheadM = string.format("%d", math.floor(aheadM))
     local playerChoiceZombie = self._zombiePolicy == MDAD.POLICY_PLAYER
     local playerChoiceCorpse = self._corpsePolicy == MDAD.POLICY_PLAYER
-    local zombieTip = getText(self._zombieOn
+    -- 殭屍／屍體鈕只管減速；閃避是另一個選項（ZombieDodge），第 2 行寫明它目前的值（1212，回答玩家疑問）
+    local dodgeNote = getText("UI_MinidoracatAutoDrive_HUDSlowOnlyNote", getText("UI_MinidoracatAutoDrive_ZombieDodge"),
+        getText(zombieDodge() and "UI_MinidoracatAutoDrive_HUDOn" or "UI_MinidoracatAutoDrive_HUDOff"))
+    local zombieTip = dodgeNote .. "\n" .. getText(self._zombieOn
             and "UI_MinidoracatAutoDrive_HUDZombieTipOn"
             or "UI_MinidoracatAutoDrive_HUDZombieTipOff",
         nearM, aheadM, bandM, zombieCap1, zombieCap4, zombieCap8)
@@ -3193,7 +3221,7 @@ function MDADHUDPanel:updateButtons()
             and "UI_MinidoracatAutoDrive_HUDPolicyToggle"
             or (self._zombieOn and "UI_MinidoracatAutoDrive_HUDPolicyLockedOn"
                 or "UI_MinidoracatAutoDrive_HUDPolicyLockedOff"))
-    local corpseTip = getText(self._corpseOn
+    local corpseTip = dodgeNote .. "\n" .. getText(self._corpseOn
             and "UI_MinidoracatAutoDrive_HUDCorpseTipOn"
             or "UI_MinidoracatAutoDrive_HUDCorpseTipOff",
         nearM, aheadM, bandM, corpseCap)
@@ -3202,22 +3230,23 @@ function MDADHUDPanel:updateButtons()
             or (self._corpseOn and "UI_MinidoracatAutoDrive_HUDPolicyLockedOn"
                 or "UI_MinidoracatAutoDrive_HUDPolicyLockedOff"))
     applyPolicyButton(self.zombieButton, "UI_MinidoracatAutoDrive_HUDZombie", "zombie",
-        self._zombieOn, playerChoiceZombie, zombieTip, optionScale())
-    applyPolicyButton(self.corpseButton, "UI_MinidoracatAutoDrive_HUDCorpse", "skull",
-        self._corpseOn, playerChoiceCorpse, corpseTip, optionScale())
+        self._zombieOn, playerChoiceZombie, zombieTip, optionScale(), "UI_MinidoracatAutoDrive_HUDZombieName")
+    applyPolicyButton(self.corpseButton, "UI_MinidoracatAutoDrive_HUDCorpse", "corpse",
+        self._corpseOn, playerChoiceCorpse, corpseTip, optionScale(), "UI_MinidoracatAutoDrive_HUDCorpseName")
     applyPolicyButton(self.autoButton, "UI_MinidoracatAutoDrive_HUDAuto", "detour",
         autoDetour(), true,
         getText("UI_MinidoracatAutoDrive_HUDAutoTip") .. "\n"
             .. getText("UI_MinidoracatAutoDrive_HUDPolicyToggle"),
-        optionScale())
+        optionScale(), "UI_MinidoracatAutoDrive_HUDAuto")
     -- 閃避動物：開＝綠（大型或所有）、關＝灰；等級寫在 tooltip，ESC／MiniMap 改了下一輪 refresh 就反映。
     local animalLevel = HUD.animalDodge()
     applyPolicyButton(self.animalButton, "UI_MinidoracatAutoDrive_HUDAnimal", "animal",
         animalLevel ~= 1, true,
         getText("UI_MinidoracatAutoDrive_HUDAnimalTip", getText(HUD.ANIMAL_DODGE_KEYS[animalLevel])),
-        optionScale())
+        optionScale(), nil)
     applyPolicyButton(self.speedButton, "UI_MinidoracatAutoDrive_HUDSpeed", "gauge",
-        speedDetails(), true, getText("UI_MinidoracatAutoDrive_SpeedDetails_tooltip"), optionScale())
+        speedDetails(), true, getText("UI_MinidoracatAutoDrive_SpeedDetails_tooltip"), optionScale(),
+        "UI_MinidoracatAutoDrive_HUDSpeed")
     -- 接續模式藥丸：值＝目前行程的 autoContinue。沒有 v7 setter／沒有行程時整顆不顯示，
     -- 這裡也不留上一份值（避免收合又展開時閃到舊字）。
     if self._contAvail then
@@ -3320,7 +3349,9 @@ function MDADHUDPanel:updateButtons()
             getText("UI_MinidoracatAutoDrive_HUDVoice") .. " "
                 .. getText(self._voiceOn and "UI_MinidoracatAutoDrive_HUDOn"
                     or "UI_MinidoracatAutoDrive_HUDOff"), optionScale())
-        self.voiceButton.tooltip = getText("UI_MinidoracatAutoDrive_HUDVoiceTip")
+        self.voiceButton.tooltip = getText("UI_MinidoracatAutoDrive_HUDTipHead", getText("UI_MinidoracatAutoDrive_HUDVoice"),
+            getText(self._voiceOn and "UI_MinidoracatAutoDrive_HUDOn" or "UI_MinidoracatAutoDrive_HUDOff"))
+            .. "\n" .. getText("UI_MinidoracatAutoDrive_HUDVoiceTip")
         styleButton(self.voiceButton, self._voiceOn and C.start or C.button,
             self._voiceOn and C.green or C.muted, true)
     end

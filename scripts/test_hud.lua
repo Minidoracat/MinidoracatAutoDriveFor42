@@ -112,6 +112,12 @@ local texts = {
     UI_MinidoracatAutoDrive_HUDForcedOn = "LOCK ON",
     UI_MinidoracatAutoDrive_HUDForcedOff = "LOCK OFF",
     UI_MinidoracatAutoDrive_HUDPolicyToggle = "TOGGLE",
+    UI_MinidoracatAutoDrive_HUDTipHead = "%1: %2",
+    UI_MinidoracatAutoDrive_HUDZombieName = "ZSLOW",
+    UI_MinidoracatAutoDrive_HUDCorpseName = "CSLOW",
+    UI_MinidoracatAutoDrive_HUDSlowOnlyNote = "SLOW ONLY, %1 %2",
+    UI_MinidoracatAutoDrive_ZombieDodge = "DODGE",
+    UI_MinidoracatAutoDrive_HUDWingsFallbackToast = "WINGS FALLBACK",
     UI_MinidoracatAutoDrive_HUDPolicyLocked = "LOCKED",
     UI_MinidoracatAutoDrive_HUDPolicyLockedOn = "LOCKED ON NOTE",
     UI_MinidoracatAutoDrive_HUDPolicyLockedOff = "LOCKED OFF SAFETY",
@@ -206,7 +212,8 @@ function getText(key, ...)
     local value = texts[key] or key
     local n = select("#", ...)
     for i = 1, n do
-        value = value:gsub("%%" .. i, tostring(select(i, ...)))
+        -- 引擎用 String.formatted 帶入參數（Translator.java:530），參數裡的 % 照字面
+        value = value:gsub("%%" .. i, (tostring(select(i, ...)):gsub("%%", "%%%%")))
     end
     return value:gsub("%%%%", "%%")
 end
@@ -649,12 +656,30 @@ checkEq(panel._statusText, "FOLLOW", "active status token translated")
 checkEq(panel._speedText, "47", "speed rounded")
 checkEq(panel._capText, "50", "effective cruise cap shown")
 checkEq(panel._energyText, "BAT 78% FUEL 46%", "battery and fuel formatted")
+-- (tip-head) 首行「名稱：開／關」；(tip-dodge-note) 第 2 行說明這顆只管減速、閃避是 ZombieDodge 並帶它目前的值
 checkEq(panel.zombieButton.tooltip,
-    "Z DETECT 2-48 BAND 3\nZ CAPS 25/15/10\nZ NON-OBSTACLE\nTOGGLE",
-    "zombie tooltip states range, density caps, non-obstacle behavior, and player scope")
+    "ZSLOW: ON\nSLOW ONLY, DODGE ON\nZ DETECT 2-48 BAND 3\nZ CAPS 25/15/10\nZ NON-OBSTACLE\nTOGGLE",
+    "(tip-head) (tip-dodge-note) zombie tooltip: name/value head, slow-only note, range, density caps, player scope")
 checkEq(panel.corpseButton.tooltip,
-    "C DETECT 2-48 BAND 3\nC CAP 20\nC NON-OBSTACLE\nTOGGLE",
-    "corpse tooltip states range, one-body cap, non-obstacle behavior, and player scope")
+    "CSLOW: ON\nSLOW ONLY, DODGE ON\nC DETECT 2-48 BAND 3\nC CAP 20\nC NON-OBSTACLE\nTOGGLE",
+    "(tip-head) (tip-dodge-note) corpse tooltip: name/value head, slow-only note, range, one-body cap, player scope")
+do
+    local dodge = optionSets.MinidoracatAutoDrive:getOption("ZombieDodge")
+    local was = dodge:getValue()
+    dodge:setValue(not was)
+    panel:refresh(nowMs)
+    local want = "SLOW ONLY, DODGE " .. (was and "OFF" or "ON")
+    check(panel.zombieButton.tooltip:find(want, 1, true) and panel.corpseButton.tooltip:find(want, 1, true),
+        "(tip-dodge-note) the slow-only note follows the live ZombieDodge value on both pills")
+    dodge:setValue(was)
+    panel:refresh(nowMs)
+    check(panel.voiceButton.tooltip:find("^VOICE: ") and panel.speedButton.tooltip:find("^SPEED: ")
+        and panel.autoButton.tooltip:find("^AUTO: ON\n") and not panel.animalButton.tooltip:find("^ANIMAL: "),
+        "(tip-head) voice / speed / auto tooltips open with their name and value; animal keeps its own format")
+    checkEq(panel.volumeSlider.tooltip, "UI_MinidoracatAutoDrive_VoiceVolume: " .. panel.volumeSlider.valueText
+        .. "%\nUI_MinidoracatAutoDrive_VoiceVolume_tooltip",
+        "(slider-tip) volume slider tooltip reads its name and current percentage, then the option help")
+end
 do
     local originalInfo = MDAD.Drive.slowdownInfo
     local ahead = 63.999999999
@@ -758,7 +783,7 @@ local function checkAutoPill(label)
 end
 checkAutoPill("metal")
 check(panel.autoButton.title == "AUTO ON" and panel.autoButton.enable == true
-    and panel.autoButton.tooltip == "AUTO TIP\nTOGGLE",
+    and panel.autoButton.tooltip == "AUTO: ON\nAUTO TIP\nTOGGLE",
     "auto-reroute pill reflects the option default (on since 0928m) and explains itself")
 click(panel.autoButton)
 check(MDAD.HUD.autoDetour() == false
@@ -2623,7 +2648,7 @@ click(panel.zombieButton)
 checkEq(state.prefs.zombie, false, "player-choice zombie pill toggles preference")
 panel:refresh(nowMs)
 checkEq(panel.zombieButton.tooltip,
-    "Z DETECT 2-48 BAND 3\nZ CAP OFF\nOTHER SAFETY\nTOGGLE",
+    "ZSLOW: OFF\nSLOW ONLY, DODGE ON\nZ DETECT 2-48 BAND 3\nZ CAP OFF\nOTHER SAFETY\nTOGGLE",
     "disabled zombie tooltip says only its dedicated cap is removed")
 policies.ZombieAreaSlowdown = MDAD.POLICY_FORCE_ON
 -- 偏好先設回 true：政策鎖若失效，onZombie 會把它翻成 false，斷言才抓得到。
@@ -2642,7 +2667,7 @@ policies.CorpseSlowdown = MDAD.POLICY_FORCE_OFF
 state.corpse = false
 panel:refresh(nowMs)
 checkEq(panel.corpseButton.tooltip,
-    "C DETECT 2-48 BAND 3\nC CAP OFF\nOTHER SAFETY\nLOCKED OFF SAFETY",
+    "CSLOW: LOCK OFF\nSLOW ONLY, DODGE ON\nC DETECT 2-48 BAND 3\nC CAP OFF\nOTHER SAFETY\nLOCKED OFF SAFETY",
     "forced-off corpse tooltip explains dedicated-cap cancellation and remaining safety")
 policies.CorpseSlowdown = MDAD.POLICY_PLAYER
 state.corpse = true
@@ -5071,12 +5096,12 @@ check(iconPanel.themeButton.image and iconPanel.themeButton.image.path:find("hud
     and iconPanel.collapseButton.image.path:find("hud_chevron_down.png", 1, true)
     and iconPanel.voiceButton.image.path:find("hud_speaker_on.png", 1, true)
     and iconPanel.zombieButton.image.path:find("hud_zombie.png", 1, true)
-    and iconPanel.corpseButton.image.path:find("hud_skull.png", 1, true)
+    and iconPanel.corpseButton.image.path:find("hud_corpse.png", 1, true)
     and iconPanel.autoButton.image.path:find("hud_detour.png", 1, true)
     and iconPanel.autoButton.width == iconPanel.autoButton.height and iconPanel.autoButton.title == ""
     and iconPanel.animalButton.image.path:find("hud_animal.png", 1, true)
     and iconPanel.animalButton.width == iconPanel.animalButton.height and iconPanel.animalButton.title == "",
-    "icons present: glyphs replace titles (palette / chevron / speaker / zombie / skull / detour / paw)")
+    "icons present: glyphs replace titles (palette / chevron / speaker / zombie / corpse / detour / paw)")
 check(iconPanel.voiceButton.textureColor.g > 0.7 and iconPanel.voiceButton.textureColor.r < 0.5,
     "voice-on glyph is tinted green (state lives in the tint, explanation in the tooltip)")
 iconPanel:setCollapsed(true)
@@ -5301,8 +5326,24 @@ do
         and iconPanel.height == dashboards[0].height - 7,
         "CH 4x wings shrink their text to fit the 103px band instead of handing over to the top layout")
     -- 畫面太窄（左翼展開＋儀表＋摺起的右翼都放不下）才退回：上掛金屬貼在儀表板上方，不得壓進儀表板
+    -- (wings-fallback-toast-once) 退回時出一則 Toast，連續 applyLayout 不重複；側翼排回去後再退回才再出
+    local toasts = {}
+    local savedDiag = MDADDiagnostics
+    MDADDiagnostics = { toast = function(text) toasts[#toasts + 1] = text end }
     viewportWidth = 900
     iconPanel:applyLayout()
+    iconPanel:applyLayout()
+    iconPanel:applyLayout()
+    local onceN = #toasts
+    viewportWidth = 2560
+    iconPanel:applyLayout()
+    viewportWidth = 900
+    iconPanel:applyLayout()
+    iconPanel:applyLayout()
+    check(onceN == 1 and #toasts == 2 and toasts[1] == "WINGS FALLBACK",
+        "(wings-fallback-toast-once) falling back to metal toasts once per fallback, not every layout pass (got "
+            .. onceN .. " then " .. #toasts .. ")")
+    MDADDiagnostics = savedDiag
     checkEq(iconPanel._style, 1, "CH 4x wings hand over to the top-mounted layout on a screen too narrow for them")
     check(iconPanel._tz == nil and iconPanel.gearButtons[1].y >= 0
         and (not iconPanel.volumeSlider.visible
