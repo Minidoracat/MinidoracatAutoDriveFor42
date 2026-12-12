@@ -2815,7 +2815,10 @@ function MDADHUDPanel:readItinerary(api, phase)
         and getText("UI_MinidoracatAutoDrive_HUDTripTargets", label, nextName) or label
     local message
     if phase == "completed" then
-        message = getText("UI_MinidoracatAutoDrive_HUDTripPhaseCompleted")
+        -- 第 1 行已是「行程完成」：第 2 行寫停在哪裡，不再重複「行程已完成」（1212c）；終點沒名字也沒座標才退回
+        local endName = stopName(stop)
+        message = endName and getText("UI_MinidoracatAutoDrive_FsdArrived", endName)
+            or getText("UI_MinidoracatAutoDrive_HUDTripPhaseCompleted")
         self._tripStatusKey = "UI_MinidoracatAutoDrive_HUDStatusTripDone"
     elseif phase == "waiting" then
         -- 人工略過與真正停靠分開；續行 gate 被擋時，本站仍已抵達。

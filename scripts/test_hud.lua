@@ -187,6 +187,7 @@ local texts = {
     UI_MinidoracatAutoDrive_HUDTripPhaseWaiting = "PHASE WAITING",
     UI_MinidoracatAutoDrive_HUDTripPhasePaused = "PHASE PAUSED",
     UI_MinidoracatAutoDrive_HUDTripPhaseCompleted = "TRIP DONE",
+    UI_MinidoracatAutoDrive_FsdArrived = "ARRIVED %1",
     -- 接續模式（v7 快照 schemaVersion 2）：藥丸短字、選單兩項、拒絕原因與階段字
     UI_MinidoracatAutoDrive_HUDTripContinue = "TRIP CONTINUE",
     UI_MinidoracatAutoDrive_HUDCancelPrep = "CANCEL PREP",
@@ -4877,8 +4878,17 @@ do
     trip.data.currentStopId = nil
     trip.revision = trip.revision + 1
     panel:refresh(nowMs)
-    check(panel.actionButton.title == "START" and panel._tripText == "TRIP DONE",
-        "a completed trip stops offering trip actions and reports the trip as finished")
+    check(panel.actionButton.title == "START" and panel._tripText == "ARRIVED PT 500, 600",
+        "(trip-done-place) a completed trip stops offering trip actions and names where it ended instead of repeating trip done ("
+            .. tostring(panel._tripText) .. ")")
+    local x3, y3 = trip.data.stops[3].x, trip.data.stops[3].y
+    trip.data.stops[3].x, trip.data.stops[3].y = nil, nil
+    trip.revision = trip.revision + 1
+    panel:refresh(nowMs)
+    checkEq(panel._tripText, "TRIP DONE", "(trip-done-place) a last stop with no name or position falls back to trip done")
+    trip.data.stops[3].x, trip.data.stops[3].y = x3, y3
+    trip.revision = trip.revision + 1
+    panel:refresh(nowMs)
 
     -- 1212 雙行狀態欄（金屬完整版）：六種狀態主鈕同位同大；完成＝綠點＋行程完成（M1：TripState 不當原因）；
     -- 尚無路線＝灰點＋短提示、主鈕中性；被迫停止＝紅字，第 2 行放不下全文時退「N 分鐘前停止」＋下一站。

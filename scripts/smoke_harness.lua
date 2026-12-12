@@ -34121,7 +34121,7 @@ end
 MinidoracatMiniMapAPI.getNavTarget = function() return nil end
 checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_RouteNotReady", "(t6-not-stopped) 單站沒目的地＋未停穩先報路線")
 M.stops, MinidoracatMiniMapAPI.getNavTarget = savedStops, savedGetTarget
-checkEq(MDAD.Drive.REV, "1212b", "(rev) Drive.REV bumped to 1212b")
+checkEq(MDAD.Drive.REV, "1212c", "(rev) Drive.REV bumped to 1212c")
 ready(true)
 setTrip("draft")
 checkNil(MDAD.Drive.hudStartReason(0), "(t6) draft 有 pending：可開始行程")
