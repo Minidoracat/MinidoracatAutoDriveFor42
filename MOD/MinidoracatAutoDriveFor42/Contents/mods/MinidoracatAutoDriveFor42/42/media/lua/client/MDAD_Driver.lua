@@ -3247,7 +3247,7 @@ function TRIP.adopt(playerNum, prep, api, trip, now)
     if snap.phase ~= "waiting" and snap.phase ~= "completed" then return false end
     if not TRIP.cancel(playerNum, prep) then return true end
     if snap.phase == "completed" then
-        haloGood(playerObj, "UI_MinidoracatAutoDrive_Arrived")
+        -- 整份完成只出一則（1212a M11）：「已抵達」和「行程完成」是同一件事，兩則 Toast 會疊在一起
         haloGood(playerObj, TRIP.COMPLETED)
         voice("arrive", playerNum, "pauseOnArrival")
     else
@@ -19993,8 +19993,7 @@ local function onPlayerUpdate(player, viaTick)
                     haloGood(player, TRIP.STOPOVER)
                     voice("stopover", playerNum, "pauseOnArrival")
                 elseif disposition == "completed" then
-                    haloGood(player, "UI_MinidoracatAutoDrive_Arrived")
-                    haloGood(player, TRIP.COMPLETED)
+                    haloGood(player, TRIP.COMPLETED) -- 只出一則（1212a M11，同上）
                     voice("arrive", playerNum, "pauseOnArrival")
                 else
                     -- v6 Core（沒有 disposition）與舊單站自駕：逐位元同以前。

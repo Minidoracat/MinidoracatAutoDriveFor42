@@ -1019,6 +1019,17 @@ function D.refresh(p, token, now, cap)
     end
     p._dCap = cap
     s.capF = cap and cap > 0 and min(1, cap * s.fake / 120) or nil
+    -- E 款航線進度（1212a M10）：分母是這一站看過的最大剩餘距離（路線從車位重建時全長≈剩餘，不能當分母）；
+    -- 換站或沒有估計就歸零。剩餘距離是 HUD refresh 剛寫的 _etaDist（Drive.etaSeconds 第 2 值）。
+    local dist = p._active and p._etaDist or nil
+    if not dist or p._dRouteStop ~= p._tripStopId then p._dRouteMax = nil end
+    p._dRouteStop = p._tripStopId
+    if dist then
+        p._dRouteMax = max(p._dRouteMax or 0, dist)
+        p._dRoute = p._dRouteMax > 0 and 1 - dist / p._dRouteMax or 0
+    else
+        p._dRoute = nil
+    end
     -- 沒裝自駕模組：展開鈕停用（HUD updateButtons 每輪會把它設回可按，這裡在它之後）
     if p._dBare then p.collapseButton:setEnable(false) end
     p._dAuto = MDAD.HUD.autoDetour()
