@@ -2089,6 +2089,12 @@ local function dropUpload(pn)
     logOnce("diagnostics upload sink failed")
 end
 
+-- 玩家中途退出分享（MDAD_Upload.tick 每秒重讀選項，1212a M6）：進行中的上傳 sink 直接作廢，不跑 finish（不排摘要與片段）。
+-- 本機紀錄照舊；兩個都沒了，下一次 D.sample 回 false，Driver 收掉這趟的診斷。
+function D.dropUploads()
+    for pn = 0, 3 do uploads[pn] = nil end
+end
+
 -- 事件交給兩個 sink（D.event 與 D.sample 的撞擊／瞬移事件共用）；呼叫端已確認至少一個 sink 在。
 -- 1017：記下最近一次 tow rh-attach（自動掛回引擎掛上）的時間到兩個 sink（取樣閘門持有者可能是任一個），撞擊分類與 impact rhMs 用。
 local function emitEvent(pn, now, name, a)

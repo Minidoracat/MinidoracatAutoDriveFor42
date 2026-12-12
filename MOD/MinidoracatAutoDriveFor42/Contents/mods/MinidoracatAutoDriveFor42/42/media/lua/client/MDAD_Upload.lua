@@ -53,6 +53,8 @@ local KIND_COOLDOWN_MS = 60000
 local OUTBOX_MAX = 4000000
 local SEND_IDLE_MS = 500
 local SEND_DRIVING_MS = 2000
+-- 中途退出（1212a M6）：多久重讀一次「分享診斷」與沙盒。原本只在每趟開頭讀，玩家中途關掉，當趟照樣收集、收尾照送摘要。
+local OPT_CHECK_MS = 1000
 local DRIVING_KMH = 10
 local INC_MAX = 8
 -- 撞擊：相鄰兩筆取樣間減速度超過一秒鎖輪（×13 煞車力，實測 ≤12 m/s²）能給的，就是撞上東西
@@ -172,6 +174,7 @@ local outbox = {}      -- pn → { msgs..., n }
 local hourly = {}      -- pn → clip 時戳（最近一小時，全部片段）；pn + 4 → 只算 pri ≤ 2 的片段（1110f）
 local noticed = {}     -- pn → 本次遊戲已提示
 local nextSendMs = 0
+local optCheckMs = 0
 local msgSeq = 0
 local lastSpeed = {}   -- pn → 最近一次取樣速度（節流用）
 
@@ -1436,6 +1439,15 @@ end
 -- 每幀只做一次時間比較；到期才送一塊（全部本機玩家共用節奏）。
 function U.tick()
     local now = nowMs()
+    -- 退出當下生效：關掉「分享診斷」（或伺服器關掉沙盒）後 1 秒內，進行中的上傳整段作廢、待送全丟，之後再打開也不補送。
+    if now >= optCheckMs then
+        optCheckMs = now + OPT_CHECK_MS
+        if not U.enabled() then
+            if outbox[0] or outbox[1] or outbox[2] or outbox[3] then outbox = {} end
+            local dg = MDADDiagnostics
+            if type(dg) == "table" and type(dg.dropUploads) == "function" then pcall(dg.dropUploads) end
+        end
+    end
     if now < nextSendMs then return end
     local pn, box = nil, nil
     local p = 0
@@ -1489,6 +1501,7 @@ function U.reset()
     noticed = {}
     lastSpeed = {}
     nextSendMs = 0
+    optCheckMs = 0
 end
 
 if Events and Events.OnTick and Events.OnTick.Add then

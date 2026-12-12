@@ -2584,6 +2584,35 @@ do
     checkEq(#indexRows("C"), 4, "(q) the server stored all four clips")
 end
 
+-- 1212a M6：中途關掉「分享診斷」＝當下退出。這趟已排的片段、收尾的摘要都不送，再打開也不補送；下一趟照常。
+-- 違規證明：拿掉 U.tick 的重讀＝(optout-queued)／(optout-sum) 紅；只清待送、不收 sink＝(optout-sink)／(optout-sum) 紅。
+scenario("1212a opt-out mid-drive: the drive in progress stops uploading within a second")
+do
+    nowMs = nowMs + 3600000
+    pump(900000)
+    checkEq(U.pending(0), 0, "(optout) outbox empty before the scenario")
+    start()
+    drive(40000)
+    drive(200, { contact = true })
+    drive(6000)
+    check(U.pending(0) > 0, "(optout) the contact clip is still queued when the player opts out")
+    share = false
+    pump(1100)
+    checkEq(U.pending(0), 0, "(optout-queued) the queued clip is dropped within a second")
+    checkEq(sample(), false, "(optout-sink) the upload sink is gone: sampling reports no live diagnostics")
+    local s1 = #sent
+    D.stop(0, "arrive")
+    share = true
+    pump(900000)
+    checkEq(#sent - s1, 0, "(optout-sum) nothing from the opted-out drive goes out, even after opting back in")
+    checkEq(start(), true, "(optout-next) the next drive uploads again")
+    nowMs = nowMs + 200
+    sample()
+    D.stop(0, "arrive")
+    pump(900000)
+    checkEq(sent[#sent].args.k, "sum", "(optout-next) its summary is sent")
+end
+
 -- 1010 所有送出的片段整段 ≤ CLIP_TOTAL_MAX（第一塊宣告的 len＝全文長度；伺服器只看這個）
 local maxLen = 0
 for i = 1, #sent do

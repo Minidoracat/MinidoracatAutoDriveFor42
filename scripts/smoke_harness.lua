@@ -35139,6 +35139,24 @@ checkEq(drive.voiceCount("stopover"), 1, "(v7-9) 播停靠語音")
 checkEq(drive.voiceCount("arrive"), 0, "(v7-9) 不假播最終抵達")
 checkEq(V.claims, 0, "(v7-9) 全程沒有 claim")
 
+-- ⑨b 準備中被動到站、而且那是最後一站（Core 收站後整份完成）：只出一則「行程完成」（1212a M11），播抵達語音。
+-- 違規證明：TRIP.adopt 的 completed 分支加回「已抵達」halo＝紅。
+ready7(0)
+setTrip7("draft", { { 0, 0 } })
+checkTrue(MDAD.Drive.continueItinerary(0), "(v7-9b) 受理")
+nowMs = nowMs + 300
+driveTick(dp, dveh)
+clearList(halos)
+drive.voiceLog = {}
+coreTick()
+checkEq(V.phase, "completed", "(v7-9b) Core 收掉唯一一站＝整份完成")
+nowMs = nowMs + 300
+driveTick(dp, dveh)
+checkFalse(MDAD.Drive.isActive(0), "(v7-9b) 意圖收掉")
+checkEq(haloKey(1), "UI_MinidoracatAutoDrive_TripCompleted", "(v7-9b) 給的是行程完成")
+checkEq(#halos, 1, "(v7-9b) 只出一則，不另出「已抵達」")
+checkEq(drive.voiceCount("arrive"), 1, "(v7-9b) 播抵達語音")
+
 -- ⑩ 準備中 token 改變但本站**沒有** arrived（玩家改了行程）：照原路取消，不採用
 ready7(0)
 setTrip7("draft", { { 300, 0 }, { 600, 0 } })
