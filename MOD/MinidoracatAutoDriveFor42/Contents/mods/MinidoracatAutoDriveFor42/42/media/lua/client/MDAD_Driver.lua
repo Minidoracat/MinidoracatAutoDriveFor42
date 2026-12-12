@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1213b"
+Drive.REV = "1213c"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -9009,10 +9009,11 @@ function Drive.routeLostNote(s, playerNum, vehicle, tx, ty)
 end
 
 -- 1213a（GH#9）：到站收尾的結果。footer 一律 r=arrive，分不出真的到站還是道路終點（主 MOD 回 road_end、行程轉 approach）。
--- why＝arrived／road_end／duplicate／回報被拒的原因鍵，kind＝disposition（continue／stopover／completed；舊單站與 v6 缺），
+-- why＝arrived／road_end／duplicate／回報被拒的原因鍵，kind＝disposition（continue／stopover／completed／road_end；舊單站與 v6 缺），
 -- x y＝停妥車心，tx ty＝目標，d＝車心到目標 m，ex ey＝實際跟的路線最後一點（route 事件的 src 超過 512 點會截斷，這裡不截）。
 -- 進 arrive 那一幀就清掉 lastTx／lastTy（target clear），所以目標讀進場前留下的 s.arriveTx／arriveTy。
 function Drive.legEndNote(s, playerNum, vehicle, outcome, disposition)
+    if not s.diag then return end
     local x, y, tx, ty = vehicle:getX(), vehicle:getY(), s.arriveTx or s.lastTx, s.arriveTy or s.lastTy
     local d = nil
     if finite(tx) and finite(ty) and finite(x) and finite(y) then

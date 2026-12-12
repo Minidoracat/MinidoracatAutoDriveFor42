@@ -2123,8 +2123,15 @@ do
     MDADDiagnostics.event(0, "blocked", { why = "guard", tier = "crawl-stretch", cap = 5, b = 60, rs = 40, gsl = 12.5, gcs = 9 })
     MDADDiagnostics.event(0, "route", { phase = "lost", why = "noroad", kind = "trip", x = 1, y = 2, tx = 10, ty = 20, d = 20.1 })
     nowMs = t0 + 3000
-    MDADDiagnostics.stop(0, "end")
+    MDADDiagnostics.event(0, "leg", { phase = "end", why = "road_end", kind = "road_end",
+        x = 153, y = 0, tx = 156, ty = 40, d = 40.1, ex = 156, ey = 0 })
+    MDADDiagnostics.stop(0, "arrive")
     local body = files[sessionPath(1)] or ""
+    local leg = string.match(body, '"n":"leg"[^\n]*') or ""
+    for _, kv in ipairs({ '"why":"road_end"', '"tx":156', '"ty":40', '"ex":156', '"ey":0' }) do
+        checkEq(countNeedle(leg, kv), 1, "(leg) unique field in exported event: " .. kv)
+    end
+    check(string.find(body, '"r":"arrive"', 1, true) ~= nil, "(leg) road_end keeps the arrival footer")
     local imp = string.match(body, '{"t":"e","ts":[%d%.]+,"n":"impact"[^\n]*') or ""
     check(string.find(imp, '"dms":5500', 1, true) ~= nil, "(dms) impact carries ms since drive start")
     check(string.find(imp, '"tw":false', 1, true) ~= nil, "(tw-false) impact writes tw=false when not towing")

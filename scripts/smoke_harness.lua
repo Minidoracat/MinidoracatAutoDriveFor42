@@ -34121,7 +34121,7 @@ end
 MinidoracatMiniMapAPI.getNavTarget = function() return nil end
 checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_RouteNotReady", "(t6-not-stopped) 單站沒目的地＋未停穩先報路線")
 M.stops, MinidoracatMiniMapAPI.getNavTarget = savedStops, savedGetTarget
-checkEq(MDAD.Drive.REV, "1213b", "(rev) Drive.REV bumped to 1213b")
+checkEq(MDAD.Drive.REV, "1213c", "(rev) Drive.REV bumped to 1213c")
 ready(true)
 setTrip("draft")
 checkNil(MDAD.Drive.hudStartReason(0), "(t6) draft 有 pending：可開始行程")
@@ -34238,8 +34238,8 @@ do
     drive.paused, drive.pauseCalls = false, 0
 end
 
--- (t9c) 1213a（GH#9，Astra 審查）：真的由 Follower 判 reached 進 arrive（那一幀清掉 lastTx），停妥後的 leg end 仍要帶目標。
--- 路線 newRoute(40,0,0,4,0) 末點 (156,0)；站點在路外北方 40 m。
+-- (t9c) Follower 判 reached 進 arrive 時清掉 lastTx，停妥後的 leg end 仍要帶目標。
+-- 路線 newRoute(40,0,0,4,0) 末點 (156,0)；站點在路外 40 m。
 do
     ready(true)
     setTrip("draft", 156, 40)

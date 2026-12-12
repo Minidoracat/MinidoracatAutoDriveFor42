@@ -242,8 +242,8 @@ local EK = {
     -- 1023a route cutover／far：整條線（截斷前）走主 MOD 自訂道路的段數（route.segCustom[i]＝true；舊主 MOD 沒這欄＝缺，D.routeSource）
     "rcu",
     -- 1026g T14 route cutover／far：逐段走主 MOD 自訂道路旗標（"1;0;…"，與 srcW／srcS 同長；舊主 MOD 沒 segCustom＝缺，D.routeSource）；
-    -- 1026g T13 route lost（Drive.routeLostNote）：目標座標
-    "srcC", "tx", "ty",
+    -- route lost、leg end 的目標座標共用上面的 tx、ty，避免同一行 JSON 重複鍵。
+    "srcC",
     -- 1024a start：這趟坐的車顯示 FSD 卡片（換掉原版儀表的選配 MOD）＝"fsd"；原版儀表的車沒有這欄
     "hud",
     -- 1026b blocked plan：判堵錨所在的基準 lane al（lat＝車當下橫向，沿用上面的鍵）、被斜切保持排除的擋線點數 aoff、
