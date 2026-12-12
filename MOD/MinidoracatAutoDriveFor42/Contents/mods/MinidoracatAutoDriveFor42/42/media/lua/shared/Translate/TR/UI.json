@@ -142,6 +142,7 @@
     "UI_MinidoracatAutoDrive_HUDStatusArrive": "Varış duruşu",
     "UI_MinidoracatAutoDrive_HUDStatusEngineOff": "Motor kapalı",
     "UI_MinidoracatAutoDrive_HUDStatusNoRoute": "Rota belirlenmedi",
+    "UI_MinidoracatAutoDrive_HUDHintNoRoute": "Haritada bir hedef belirleyin",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPS": "GPS gerekli",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPSOrWatch": "GPS veya konum yok",
     "UI_MinidoracatAutoDrive_HUDStatusNoNav": "Navigasyon kullanılamıyor",

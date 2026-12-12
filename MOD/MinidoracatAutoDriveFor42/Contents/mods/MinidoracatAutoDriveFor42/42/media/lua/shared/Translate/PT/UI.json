@@ -142,6 +142,7 @@
     "UI_MinidoracatAutoDrive_HUDStatusArrive": "Parada de chegada",
     "UI_MinidoracatAutoDrive_HUDStatusEngineOff": "Motor desligado",
     "UI_MinidoracatAutoDrive_HUDStatusNoRoute": "Nenhuma rota definida",
+    "UI_MinidoracatAutoDrive_HUDHintNoRoute": "Defina um destino no mapa",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPS": "GPS necessário",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPSOrWatch": "Sem GPS ou posicionamento",
     "UI_MinidoracatAutoDrive_HUDStatusNoNav": "Navegação indisponível",

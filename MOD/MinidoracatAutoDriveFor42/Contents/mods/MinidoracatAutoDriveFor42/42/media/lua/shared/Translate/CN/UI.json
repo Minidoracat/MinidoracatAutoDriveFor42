@@ -142,6 +142,7 @@
     "UI_MinidoracatAutoDrive_HUDStatusArrive": "抵达停车",
     "UI_MinidoracatAutoDrive_HUDStatusEngineOff": "引擎未启动",
     "UI_MinidoracatAutoDrive_HUDStatusNoRoute": "尚无路线",
+    "UI_MinidoracatAutoDrive_HUDHintNoRoute": "在地图上设定目的地",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPS": "缺少 GPS",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPSOrWatch": "缺 GPS／定位",
     "UI_MinidoracatAutoDrive_HUDStatusNoNav": "导航未就绪",

@@ -142,6 +142,7 @@
     "UI_MinidoracatAutoDrive_HUDStatusArrive": "Arrival stop",
     "UI_MinidoracatAutoDrive_HUDStatusEngineOff": "Engine is off",
     "UI_MinidoracatAutoDrive_HUDStatusNoRoute": "No route set",
+    "UI_MinidoracatAutoDrive_HUDHintNoRoute": "Set a destination on the map",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPS": "GPS required",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPSOrWatch": "No GPS or positioning",
     "UI_MinidoracatAutoDrive_HUDStatusNoNav": "Navigation unavailable",

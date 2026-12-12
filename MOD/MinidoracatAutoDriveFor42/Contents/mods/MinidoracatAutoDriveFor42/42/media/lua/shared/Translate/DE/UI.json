@@ -142,6 +142,7 @@
     "UI_MinidoracatAutoDrive_HUDStatusArrive": "Halt am Ziel",
     "UI_MinidoracatAutoDrive_HUDStatusEngineOff": "Motor ist aus",
     "UI_MinidoracatAutoDrive_HUDStatusNoRoute": "Keine Route",
+    "UI_MinidoracatAutoDrive_HUDHintNoRoute": "Ziel auf der Karte setzen",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPS": "GPS nötig",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPSOrWatch": "Kein GPS/Ortung",
     "UI_MinidoracatAutoDrive_HUDStatusNoNav": "Navigation nicht verfügbar",

@@ -1316,6 +1316,7 @@ function MDADHUDPanel:new(playerNum)
     o._blockX = nil
     o._dividerY = nil
     o._statusColor = C.blue
+    o._stateText, o._stateColor, o._stateW = "", C.text, 0
     o._zombieOn = true
     o._corpseOn = true
     o._zombiePolicy = MDAD.POLICY_PLAYER
@@ -1479,12 +1480,18 @@ local function measure(self, scale)
     m.pad = maximum(6, scaled(8, scale))
     m.gap = maximum(3, scaled(4, scale))
     m.ctrlH = maximum(m.fontH + 6, scaled(22, scale))
-    local statusW = 0
+    -- 金屬／玻璃完整版的雙行狀態欄（1212）：第 1 行狀態字用 Medium 縮到 fontH+4 高，寬另量 stateW；
+    -- statusTextW（Small）照舊給精簡單行、家族與側翼，它們的門檻不動。
+    m.stateZ = (m.fontH + 4) / m.mediumH
+    local statusW, stateW = 0, 0
     for i = 1, #STATUS_WIDTH_KEYS do
-        statusW = maximum(statusW, textWidth(UIFont.Small, getText(STATUS_WIDTH_KEYS[i], 10), self._tz))
+        local s = getText(STATUS_WIDTH_KEYS[i], 10)
+        statusW = maximum(statusW, textWidth(UIFont.Small, s, self._tz))
+        stateW = maximum(stateW, textWidth(UIFont.Medium, s, m.stateZ))
     end
-    m.statusTextW = statusW
+    m.statusTextW, m.stateW = statusW, stateW
     m.blockedW = textWidth(UIFont.Small, getText("UI_MinidoracatAutoDrive_HUDStatusBlocked"), self._tz)
+    m.blockedStateW = textWidth(UIFont.Medium, getText("UI_MinidoracatAutoDrive_HUDStatusBlocked"), m.stateZ)
     m.detourW = maximum(scaled(40, scale),
         textWidth(UIFont.Small, getText("UI_MinidoracatAutoDrive_HUDDetourButton"), self._tz) + 12)
     m.speedValueW = textWidth(UIFont.Medium, "120")
@@ -1501,22 +1508,22 @@ local function measure(self, scale)
     m.tripCounterW = textWidth(UIFont.Small, "16/16", self._tz)
     -- 長句先退成目標名稱；約十二個全形字的預算跟隨遊戲字型。
     m.tripLineW = maximum(scaled(220, scale), m.fontH * 12)
-    if self._hasTrip then
-        for _, key in pairs(TRIP_ACTION_KEYS) do
-            m.actionW = maximum(m.actionW, textWidth(UIFont.Small, getText(key), self._tz) + 16)
-        end
+    -- 雙行版面的主鈕一律照「含行程動作」量（actionAllW）：有沒有行程都不推動主鈕位置與大小。
+    m.actionAllW = m.actionW
+    for _, key in pairs(TRIP_ACTION_KEYS) do
+        m.actionAllW = maximum(m.actionAllW, textWidth(UIFont.Small, getText(key), self._tz) + 16)
     end
+    if self._hasTrip then m.actionW = m.actionAllW end
     -- 接續藥丸：glyph（三節點）＋短字，寬度自成一格——圖示模式把策略藥丸收成方鈕，
     -- 但這顆一定要帶字，不能跟著收成正方形。沒有 v7 setter 時寬度為 0（完全不佔位）。
     m.nodePx = maximum(2, scaled(3, scale))
     m.nodeGap = maximum(2, scaled(4, scale))
     m.contGlyphW = m.nodePx * 3 + m.nodeGap * 2
-    m.contW = 0
-    if self._contAvail then
-        m.contW = 6 + m.contGlyphW + m.nodeGap + maximum(
-            textWidth(UIFont.Small, getText(CONT_AUTO_KEY), self._tz),
-            textWidth(UIFont.Small, getText(CONT_STEP_KEY), self._tz)) + 6
-    end
+    -- contAllW＝這顆在的時候的寬；雙行版面第 2 列一律預留，接續藥丸出現／消失不改面板寬（主鈕不動）。
+    m.contAllW = 6 + m.contGlyphW + m.nodeGap + maximum(
+        textWidth(UIFont.Small, getText(CONT_AUTO_KEY), self._tz),
+        textWidth(UIFont.Small, getText(CONT_STEP_KEY), self._tz)) + 6
+    m.contW = self._contAvail and m.contAllW or 0
     m.contGap = m.contW > 0 and (m.contW + m.gap) or 0
     -- 回家鈕：有 house 圖示＝方鈕，沒有＝文字寬；沒有 v8 API 時寬度為 0（完全不佔位）。
     m.homeW = 0
@@ -1856,7 +1863,7 @@ end
 function MDADHUDPanel:applyLayout()
     local saved = optionIndex("HUDTheme", STYLE_METAL, STYLE_COUNT)
     self._style = MDADDash and MDADDash.styleIndex(saved) or saved
-    self._wingsFallback, self._tz = false, nil
+    self._wingsFallback, self._tz, self._stateY = false, nil, nil -- _stateY：只有雙行狀態欄（layoutStacked）會設
     self._layout = optionIndex("HUDLayout", LAYOUT_FULL, 2)
     local scale = optionScale()
     self._imperial = HUD.imperial()
@@ -1898,14 +1905,18 @@ function MDADHUDPanel:applyLayout()
 end
 
 -- 上掛三主題只差「四個控制放哪」與底色：
---   金屬＝右側 2×2 方塊（樣式／隱藏 ↑，語音／音量 ↓）＋直分隔線；
+--   金屬＝第 2 列右端一排（電油字、語音、音量拉桿、樣式、收合），主鈕貼第 1 列右緣（1212 拆掉 2×2 方塊）；
 --   玻璃＝第 1 列巡航後一排三顆，音量拉桿在第 2 列右端；
 --   家族＝頂部標題條（狀態＋現速 ｜ 三顆＋拉桿），本體兩列（巡航＋主鈕／檔位列）。
 -- 精簡單行與收合徽章三主題共用；精簡單行不放拉桿（音量走 ESC 選項）。
 -- 側掛放不下時也退到這裡（_style 當場降級成金屬，背景／定位／繪製全部一致）。
 function MDADHUDPanel:layoutStacked(scale, m)
     local fontH, mediumH, pad, gap, buttonH = m.fontH, m.mediumH, m.pad, m.gap, m.ctrlH
-    local topH = maximum(mediumH + 4, maximum(buttonH, fontH * 2 + 2))
+    local style = self._style
+    -- 金屬／玻璃完整版的狀態欄固定兩行（1212）：第 1 行狀態字（Medium 縮到 fontH+4）、第 2 行原因／行程／站數晶片。
+    -- 家族、精簡單行、收合徽章維持單行，幾何不動。
+    local twoLine = style ~= STYLE_FAMILY
+    local topH = maximum(mediumH + 4, maximum(buttonH, twoLine and (fontH + 4 + fontH + 2) or (fontH * 2 + 2)))
     -- 狀態欄要容得下「煞停等待 ＋ 改道鈕」（英文 Holding + Reroute 比中文寬）
     local detourW = m.detourW
     local statusW = maximum(maximum(scaled(126, scale), m.statusTextW + pad * 3),
@@ -1942,23 +1953,24 @@ function MDADHUDPanel:layoutStacked(scale, m)
     if fullBase > maxW then fullBase = maxW end
     if compactBase > maxW then compactBase = maxW end
 
-    local style = self._style
-    local blockW = 0
-    if style == STYLE_METAL then
-        -- 2×2 方塊：左欄樣式／語音（控制鈕寬），右欄隱藏／音量拉桿（拉桿寬）——
-        -- 圖示模式下左欄收成方鈕，方塊寬從 2×拉桿寬降到 方鈕＋拉桿
-        blockW = ctrlW + gap + maximum(ctrlW, sliderW)
+    -- 雙行完整版的狀態欄、主鈕與接續藥丸都照「所有狀態」保留寬（行程字在第 2 行逐項退讓），
+    -- 行程／接續模式出現或消失都不改面板寬：六種狀態主鈕同位同大。
+    local fullStatusW, fullActionW, fullContGap = statusW, actionW, m.contGap
+    if twoLine then
+        fullStatusW = maximum(maximum(scaled(126, scale), m.stateW + pad * 3),
+            maximum(16 + m.blockedStateW + gap + detourW + gap + pad, 16 + m.tripLineW + gap))
+        fullActionW, fullContGap = m.actionAllW, m.contAllW + gap
     end
     local bottomContentW = pad * 2 + gearLabelW + gearW * 4 + gap * (4 + policyN)
-        + policyW * policyN + m.contGap + energyW
+        + policyW * policyN + fullContGap + energyW
     -- 回家鈕（有 v8 API 才有寬度）永遠貼在主鈕左側，所以跟主鈕一起算進主鈕那一列。
-    local topContentW = pad * 2 + statusW + speedW + capW + timeW + etaW + gap + m.homeGap + actionW
+    local topContentW = pad * 2 + fullStatusW + speedW + capW + timeW + etaW + gap + m.homeGap + fullActionW
     if style == STYLE_GLASS then
         topContentW = topContentW + trioW + gap
         bottomContentW = bottomContentW + sliderW + gap
     elseif style == STYLE_METAL then
-        topContentW = topContentW + blockW + gap * 2
-        bottomContentW = bottomContentW + blockW + gap * 2
+        -- 第 2 列右端：語音、音量拉桿、樣式、收合（沒有 ModOptions 時只剩收合）
+        bottomContentW = bottomContentW + (controlsOn and (ctrlW * 3 + sliderW + gap * 3) or ctrlW)
     else
         -- 家族：標題條＝狀態＋現速＋控制三顆＋拉桿；本體第 1 列＝巡航＋行車時間＋預計剩餘＋主鈕
         topContentW = maximum(pad * 2 + statusW + speedW + gap + trioW + gap + sliderW,
@@ -2025,7 +2037,7 @@ function MDADHUDPanel:layoutStacked(scale, m)
     self._dividerY = nil
     -- 行程行的預設：無第二行（單行版）；欄寬以最終 statusW 為準（極窄退化時 statusW
     -- 只剩狀態燈，_showStatusText=false 會讓行程行整條讓位給操作控制）。
-    self._tripDrawY = nil
+    self._tripDrawY, self._stateY = nil, nil
     self._tripMaxW = statusW - 16 - gap
     self._tripColor = style == STYLE_FAMILY and C.familyAccent or C.amber
     self._unitY = nil
@@ -2133,18 +2145,25 @@ function MDADHUDPanel:layoutStacked(scale, m)
         local topY = pad + headerH
         local bottomY = panelH - pad - buttonH
         local rightEdge = panelW - pad
+        local energyRight = rightEdge
         self._headerH = headerH
+        if twoLine then
+            -- 第 1 列有餘寬就給狀態欄（現速以右整排右移，主鈕仍貼右緣）
+            statusW = fullStatusW + fullW - topContentW
+            actionW = fullActionW
+        end
         if style == STYLE_METAL then
-            local cell = maximum(ctrlW, sliderW)
-            local blockX = panelW - pad - blockW
-            self._blockX = blockX - gap
-            rightEdge = blockX - gap * 2
-            local rowTop = topY + math.floor((topH - ctrlH) / 2)
-            local col2 = blockX + ctrlW + gap
-            setButtonRect(self.themeButton, blockX, rowTop, ctrlW, ctrlH)
-            setButtonRect(self.collapseButton, col2, rowTop, ctrlW, ctrlH)
-            setButtonRect(self.voiceButton, blockX, bottomY, ctrlW, ctrlH)
-            setButtonRect(self.volumeSlider, col2, bottomY, cell, ctrlH)
+            local x = panelW - pad - ctrlW
+            setButtonRect(self.collapseButton, x, bottomY, ctrlW, ctrlH)
+            if controlsOn then
+                x = x - gap - ctrlW
+                setButtonRect(self.themeButton, x, bottomY, ctrlW, ctrlH)
+                x = x - gap - sliderW
+                setButtonRect(self.volumeSlider, x, bottomY, sliderW, ctrlH)
+                x = x - gap - ctrlW
+                setButtonRect(self.voiceButton, x, bottomY, ctrlW, ctrlH)
+            end
+            energyRight = x
         elseif style == STYLE_GLASS then
             local trioX = pad + statusW + speedW + capW + timeW + etaW + gap
             self:placeControlTrio(trioX, topY + math.floor((topH - ctrlH) / 2),
@@ -2190,22 +2209,23 @@ function MDADHUDPanel:layoutStacked(scale, m)
             self._capX = pad
             self._detourY = math.floor((headerH - ctrlH) / 2)
         else
+            -- 雙行狀態欄：第 1 行（fontH+4 高）狀態燈＋縮放的 Medium 狀態字＋改道鈕，第 2 行 Small 的原因／行程／晶片，
+            -- 與巡航／行車時間兩欄同基線。
+            local line1H = fontH + 4
             self._dotX = pad
-            self._dotY = topY + math.floor((topH - 8) / 2)
+            self._dotY = topY + math.floor((line1H - 8) / 2)
             self._statusX = pad + 16
-            if self._hasTrip then
-                -- 兩行：安全狀態在上、行程在下，與巡航／行車時間兩欄同基線。
-                self._textY = topY
-                self._tripDrawY = topY + fontH
-            else
-                self._textY = topY + math.floor((topH - fontH) / 2)
-            end
+            self._textY = topY
+            self._stateY, self._stateZoom = topY, m.stateZ
+            self._tripDrawY = topY + line1H
+            self._tripMaxW = statusW - 16 - gap
             self._speedX = pad + statusW
             self._speedY = topY + math.floor((topH - mediumH) / 2)
             -- km/h 單位跟的是現速的小字基線，不是狀態字：兩行狀態欄不得把單位拉到上排。
             self._unitY = topY + math.floor((topH - fontH) / 2)
             self._capX = pad + statusW + speedW
-            self._detourY = topY + math.floor((topH - ctrlH) / 2)
+            -- 改道鈕只佔第 1 行高，不壓到第 2 行的原因／行程字
+            self._detourY = topY
         end
         self._labelX = pad
         self._bottomTextY = bottomY + math.floor((buttonH - fontH) / 2)
@@ -2216,7 +2236,6 @@ function MDADHUDPanel:layoutStacked(scale, m)
         self._timeLabelY, self._timeValueX, self._timeValueY = topY, self._timeX, topY + fontH
         self._etaX = self._timeX + timeW
         self._etaLabelY, self._etaValueX, self._etaValueY = topY, self._etaX, topY + fontH
-        local energyRight = rightEdge
         if style == STYLE_GLASS then energyRight = panelW - pad - sliderW - gap end
         self._energyX = energyRight - energyW
         self._dividerY = bottomY - gap - 1
@@ -2224,9 +2243,9 @@ function MDADHUDPanel:layoutStacked(scale, m)
     -- 其餘版面狀態列只有一行，單位與狀態字同基線（原行為）。
     if not self._unitY then self._unitY = self._textY end
 
-    -- 改道鈕幾何：x 隨狀態字寬在 refresh 決定；寬高與控制鈕同檔。
+    -- 改道鈕幾何：x 隨狀態字寬在 refresh 決定；寬高與控制鈕同檔（雙行狀態欄改成第 1 行高）。
     self._detourW = detourW
-    self._detourH = ctrlH
+    self._detourH = self._stateY and fontH + 4 or ctrlH
     self._detourGap = gap
     self.volumeSlider.valueW = valueW
     self.volumeSlider.valueTextY = math.floor((ctrlH - fontH) / 2)
@@ -2555,7 +2574,8 @@ end
 function MDADHUDPanel:placeDetourButton()
     local show = self._detourAllowed == true and self._blocked == true
     if show then
-        local x = self._statusX + textWidth(UIFont.Small, self._statusText, self._tz) + self._detourGap
+        local x = self._statusX + (self._stateY and self._stateW
+            or textWidth(UIFont.Small, self._statusText, self._tz)) + self._detourGap
         if x + self._detourW + self._detourGap > self._speedX then show = false end
         if show then
             setButtonRect(self.detourButton, x, self._detourY, self._detourW, self._detourH)
@@ -2563,11 +2583,19 @@ function MDADHUDPanel:placeDetourButton()
     end
     self.detourButton:setVisible(show)
     -- 「卡頓降速」滑過看原因：即時幀時／FPS／實際與設定感知距離＋固定門檻
-    local statusTipText = self._lowFpsTip or self._stopTip or (self._slowCategory and self._speedTip) or nil
+    -- 雙行狀態欄另把啟動守門的完整原因掛在整個狀態欄（第 2 行可能放不下全文）；熱區不蓋到改道鈕。
+    local statusTipText = self._lowFpsTip or self._stopTip or (self._slowCategory and self._speedTip)
+        or (self._stateY and self._whyTip) or nil
     local tip = self._detourAllowed == true and statusTipText ~= nil
     if tip then
-        setButtonRect(self.statusTip, self._statusX, self._textY,
-            textWidth(UIFont.Small, self._statusText, self._tz), self._fontH or 16)
+        if self._stateY then
+            setButtonRect(self.statusTip, self._statusX, self._stateY,
+                show and (self.detourButton.x - self._detourGap - self._statusX) or self._tripMaxW,
+                self._fontH * 2 + 4)
+        else
+            setButtonRect(self.statusTip, self._statusX, self._textY,
+                textWidth(UIFont.Small, self._statusText, self._tz), self._fontH or 16)
+        end
         self.statusTip.tooltip = statusTipText
     end
     self.statusTip:setVisible(tip)
@@ -2788,24 +2816,17 @@ end
 -- 狀態下的行程文字先顯示完整句，再退成目標名稱，極窄時才用 N/M。
 -- 完整內容永遠保留在主鈕 tooltip，不裁斷字串。
 function MDADHUDPanel:placeTripText()
-    self._tripText = nil
+    self._tripText, self._whyText, self._chipX = nil, nil, nil
     local full = self._tripFull
-    if not full or self._collapsed or not self._showStatusText then return end
-    local x, avail
-    if self._tripDrawY then
-        x, avail = self._statusX, self._tripMaxW
-        self._tripTextY = self._tripDrawY
-        if self.detourButton:isVisible() then
-            avail = math.min(avail, self.detourButton.x - self._detourGap - x)
-        end
-    else
-        x = self._statusX + textWidth(UIFont.Small, self._statusText, self._tz) + self._detourGap
-        if self.detourButton:isVisible() then
-            x = self.detourButton.x + self.detourButton.width + self._detourGap
-        end
-        avail = self._speedX - self._detourGap - x
-        self._tripTextY = self._textY
+    if self._collapsed or not self._showStatusText then return end
+    if self._stateY then return self:placeStatusLine2(full) end
+    if not full then return end
+    local x = self._statusX + textWidth(UIFont.Small, self._statusText, self._tz) + self._detourGap
+    if self.detourButton:isVisible() then
+        x = self.detourButton.x + self.detourButton.width + self._detourGap
     end
+    local avail = self._speedX - self._detourGap - x
+    self._tripTextY = self._textY
     if avail <= 0 then return end
     local text = full
     if textWidth(UIFont.Small, text, self._tz) > avail then
@@ -2816,6 +2837,39 @@ function MDADHUDPanel:placeTripText()
         end
     end
     self._tripText, self._tripTextX = text, x
+end
+
+-- 雙行狀態欄第 2 行（1212）：原因 → 行程字 → 「N/M」加框晶片，由左往右排在狀態欄寬內。放不下時逐項退讓：
+-- 原因全文 → 短句（被迫停止＝「N 分鐘前停止」）→ 不顯示；行程全句 → 目標名稱 → 不顯示；晶片最後讓。
+-- 全文都還在 tooltip（狀態欄、主鈕）。只在 refresh 算，prerender 只畫快取。
+function MDADHUDPanel:placeStatusLine2(full)
+    local gap, z = self._detourGap, self._tz
+    local x, right = self._statusX, self._statusX + self._tripMaxW
+    local counter = self._tripCounter
+    local chipW = counter and textWidth(UIFont.Small, counter, z) + 8 or 0
+    local chipRoom = chipW > 0 and chipW + gap or 0
+    self._tripTextY = self._tripDrawY
+    local why = self._whyFull
+    if why and textWidth(UIFont.Small, why, z) > right - x - chipRoom then
+        why = self._whyShort
+        if why and textWidth(UIFont.Small, why, z) > right - x - chipRoom then why = nil end
+    end
+    if why then
+        self._whyText, self._whyX = why, x
+        x = x + textWidth(UIFont.Small, why, z) + gap * 2
+    end
+    if full then
+        local text = full
+        if textWidth(UIFont.Small, text, z) > right - x - chipRoom then
+            text = self._tripShort
+            if text and textWidth(UIFont.Small, text, z) > right - x - chipRoom then text = nil end
+        end
+        if text then
+            self._tripText, self._tripTextX = text, x
+            x = x + textWidth(UIFont.Small, text, z) + gap * 2
+        end
+    end
+    if counter and x + chipW <= right then self._chipX, self._chipW = x, chipW end
 end
 
 function MDADHUDPanel:drawTripText()
@@ -2996,6 +3050,7 @@ function MDADHUDPanel:refresh(now)
     policyCorpseOn, self._corpsePolicy = effectivePolicy(
         "CorpseSlowdown", self.playerNum, "corpse")
     self._stopTip = nil
+    local stopAgoMs
     if self._active then
         -- 讓位中已放手＝倒數（2026-09-06 回饋「不知道放開會變回自動駕駛」）；按著＝「手動操作中」。
         if reason then
@@ -3011,16 +3066,23 @@ function MDADHUDPanel:refresh(now)
         -- 玩家剛按下主鈕被拒的原因優先顯示（有時效）；接著是被迫停止的原因（Drive.hudStopReason：持續到下一趟真的
         -- 開始、只在停下的那台車），之後才回到常態啟動守門；快照自己帶的原因（例如 gate 不允許而留在 waiting）再接在
         -- 後面。階段字（已停靠／已略過／行程完成）只有在完全沒有原因時才出場，不會蓋掉任何守門。
-        local stopAgoMs
+        local startReason = Drive.hudStartReason(self.playerNum)
+        -- 主鈕綠＝現在按得下去（啟動守門沒擋、行程不是已完成）；被迫停止後可以重開時也是綠（1212 主鈕規則）
+        self._canStart = startReason == nil and self._tripPhase ~= "completed"
         reason = self:tripNotice(now)
         if not reason then reason, stopAgoMs = Drive.hudStopReason(self.playerNum, vehicle) end
         if stopAgoMs then
             local mins = math.floor(stopAgoMs / 60000)
+            local ago = mins < 1 and getText("UI_MinidoracatAutoDrive_HUDStopJustNow")
+                or getText("UI_MinidoracatAutoDrive_HUDStopAgo", string.format("%d", mins))
             self._statusText = getText(HUD.STOP_KEYS[reason] or "UI_MinidoracatAutoDrive_HUDStatusStop_other")
-            self._stopTip = getText(reason) .. "\n" .. (mins < 1 and getText("UI_MinidoracatAutoDrive_HUDStopJustNow")
-                or getText("UI_MinidoracatAutoDrive_HUDStopAgo", string.format("%d", mins)))
+            self._stopTip = getText(reason) .. "\n" .. ago
+            -- 雙行第 2 行：完整原因放得下才全文，否則「N 分鐘前停止」＋下一站（placeTripText 退讓）
+            self._whyFull, self._whyShort = getText(reason) .. " " .. ago, ago
         else
-            reason = reason or Drive.hudStartReason(self.playerNum) or self._tripReasonKey
+            reason = reason or startReason or self._tripReasonKey
+            -- M1（1212）：行程已完成時「行程狀態無法自動駕駛」不是原因（完成本來就沒有下一站），改顯示行程完成
+            if reason == "UI_MinidoracatAutoDrive_TripState" and self._tripPhase == "completed" then reason = nil end
             self._statusText = getText(REASON_KEYS[reason]
                 or (reason and "UI_MinidoracatAutoDrive_HUDStatusNotReady"
                     or self._tripStatusKey
@@ -3036,6 +3098,24 @@ function MDADHUDPanel:refresh(now)
     self._zombieOn = zombieOn == true
     self._corpseOn = corpseOn == true
     self._statusColor = statusColor(token, reason)
+    -- 雙行狀態欄（1212）的語意：第 1 行 _stateText（減速類別取代前的狀態字）；第 2 行 _whyFull／_whyShort（原因），
+    -- 尚無路線＝灰點＋短提示、行程完成＝綠點；其他原因（啟動守門、被迫停止）狀態字紅。
+    -- 只有「還沒設目的地」算尚無路線；TripNoRoad（這一站沒路）是要玩家處理的守門，照紅字
+    self._noRoute = not self._active and not stopAgoMs and reason == "UI_MinidoracatAutoDrive_RouteNotReady"
+    self._stateText, self._stateColor, self._whyColor = self._statusText, reason and C.red or C.text, C.text
+    self._whyTip = nil
+    if self._noRoute then
+        self._statusColor, self._stateColor = C.muted, C.text
+        self._whyFull, self._whyShort = getText("UI_MinidoracatAutoDrive_HUDHintNoRoute"), nil
+        self._whyTip = getText(reason)
+    elseif reason and not stopAgoMs then
+        self._whyFull, self._whyShort = getText(reason), nil
+        self._whyTip = self._whyFull
+    elseif not stopAgoMs then
+        self._whyFull, self._whyShort = nil, nil
+        if not self._active and self._tripPhase == "completed" then self._statusColor = C.green end
+    end
+    if self._active then self._canStart = nil end
     self._kmh = vehicle:getCurrentSpeedKmHour() -- 診斷行要帶號實速（倒車為負），現速欄取絕對值
     -- 貼上限只在自駕中：手動駕駛時現速照實顯示
     self._speedN = HUD.speedShown(self._kmh * self._spK, self._imperial and self._speedN or nil,
@@ -3060,6 +3140,11 @@ function MDADHUDPanel:refresh(now)
     self._etaTip = etaText and HUD.etaTipText(etaDist, self._imperial) or nil
     self._blocked = token == "blocked"
     self:refreshSpeedTip(token, cap, now)
+    -- 雙行：減速類別不蓋第 1 行，改當第 2 行的原因（琥珀）
+    if self._slowCategory and token == "follow" then
+        self._whyFull, self._whyShort, self._whyColor = self._statusText, nil, C.amber
+    end
+    self._stateW = self._stateY and textWidth(UIFont.Medium, self._stateText, self._stateZoom) or 0
     self._lowFpsTip = nil
     if token == "lowfps" and type(Drive.lowFpsInfo) == "function" then
         local fe, eff, req, limit = Drive.lowFpsInfo(self.playerNum)
@@ -3191,10 +3276,11 @@ function MDADHUDPanel:updateButtons()
         actionTip = fullAction .. (actionTip and "\n" .. actionTip or "")
     end
     self.actionButton.tooltip = actionTip
+    -- 主鈕（1212）：自駕中紅；按不下去（啟動守門擋著、行程已完成、手動前往）中性；現在按得下去才綠。
     local actionBg, actionText = C.start, C.green
     if self._active then
         actionBg, actionText = C.danger, C.red
-    elseif tripKey and not self._tripAction then
+    elseif (tripKey and not self._tripAction) or not self._canStart then
         actionBg, actionText = C.button, C.muted
     end
     styleButton(self.actionButton, actionBg, actionText, true)
@@ -3378,8 +3464,24 @@ function MDADHUDPanel:prerender()
     end
     -- 行車時間與狀態文字同進退：極窄分割畫面兩者都省，只留狀態燈與控制。
     if self._showStatusText then
-        self:drawText(self._statusText, self._statusX, self._textY,
-            C.text.r, C.text.g, C.text.b, C.text.a, UIFont.Small)
+        if self._stateY then
+            -- 雙行狀態欄：第 1 行 Medium 照 _stateZoom 縮到 fontH+4 高（UIElement.DrawText 的 zoom 版本）
+            local c = self._stateColor
+            self.javaObject:DrawText(UIFont.Medium, self._stateText, self._statusX, self._stateY, self._stateZoom,
+                c.r, c.g, c.b, c.a)
+            if self._whyText then
+                c = self._whyColor
+                self:drawText(self._whyText, self._whyX, self._tripTextY, c.r, c.g, c.b, c.a, UIFont.Small)
+            end
+            if self._chipX then
+                c = C.muted
+                self:drawRectBorder(self._chipX, self._tripTextY - 1, self._chipW, self._fontH + 2, c.a, c.r, c.g, c.b)
+                self:drawText(self._tripCounter, self._chipX + 4, self._tripTextY, c.r, c.g, c.b, c.a, UIFont.Small)
+            end
+        else
+            self:drawText(self._statusText, self._statusX, self._textY,
+                C.text.r, C.text.g, C.text.b, C.text.a, UIFont.Small)
+        end
         self:drawText(self._timeLabel, self._timeX, self._timeLabelY,
             C.muted.r, C.muted.g, C.muted.b, C.muted.a, UIFont.Small)
         self:drawText(self._clockText, self._timeValueX, self._timeValueY,

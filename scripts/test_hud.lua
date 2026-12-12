@@ -691,19 +691,19 @@ check(panel.themeButton.visible and panel.collapseButton.visible
     "all four controls visible in full metal layout")
 check(panel.themeButton.title == "STYLE" and panel.collapseButton.title == "HIDE",
     "control buttons carry translated labels, not glyph codes")
-check(panel.themeButton.y == panel.collapseButton.y
-    and panel.collapseButton.x == panel.themeButton.x + panel.themeButton.width + 4
-    and panel.voiceButton.y == panel.gearButtons[1].y
-    and panel.volumeSlider.x == panel.voiceButton.x + panel.voiceButton.width + 4
-    and panel.volumeSlider.y == panel.voiceButton.y
-    and panel.themeButton.x == panel.voiceButton.x,
-    "metal block is a 2x2 grid aligned with the two HUD rows")
-check(panel._blockX ~= nil and panel._blockX < panel.themeButton.x
-    and panel.actionButton.x + panel.actionButton.width < panel._blockX,
-    "metal block sits right of the action button behind a vertical divider")
-check(panel.themeButton.x + panel.themeButton.width <= panel.width - 6
-    and panel.volumeSlider.x + panel.volumeSlider.width <= panel.width - 6,
-    "metal block fits inside the panel")
+-- 1212 重設計：金屬拆掉 2×2 方塊——主鈕貼第 1 列右緣；第 2 列右端依序 電油字、語音、音量拉桿、樣式、收合。
+do
+    local row = panel.gearButtons[1].y
+    local v, s, t, c = panel.voiceButton, panel.volumeSlider, panel.themeButton, panel.collapseButton
+    check(v.y == row and s.y == row and t.y == row and c.y == row
+        and s.x == v.x + v.width + 4 and t.x == s.x + s.width + 4 and c.x == t.x + t.width + 4
+        and c.x + c.width == panel.width - 8
+        and panel._energyX + #panel._energyText * 7 + 4 <= v.x
+        and panel._blockX == nil
+        and panel.actionButton.x + panel.actionButton.width == panel.width - 8
+        and panel.actionButton.y < row,
+        "(metal-row2) metal: energy, voice, volume, style and collapse close row two; the main button owns row one's right edge")
+end
 check(panel.voiceButton.title == "VOICE ON", "voice pill reflects option default on")
 checkEq(panel.volumeSlider.value, 70, "volume slider reflects option default")
 checkEq(panel.y + panel.height, dashboards[0].y + 7,
@@ -2588,8 +2588,6 @@ do
         { 2, 8, pw - 4, ph - 16, 0.98, face, face, face },
         { 8, 2, pw - 16, 1, 0.72, 0.42, 0.42, 0.42 },
         { 8, ph - 4, pw - 16, 2, 0.88, 0.025, 0.025, 0.025 },
-        -- 控制方塊左側的直分隔線（2026-09-02 控制上 HUD）
-        { panel._blockX, 6, 1, ph - 12, 1.0, edge, edge, edge },
     }
     checkEq(#bands, #expected, "metal background draws exactly the measured chamfer bands")
     for i = 1, #expected do
@@ -2718,9 +2716,9 @@ check(panel._statusText == "NO GPS/WATCH" and panel.actionButton.tooltip == "NEE
 state.startReason = "UI_MinidoracatAutoDrive_EngineOff"
 state.stopKey, state.stopAgoMs = nil, nil
 panel:refresh(nowMs)
-check(panel._statusText == "ENGINE OFF" and not panel.statusTip.visible
+check(panel._statusText == "ENGINE OFF" and panel.statusTip.tooltip == "ENGINE REASON"
         and panel.actionButton.tooltip == "ENGINE REASON",
-    "without a forced-stop record the status returns to the start gate")
+    "without a forced-stop record the status returns to the start gate (two-line status hangs the gate sentence)")
 
 click(panel.collapseButton)
 checkEq(player._md.MDADHudCollapsed, true, "collapsed state persists in player modData")
@@ -2821,7 +2819,7 @@ check(not panel.detourButton.visible, "detour button hidden while following")
 state.token = "blocked"
 panel:refresh(nowMs)
 check(panel.detourButton.visible and panel.detourButton.title == "REROUTE"
-    and panel.detourButton.x == panel._statusX + #panel._statusText * 7 + 4
+    and panel.detourButton.x == panel._statusX + math.ceil(#panel._stateText * 9 * panel._stateZoom) + 4
     and panel.detourButton.x + panel.detourButton.width + 4 <= panel._speedX
     and panel.detourButton.y >= 0,
     "blocked status shows the reroute pill right after the status text, before the speed column")
@@ -2845,7 +2843,7 @@ check(not panel.statusTip.visible, "status tip hidden while following")
 state.token = "lowfps"
 panel:refresh(nowMs)
 check(panel.statusTip.visible and panel.statusTip.x == panel._statusX
-    and panel.statusTip.width == #panel._statusText * 7
+    and panel.statusTip.width == panel._tripMaxW
     and panel.statusTip.tooltip == "60|17|27|120|30|33",
     "low-fps status shows a hover tip over the status text with live numbers and the threshold")
 click(panel.collapseButton)
@@ -3128,7 +3126,7 @@ do
         panel._timeValueX + textManager:MeasureStringX(UIFont.Small, panel._clockText))
     check(panel._timeX >= capRight and panel._timeLabelY == panel._capLabelY
         and panel._timeValueY == panel._capValueY
-        and timeRight <= panel.actionButton.x and timeRight <= panel._blockX,
+        and timeRight <= panel.actionButton.x,
         "full metal: the drive-time column mirrors the cruise column and clears the action button")
     state.active, state.startReason = false, "UI_MinidoracatAutoDrive_EngineOff"
     panel:refresh(nowMs)
@@ -3236,7 +3234,7 @@ do
     local stopX = panel.homeButton.visible and panel.homeButton.x or panel.actionButton.x
     check(panel._etaLabel == "TIME LEFT" and panel._etaX >= timeRight
         and panel._etaLabelY == panel._capLabelY and panel._etaValueY == panel._capValueY
-        and panel._etaValueX == panel._etaX and etaRight <= stopX and etaRight <= panel._blockX,
+        and panel._etaValueX == panel._etaX and etaRight <= stopX,
         "(eta-place) full metal: the estimate column follows the drive time on the same two rows, clear of the buttons")
     state.eta = nil
     panel:refresh(nowMs)
@@ -4137,7 +4135,7 @@ do
     checkEq(panel._tripCounter, "2/3", "the counter stays available as the secondary short form")
     check(panel.actionButton.tooltip and panel.actionButton.tooltip:find("GAS STATION", 1, true),
         "the full readable trip hint reaches the main button tooltip")
-    check(panel._tripDrawY == panel._textY + textManager:getFontHeight(UIFont.Small)
+    check(panel._tripDrawY == panel._textY + textManager:getFontHeight(UIFont.Small) + 4
         and panel._tripTextY == panel._tripDrawY and panel._tripTextX == panel._statusX
         and panel._tripDrawY + textManager:getFontHeight(UIFont.Small) <= panel._dividerY,
         "full layout stacks the trip line under the status line without touching the button row")
@@ -4152,11 +4150,8 @@ do
     panel:refresh(nowMs)
     checkEq(panel._statusText, "HOLDING", "trip mode never hides the driving safety status")
     check(panel.detourButton.visible, "reroute pill is still reachable in trip mode")
-    if panel._tripText then
-        check(panel._tripTextX + textManager:MeasureStringX(UIFont.Small, panel._tripText)
-            <= panel.detourButton.x - panel._detourGap,
-            "the trip second line stays clear of the reroute button")
-    end
+    check(panel.detourButton.y + panel.detourButton.height <= panel._tripDrawY,
+        "the trip second line stays clear of the reroute button (the button only spans the first line)")
     state.token = "arrive"
     panel:refresh(nowMs)
     local acceptedArrivalStatus = panel._statusText
@@ -4241,6 +4236,7 @@ do
     -- 狀態在上、行程在下、km/h 仍貼著現速，不會被兩行狀態欄拉走。
     local renderTexts, renderMeasures = getTextCalls, measureCalls
     local painted = {}
+    panel.zoomDraws = {}
     local panelDraw = panel.drawText
     panel.drawText = function(_, text, x, y) painted[#painted + 1] = { text = text, y = y } end
     panel:prerender()
@@ -4253,7 +4249,8 @@ do
     end
     check(getTextCalls == renderTexts and measureCalls == renderMeasures and #painted > 0,
         "trip mode prerender draws from cache only: no translation lookup, no measurement")
-    check(paintedY(panel._statusText) == panel._textY
+    local stateDraw = panel.zoomDraws[1]
+    check(stateDraw and stateDraw.text == panel._stateText and stateDraw.y == panel._textY
         and paintedY(panel._tripText) == panel._tripDrawY
         and paintedY(panel._unitText) == panel._unitY
         and panel._unitY ~= panel._textY,
@@ -4282,6 +4279,116 @@ do
     panel:refresh(nowMs)
     check(panel.actionButton.title == "START" and panel._tripText == "TRIP DONE",
         "a completed trip stops offering trip actions and reports the trip as finished")
+
+    -- 1212 雙行狀態欄（金屬完整版）：六種狀態主鈕同位同大；完成＝綠點＋行程完成（M1：TripState 不當原因）；
+    -- 尚無路線＝灰點＋短提示、主鈕中性；被迫停止＝紅字，第 2 行放不下全文時退「N 分鐘前停止」＋下一站。
+    do
+        local fontH = textManager:getFontHeight(UIFont.Small)
+        local GREEN, MUTED, RED, TEXT = { 0.47, 0.74, 0.45 }, { 0.62, 0.64, 0.61 }, { 0.78, 0.40, 0.34 },
+            { 0.93, 0.92, 0.87 }
+        local function rgb(c, ref)
+            return c ~= nil and math.abs(c.r - ref[1]) < 1e-6 and math.abs(c.g - ref[2]) < 1e-6
+                and math.abs(c.b - ref[3]) < 1e-6
+        end
+        local rects = {}
+        local function rect(name)
+            local b = panel.actionButton
+            rects[#rects + 1] = { name = name, key = b.x .. "," .. b.y .. "," .. b.width .. "," .. b.height }
+        end
+        -- 完成：Driver 的啟動守門在行程完成時回 TripState（hudStartReason）；先讓手動前往的 5 秒提示過期
+        nowMs = nowMs + 6000
+        state.startReason = "UI_MinidoracatAutoDrive_TripState"
+        panel:refresh(nowMs)
+        check(panel._stateText == getText("UI_MinidoracatAutoDrive_HUDStatusTripDone")
+            and rgb(panel._statusColor, GREEN) and rgb(panel._stateColor, TEXT)
+            and rgb(panel.actionButton.textColor, MUTED) and panel._whyText == nil and panel._chipX ~= nil,
+            "(status-done-green) a completed trip reads trip done on a green dot with a neutral main button and the N/M chip ("
+                .. tostring(panel._stateText) .. ")")
+        rect("done")
+        -- 準備中：行程等待接續、沒有守門
+        trip.phase = "waiting"
+        trip.data.stops[3].status = "pending"
+        trip.data.currentStopId = 2
+        trip.revision = trip.revision + 1
+        state.startReason = nil
+        panel:refresh(nowMs)
+        check(rgb(panel.actionButton.textColor, GREEN) and panel._stateY ~= nil
+            and panel._tripDrawY == panel._stateY + fontH + 4,
+            "(status-two-line) with a trip: two status lines and a startable state keeps the green main button")
+        rect("ready")
+        -- 被迫停止：完整原因＋多久前放得下就全文；放不下退「N 分鐘前停止」＋下一站，全文留 tooltip
+        state.stopKey, state.stopAgoMs = "UI_MinidoracatAutoDrive_AnimalBlockStop", 5 * 60000
+        panel:refresh(nowMs)
+        check(rgb(panel._stateColor, RED) and panel._whyText == "ANIMAL SENTENCE 5 MIN AGO"
+            and panel._whyX == panel._statusX and panel._tripTextY == panel._tripDrawY,
+            "(status-stop-line2) a forced stop is red with the whole sentence and its age on line two when it fits ("
+                .. tostring(panel._whyText) .. ")")
+        rect("stopped")
+        local sentence = texts.UI_MinidoracatAutoDrive_AnimalBlockStop
+        texts.UI_MinidoracatAutoDrive_AnimalBlockStop = string.rep("ANIMAL ", math.ceil(panel._tripMaxW / 49) + 1)
+        panel:refresh(nowMs)
+        local lineRight = panel._chipX and panel._chipX + panel._chipW
+            or panel._tripText and panel._tripTextX + textManager:MeasureStringX(UIFont.Small, panel._tripText)
+            or panel._whyX + textManager:MeasureStringX(UIFont.Small, panel._whyText)
+        check(panel._whyText == "5 MIN AGO" and panel._tripText ~= nil and panel._tripTextX > panel._whyX
+            and panel.statusTip.tooltip:find("ANIMAL ANIMAL", 1, true) ~= nil
+            and lineRight <= panel._statusX + panel._tripMaxW,
+            "(status-stop-line2) too long a sentence falls back to the age plus the next stop inside the column; the sentence stays in the tooltip ("
+                .. tostring(panel._whyText) .. " / " .. tostring(panel._tripText) .. ")")
+        texts.UI_MinidoracatAutoDrive_AnimalBlockStop = sentence
+        state.stopKey, state.stopAgoMs = nil, nil
+        -- 其他啟動守門：紅字，完整原因在第 2 行，主鈕按不下去＝中性
+        state.startReason = "UI_MinidoracatAutoDrive_EngineOff"
+        panel:refresh(nowMs)
+        check(panel._stateText == "ENGINE OFF" and rgb(panel._stateColor, RED) and panel._whyText == "ENGINE REASON"
+            and rgb(panel.actionButton.textColor, MUTED),
+            "(status-why-line2) a start guard is red on line one with its sentence on line two and a neutral main button")
+        -- 尚無路線（沒有行程）：灰點、白字、短提示、主鈕中性；完整原因句在狀態欄 tooltip
+        texts.UI_MinidoracatAutoDrive_HUDHintNoRoute = "SET A DESTINATION"
+        texts.UI_MinidoracatAutoDrive_RouteNotReady = "NO ROUTE YET SENTENCE"
+        trip.phase = nil
+        trip.revision = trip.revision + 1
+        state.startReason = "UI_MinidoracatAutoDrive_RouteNotReady"
+        panel:refresh(nowMs)
+        check(rgb(panel._statusColor, MUTED) and rgb(panel._stateColor, TEXT) and panel._whyText == "SET A DESTINATION"
+            and rgb(panel.actionButton.textColor, MUTED) and panel.statusTip.tooltip == "NO ROUTE YET SENTENCE",
+            "(status-noroute-neutral) no route: grey dot, plain state, the short hint on line two, neutral main button")
+        check(panel._stateY ~= nil and panel._tripDrawY == panel._stateY + fontH + 4,
+            "(status-two-line) without a trip the status column still has two lines")
+        rect("noroute")
+        state.startReason = nil
+        state.active, state.token = true, "follow"
+        panel:refresh(nowMs)
+        check(rgb(panel.actionButton.textColor, RED), "(status-main-fixed) driving keeps the red stop button")
+        rect("driving")
+        state.token = "blocked"
+        panel:refresh(nowMs)
+        check(panel.detourButton.visible, "(status-main-fixed) blocked shows the reroute pill")
+        rect("blocked")
+        state.active, state.token = false, "follow"
+        local same = true
+        for i = 2, #rects do
+            if rects[i].key ~= rects[1].key then same = false end
+        end
+        check(same and #rects == 6, "(status-main-fixed) the main button keeps one rectangle across six states ("
+            .. rects[1].name .. "=" .. rects[1].key .. ", " .. rects[#rects].name .. "=" .. rects[#rects].key .. ")")
+        -- 第 1 行 Medium 縮到 fontH+4：換一個較高的 Medium 字型，縮放比照算、欄高不跟著長
+        panel:refresh(nowMs)
+        local fh = textManager.getFontHeight
+        textManager.getFontHeight = function(_, f) return f == UIFont.Medium and 24 or fontH end
+        panel:applyLayout()
+        panel:refresh(nowMs)
+        panel.zoomDraws = {}
+        panel:prerender()
+        local d = panel.zoomDraws[1]
+        check(d ~= nil and d.text == panel._stateText and math.abs(d.zoom * 24 - (fontH + 4)) < 1e-9
+            and panel._tripDrawY - panel._stateY == fontH + 4
+            and panel._tripDrawY + fontH + 2 - panel._stateY <= fontH * 2 + 2 + 4,
+            "(status-two-line) line one is Medium zoomed to the small line height plus 4; the column grows at most 4px")
+        textManager.getFontHeight = fh
+        panel:applyLayout()
+    end
+
     trip.phase = "waiting"
     trip.data.stops[3].status = "pending"
     trip.data.currentStopId = 2
@@ -4988,6 +5095,37 @@ optionSets.MinidoracatAutoDrive:getOption("HUDTheme"):setValue(1)
 local seen = 0
 for i = 1, #iconLoads do if iconLoads[i]:find("hud_palette.png", 1, true) then seen = seen + 1 end end
 checkEq(seen, 1, "each icon is looked up once and cached for the chunk lifetime")
+
+-- (hud-width) 遊戲字型＋真翻譯 16 語（圖示模式＝正式出貨的方鈕）：1920 寬、1x 字級，金屬與玻璃都排得出雙行完整版、主鈕在面板內。
+do
+    local W = dofile("scripts/dash_width.lua")
+    if not W.lang("EN") then
+        print("[SKIP] (hud-width) game fonts not found (set PZ_PATH)")
+    else
+        local savedMS, savedFH, savedGT = textManager.MeasureStringX, textManager.getFontHeight, getText
+        local bad, widths = {}, {}
+        for _, lang in ipairs(W.LANGS) do
+            local L = W.lang(lang)
+            textManager.MeasureStringX, textManager.getFontHeight, getText = L.measure, L.height, L.text
+            for _, theme in ipairs({ 1, 2 }) do
+                optionSets.MinidoracatAutoDrive:getOption("HUDTheme"):setValue(theme)
+                iconPanel:applyLayout()
+                iconPanel:refresh(nowMs)
+                if theme == 1 then widths[#widths + 1] = lang .. "=" .. iconPanel.width end
+                if not iconPanel._stateY or iconPanel.width > viewportWidth
+                    or iconPanel.actionButton.x + iconPanel.actionButton.width > iconPanel.width then
+                    bad[#bad + 1] = lang .. " theme " .. theme .. " w=" .. iconPanel.width
+                end
+            end
+        end
+        textManager.MeasureStringX, textManager.getFontHeight, getText = savedMS, savedFH, savedGT
+        optionSets.MinidoracatAutoDrive:getOption("HUDTheme"):setValue(1)
+        iconPanel:applyLayout()
+        print("(hud-width) metal 1920 widths: " .. table.concat(widths, " "))
+        check(#bad == 0, "(hud-width) 16 languages lay out the two-line full metal and glass HUD at 1920 ("
+            .. table.concat(bad, "; ") .. ")")
+    end
+end
 
 -- 真 PZ 字型與原版 ISButton 的離線 draw capture 所對應的幾何回歸：
 -- 真字高 1x＝Small 19／Medium 29、4x＝Small 38／Medium 45，量寬以「一個 CJK 佔一格

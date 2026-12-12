@@ -142,6 +142,7 @@
     "UI_MinidoracatAutoDrive_HUDStatusArrive": "到着・停止",
     "UI_MinidoracatAutoDrive_HUDStatusEngineOff": "エンジン停止中",
     "UI_MinidoracatAutoDrive_HUDStatusNoRoute": "ルート未設定",
+    "UI_MinidoracatAutoDrive_HUDHintNoRoute": "マップで目的地を設定",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPS": "GPS が必要です",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPSOrWatch": "GPS／測位なし",
     "UI_MinidoracatAutoDrive_HUDStatusNoNav": "ナビを利用できません",

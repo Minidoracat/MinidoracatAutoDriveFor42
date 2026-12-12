@@ -142,6 +142,7 @@
     "UI_MinidoracatAutoDrive_HUDStatusArrive": "Остановка по прибытии",
     "UI_MinidoracatAutoDrive_HUDStatusEngineOff": "Двигатель выключен",
     "UI_MinidoracatAutoDrive_HUDStatusNoRoute": "Маршрут не задан",
+    "UI_MinidoracatAutoDrive_HUDHintNoRoute": "Задайте пункт назначения на карте",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPS": "Нужен GPS",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPSOrWatch": "Нет GPS или позиционирования",
     "UI_MinidoracatAutoDrive_HUDStatusNoNav": "Навигация недоступна",
