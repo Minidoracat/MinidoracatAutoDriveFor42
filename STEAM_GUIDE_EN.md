@@ -245,7 +245,7 @@ Plus a screwdriver.
 [*] [b]When towing[/b]: avoids bushes and also checks the trailer's path.
 [*] [b]Reversing with a trailer[/b]: steers while backing up to keep the trailer in line; it won't reverse once the trailer is already folded too far.
 [*] [b]Automatic reroute[/b]: otherwise it asks navigation for a route around the blockage; later reroutes on the same trip also avoid earlier blockages ("Reroute automatically when blocked", on by default).
-[*] [b]Manual reroute[/b]: the HUD [b]Reroute[/b] button works any time.
+[*] [b]Manual reroute[/b]: when it brakes to a stop for a blockage, a [b]Reroute[/b] button appears on the HUD.
 [*] [b]Hand back[/b]: only with no route.
 [*] [b]Turns a trailer can't make[/b]: when towing, the same option makes it take a route around such a turn right at the start instead of stopping before it; with no alternative it still stops before the turn.
 [/list]
