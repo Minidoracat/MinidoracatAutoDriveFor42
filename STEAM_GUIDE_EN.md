@@ -435,7 +435,7 @@ Separate 0–500% power and extra-fuel settings for GPS and autodrive (default 5
 [olist]
 [*] On the "Minidoracat Autodrive" page in ESC → Options → Mods (or MiniMap gear → "Autodrive: Diagnostics"), enable "Export autodrive diagnostic log" (off by default; applies from the next drive)
 [*] Reproduce the problem
-[*] Press "Export diagnostics (one file)" on the same page: the file path is copied to your clipboard. Attach that .txt only; don't paste the path (it shows your PC account name)
+[*] Press "Export diagnostics (one file)" on the same page. In the report form, add an attachment under "Diagnostics file". Paste the copied path into the file name box and click Open to attach the .txt file. Don't paste the path into the public issue body: it contains your computer account name.
 [/olist]
 [list]
 [*] [b]Older drives[/b]: press "Copy log folder path" and zip the whole Telemetry folder instead.
