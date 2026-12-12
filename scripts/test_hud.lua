@@ -401,10 +401,11 @@ local function click(button)
 end
 
 -- 原版右鍵選單樁：get 取玩家單例並清空（ISContextMenu.lua:1166-1196）；點擊走
--- option.onSelect(option.target, option.param1…)（:66-70），notAvailable 會被擋下（:66）。
+-- option.onSelect(option.target, option.param1…)（:66-70），notAvailable／isDisabled 會被擋下（:66）。
 ISContextMenu = {}
 ISContextMenu.get = function(player, x, y)
-    local menu = { player = player, x = x, y = y, options = {} }
+    local menu = { player = player, x = x, y = y, options = {}, visible = true }
+    function menu:getIsVisible() return self.visible end
     function menu:addOption(name, target, onSelect, param1, param2)
         local option = { name = name, target = target, onSelect = onSelect, param1 = param1, param2 = param2 }
         self.options[#self.options + 1] = option
@@ -414,7 +415,7 @@ ISContextMenu.get = function(player, x, y)
         for i = 1, #self.options do
             local option = self.options[i]
             if option.name == name then
-                if option.notAvailable then return false end
+                if option.notAvailable or option.isDisabled then return false end
                 option.onSelect(option.target, option.param1, option.param2)
                 return true
             end
@@ -1623,11 +1624,27 @@ do
         local menu = ISContextMenu.lastMenu
         local names = {}
         for i = 1, #menu.options do names[i] = menu.options[i].name end
-        check(panel.posButton:isVisible() and #menu.options == 4 and menu.options[1].notAvailable
-            and not menu.options[3].notAvailable and menu.x == panel.x + panel.posButton.x
+        check(panel.posButton:isVisible() and #menu.options == 4 and menu.options[1].isDisabled
+            and menu.options[1].checkMark and not menu.options[1].notAvailable
+            and not menu.options[3].isDisabled and menu.x == panel.x + panel.posButton.x
             and menu.y == panel.y + panel.posButton.y + panel.posButton.height
             and names[3] == "UI_MinidoracatAutoDrive_FSDCardPosRight",
-            "(fsd-pos-menu) the position key lists the four spots, the current one disabled (" .. table.concat(names, ",") .. ")")
+            "(fsd-pos-menu) the position key lists the four spots, the current one greyed with a tick (" .. table.concat(names, ",") .. ")")
+        -- (menu-tip) 選單開著時位置鈕的提示收掉（原版提示在游標下 8px，會蓋住選單第一項）；選單收起後照原版
+        do
+            local shown, vanilla = true, 0
+            local savedUpd = ISButton.updateTooltip
+            ISButton.updateTooltip = function() vanilla = vanilla + 1 end
+            panel.posButton.tooltipUI = { getIsVisible = function() return shown end,
+                setVisible = function(_, v) shown = v end, removeFromUIManager = function() end }
+            panel.posButton:updateTooltip()
+            local hidden = shown == false and vanilla == 0 and panel.posButton._menu == menu
+            menu.visible = false
+            panel.posButton:updateTooltip()
+            check(hidden and vanilla == 1 and panel.posButton._menu == nil,
+                "(menu-tip) the key's tooltip stays hidden while its menu is open and comes back once the menu closes")
+            ISButton.updateTooltip, panel.posButton.tooltipUI, menu.visible = savedUpd, nil, true
+        end
         check(not menu:pick("UI_MinidoracatAutoDrive_FSDCardPosAbove"), "(fsd-pos-menu) picking the current spot does nothing")
         check(menu:pick("UI_MinidoracatAutoDrive_FSDCardPosRight") and MDAD.HUD.fsdCardPos() == 3 and panel._fPosAt == 3
             and panel.x == ts.x + ts.w + 8,
@@ -4930,6 +4947,10 @@ do
         state.startReason = "UI_MinidoracatAutoDrive_TripNotStopped"
         panel:refresh(nowMs)
         local notStoppedNeutral = rgb(panel.actionButton.textColor, MUTED)
+        -- (status-not-stopped-calm) 1212d：玩家剛按停止、車還在滑只是等停穩，灰點白字，不用錯誤的紅
+        check(rgb(panel._statusColor, MUTED) and rgb(panel._stateColor, TEXT)
+            and panel._whyFull == getText("UI_MinidoracatAutoDrive_TripNotStopped"),
+            "(status-not-stopped-calm) a rolling car after a stop reads on a grey dot in plain text, not red")
         state.startReason = nil
         panel:refresh(nowMs)
         check(notStoppedNeutral and rgb(panel.actionButton.textColor, GREEN),
@@ -5261,8 +5282,9 @@ do
     local menu = ISContextMenu.lastMenu
     check(menu and #menu.options == 2 and menu.player == 0,
         "the pill opens the vanilla context menu for this player with exactly the two modes")
-    check(menu.options[1].notAvailable == true and menu.options[2].notAvailable ~= true,
-        "the mode already in force cannot be re-picked; the other one can")
+    check(menu.options[1].isDisabled == true and menu.options[1].checkMark == true
+        and menu.options[2].isDisabled ~= true and panel.contButton._menu == menu,
+        "the mode already in force is greyed with a tick and cannot be re-picked; the other one can")
     checkEq(trip.setCalls, setsBefore, "opening the menu writes nothing by itself")
     check(menu:pick("MENU STEP"), "the stop-by-stop option is selectable")
     checkEq(trip.continueCalls, continuesBefore,

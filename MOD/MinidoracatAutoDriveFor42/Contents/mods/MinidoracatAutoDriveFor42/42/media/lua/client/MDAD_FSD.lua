@@ -688,8 +688,8 @@ function F.update(p, now)
     MDADScene.build(p.playerNum, p.vehicle, now, p._tripLabel)
 end
 
--- 位置鈕（1212）：選單列四個位置（同選項 FSDCardPos），目前那項停用；選了寫選項（apply 照 ESC 改選項那條路重排）。
--- 照 HUD onContinuation 的開法。
+-- 位置鈕（1212）：選單列四個位置（同選項 FSDCardPos），目前那項灰字打勾、不能再選；選了寫選項（apply 照 ESC 改選項
+-- 那條路重排）。照 HUD onContinuation 的開法；選單開著時 HUD.menuTip 收掉位置鈕的提示。
 function F.onPos(p)
     if not (ISContextMenu and type(ISContextMenu.get) == "function") then return end
     local b = p.posButton
@@ -698,8 +698,9 @@ function F.onPos(p)
     local keys, cur = MDAD.HUD.FSD_CARD_POS_KEYS, F.posMode()
     for i = 1, #keys do
         local o = menu:addOption(getText(keys[i]), p, F.onPosPick, i)
-        if o and i == cur then o.notAvailable = true end -- addOption 可能回 nil（ISContextMenu.lua:874-878）
+        if o and i == cur then o.isDisabled, o.checkMark = true, true end -- addOption 可能回 nil（ISContextMenu.lua:874-878）
     end
+    b._menu = menu
 end
 
 function F.onPosPick(_, v)

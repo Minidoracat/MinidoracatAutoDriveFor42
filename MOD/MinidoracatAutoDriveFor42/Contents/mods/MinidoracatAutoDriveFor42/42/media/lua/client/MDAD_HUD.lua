@@ -1105,6 +1105,23 @@ end
 -- ISButton 負責（prerender＝ISButton.lua:111-140、render＝:196-240）。
 MDADHUDChainButton = ISButton:derive("MDADHUDChainButton")
 
+-- 從按鈕開的選單（接續模式、FSD 位置）開著時收掉這顆鈕的提示：原版提示畫在游標下方 8px（ISButton.lua:336），
+-- 正好蓋住從按鈕底開的選單第一項（1212b E2E fsd-pos-button.png）。掛在按鈕的 updateTooltip（原版 prerender
+-- 與新儀表 D.zonePre 都呼叫 self:updateTooltip()）；選單收起後照原版。
+function HUD.menuTip(self)
+    local m = self._menu
+    if m and m:getIsVisible() then
+        local t = self.tooltipUI
+        if t and t:getIsVisible() then
+            t:setVisible(false)
+            t:removeFromUIManager()
+        end
+        return
+    end
+    self._menu = nil
+    ISButton.updateTooltip(self)
+end
+
 -- 狀態字的滑鼠提示區：不畫任何東西，只保留原版 prerender 裡的 updateTooltip（ISButton.lua:176、
 -- 316-345）讓滑過時顯示 tooltip。只在「卡頓降速」時可見（placeDetourButton）。
 MDADHUDTipZone = ISButton:derive("MDADHUDTipZone")
@@ -1402,6 +1419,7 @@ function MDADHUDPanel:createChildren()
     -- 接續模式藥丸（v7）：點一下開原版選單挑自動／逐點，寫入只在玩家挑了才發生。
     self.contButton = makeButton(self, "", MDADHUDPanel.onContinuation, MDADHUDChainButton)
     self.contButton:setVisible(false)
+    self.contButton.updateTooltip = HUD.menuTip
     self.actionButton = makeButton(self, getText("UI_MinidoracatAutoDrive_Start"), MDADHUDPanel.onAction)
     -- 回家鈕（navApiVersion 8）：主鈕左側同列；缺 API 時不顯示也不佔位。
     self.homeButton = makeButton(self, getText("UI_MinidoracatMiniMap_GoHome"), MDADHUDPanel.onHome)
@@ -1418,6 +1436,7 @@ function MDADHUDPanel:createChildren()
     -- FSD 卡片的位置鈕（1212，點了開位置選單＝MDADFSD.onPos）：只在展開的卡片上出現，其他版面一律藏（applyLayout）。
     self.posButton = makeButton(self, "", MDADHUDPanel.onPos, nil)
     self.posButton:setVisible(false)
+    self.posButton.updateTooltip = HUD.menuTip
     self.statusTip = makeButton(self, "", function() end, MDADHUDTipZone)
     self.statusTip:setVisible(false)
     self.capTip = makeButton(self, "", MDADHUDPanel.onSpeedPin, MDADHUDCapZone)
@@ -3244,6 +3263,10 @@ function MDADHUDPanel:refresh(now)
     elseif reason and not stopAgoMs then
         self._whyFull, self._whyShort = getText(reason), nil
         self._whyTip = self._whyFull
+        -- 車還在滑（玩家剛按停止）只是等它停穩，不是錯誤：灰點、白字，同主鈕的中性色（1212d）
+        if reason == "UI_MinidoracatAutoDrive_TripNotStopped" then
+            self._statusColor, self._stateColor = C.muted, C.text
+        end
     elseif not stopAgoMs then
         self._whyFull, self._whyShort = nil, nil
         if not self._active and self._tripPhase == "completed" then self._statusColor = C.green end
@@ -3734,14 +3757,13 @@ function MDADHUDPanel:onContinuation()
         self, MDADHUDPanel.onContinuationPick, true, revision)
     local step = menu:addOption(getText("UI_MinidoracatAutoDrive_HUDContMenuStep"),
         self, MDADHUDPanel.onContinuationPick, false, revision)
-    -- 目前那一項不可再選（同搜尋視窗 more 選單的 notAvailable 慣例：ISContextMenu.lua:66
-    -- 擋下點擊、:441-443 以停用色畫）。Tutorial 模式的 addOption 可能回 nil（:874-878），
-    -- 所以兩邊各自判斷，不用 and/or 串接。
-    if self._tripAutoContinue == true then
-        if auto then auto.notAvailable = true end
-    elseif step then
-        step.notAvailable = true
-    end
+    -- 目前那一項不可再選：isDisabled（ISContextMenu.lua:66 擋下點擊、:435 灰字）＋勾（:540，同原版聊天字型選單
+    -- ISChat.lua:267）。不用 notAvailable：原版畫成紅字（:441），像錯誤（1212b E2E）。
+    -- Tutorial 模式的 addOption 可能回 nil（:874-878），所以兩邊各自判斷，不用 and/or 串接。
+    local cur = step
+    if self._tripAutoContinue == true then cur = auto end
+    if cur then cur.isDisabled, cur.checkMark = true, true end
+    button._menu = menu
 end
 
 -- FSD 卡片的位置鈕：選單與寫入都在 MDAD_FSD.lua（F.onPos）
