@@ -4044,6 +4044,34 @@ do
         "(mm-ids-unchanged) the four sections hold exactly the ESC options (missing " .. table.concat(missing, ",")
             .. " / extra " .. table.concat(extra, ",") .. " / dup " .. table.concat(dup, ",") .. ")")
 end
+-- (mm-blocks) 設定 API v6 分類內小標題：blocks 是 1～8 個非空字串、每項 block 是 1..#blocks 的整數、每個小標題至少一項。
+-- 型別或範圍錯了 v6 整筆拒收這個分類（整個分類消失）；v5 只複製認得的欄位，所以不守衛版本、四個分類都帶
+do
+    local bad = {}
+    for owner, spec in pairs(miniMapSections) do
+        local blocks, used = spec.blocks, {}
+        local okBlocks = type(blocks) == "table" and #blocks >= 1 and #blocks <= 8
+        for i = 1, okBlocks and #blocks or 0 do
+            if type(blocks[i]) ~= "string" or blocks[i] == "" then okBlocks = false end
+        end
+        if not okBlocks then bad[#bad + 1] = owner .. ":blocks" end
+        for _, kind in ipairs({ "ticks", "combos", "sliders", "actions" }) do
+            for _, item in ipairs(spec[kind] or {}) do
+                local b = item.block
+                if b ~= nil and not (okBlocks and type(b) == "number" and b == math.floor(b) and b >= 1 and b <= #blocks) then
+                    bad[#bad + 1] = owner .. ":" .. item.label
+                elseif b then
+                    used[b] = true
+                end
+            end
+        end
+        for i = 1, okBlocks and #blocks or 0 do
+            if not used[i] then bad[#bad + 1] = owner .. ":empty-" .. i end
+        end
+    end
+    check(#bad == 0, "(mm-blocks) every section has 1-8 sub-titles, each item's block is in range and no sub-title is empty ("
+        .. table.concat(bad, ",") .. ")")
+end
 options:getOption("HUDTheme"):setValue(2)
 options:getOption("HUDLayout"):setValue(2)
 options:getOption("HUDScale"):setValue(1)

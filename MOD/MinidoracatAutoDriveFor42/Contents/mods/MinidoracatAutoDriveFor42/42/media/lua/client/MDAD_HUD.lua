@@ -4127,9 +4127,9 @@ local function registerMiniMapSettings()
             and type(api.registerSettingsSection) == "function") then return end
     if miniMapSettingsApi >= api.settingsApiVersion then return end
     -- HUD 外觀四個 combo：set 走 setClientOption（apply＋save），與 ESC 套用、HUD 主題鈕同一路徑。
-    local function hudCombo(id, items, default, tooltip)
+    local function hudCombo(id, items, default, tooltip, block)
         local n = #items
-        return { label = "UI_MinidoracatAutoDrive_" .. id, items = items, default = default, tooltip = tooltip,
+        return { label = "UI_MinidoracatAutoDrive_" .. id, items = items, default = default, tooltip = tooltip, block = block,
             get = function() return optionIndex(id, default, n) end,
             set = function(value)
                 if type(value) ~= "number" or value ~= math.floor(value)
@@ -4138,63 +4138,67 @@ local function registerMiniMapSettings()
             end }
     end
     -- 1212 H4：四個分類（家族 order 15～15.3、圖標見主 MOD addon-api.md 3.13），id 與 ESC 共用不變。
-    -- 分類內畫的順序由主 MOD 固定為 ticks → combos → sliders → actions。
+    -- 分類內畫的順序由主 MOD 固定為 ticks → combos → sliders → actions；v6 的 blocks 再把各項分到小標題下
+    -- （小標題只在齒輪視窗；ESC 頁維持四組標題）。v5 以下忽略 blocks／block，不守衛版本：
+    -- 守衛反而會讓 v6 以前的主 MOD 整個分類消失；型別或範圍錯了 v6 整筆拒收，由 test_hud (mm-blocks) 擋。
     local drive = {
         label = "UI_MinidoracatAutoDrive_SectionDrive", icon = "gauge", group = "addon", order = 15,
+        blocks = { "UI_MinidoracatAutoDrive_BlockDodge", "UI_MinidoracatAutoDrive_BlockTakeover" },
         ticks = {
-            { label = "UI_MinidoracatAutoDrive_AutoDetour",
+            { label = "UI_MinidoracatAutoDrive_AutoDetour", block = 1,
                 tooltip = "UI_MinidoracatAutoDrive_AutoDetour_tooltip",
                 default = true, get = autoDetour, set = setAutoDetour },
-            { label = "UI_MinidoracatAutoDrive_SideEscape",
+            { label = "UI_MinidoracatAutoDrive_SideEscape", block = 1,
                 tooltip = "UI_MinidoracatAutoDrive_SideEscape_tooltip",
                 default = false, get = HUD.sideEscape, set = HUD.setSideEscape },
-            { label = "UI_MinidoracatAutoDrive_ZombieDodge",
+            { label = "UI_MinidoracatAutoDrive_ZombieDodge", block = 1,
                 tooltip = "UI_MinidoracatAutoDrive_ZombieDodge_tooltip",
                 default = true, get = zombieDodge, set = setZombieDodge },
         },
         combos = {
-            { label = "UI_MinidoracatAutoDrive_AnimalDodge",
+            { label = "UI_MinidoracatAutoDrive_AnimalDodge", block = 1,
                 tooltip = "UI_MinidoracatAutoDrive_AnimalDodge_tooltip",
                 items = HUD.ANIMAL_DODGE_KEYS,
                 default = 2,
                 get = HUD.animalDodge, set = HUD.setAnimalDodge },
-            { label = "UI_MinidoracatAutoDrive_PerceptionDistance",
+            { label = "UI_MinidoracatAutoDrive_PerceptionDistance", block = 1,
                 tooltip = "UI_MinidoracatAutoDrive_PerceptionDistance_tooltip",
                 items = PERCEPTION_KEYS,
                 default = PERCEPTION_DEFAULT,
                 get = perceptionIndex, set = setPerceptionIndex },
-            { label = "UI_MinidoracatAutoDrive_ManualResume",
-                tooltip = "UI_MinidoracatAutoDrive_ManualResume_tooltip",
-                items = MANUAL_RESUME_KEYS,
-                default = 1,
-                get = manualResumeIndex, set = setManualResumeIndex },
-            { label = "UI_MinidoracatAutoDrive_UTurnMode",
+            { label = "UI_MinidoracatAutoDrive_UTurnMode", block = 2,
                 tooltip = "UI_MinidoracatAutoDrive_UTurnMode_tooltip",
                 items = UTURN_KEYS,
                 default = 1,
                 get = uturnIndex, set = setUTurnIndex },
+            { label = "UI_MinidoracatAutoDrive_ManualResume", block = 2,
+                tooltip = "UI_MinidoracatAutoDrive_ManualResume_tooltip",
+                items = MANUAL_RESUME_KEYS,
+                default = 1,
+                get = manualResumeIndex, set = setManualResumeIndex },
         },
     }
     local voice = {
         label = "UI_MinidoracatAutoDrive_SectionVoice", icon = "bell", group = "addon", order = 15.1,
+        blocks = { "UI_MinidoracatAutoDrive_BlockVoice", "UI_MinidoracatAutoDrive_BlockPause" },
         ticks = {
-            { label = "UI_MinidoracatAutoDrive_VoiceEnabled",
+            { label = "UI_MinidoracatAutoDrive_VoiceEnabled", block = 1,
                 tooltip = "UI_MinidoracatAutoDrive_VoiceEnabled_tooltip",
                 default = true, get = voiceEnabled, set = setVoiceEnabled },
-            { label = "UI_MinidoracatAutoDrive_PauseOnStuck",
+            { label = "UI_MinidoracatAutoDrive_PauseOnStuck", block = 2,
                 tooltip = "UI_MinidoracatAutoDrive_PauseOnStuck_tooltip",
                 default = true, get = pauseOnStuck, set = setPauseOnStuck },
-            { label = "UI_MinidoracatAutoDrive_PauseOnArrival",
+            { label = "UI_MinidoracatAutoDrive_PauseOnArrival", block = 2,
                 tooltip = "UI_MinidoracatAutoDrive_PauseOnArrival_tooltip",
                 default = true, get = pauseOnArrival, set = setPauseOnArrival },
         },
         combos = {
-            { label = "UI_MinidoracatAutoDrive_VoiceLanguage",
+            { label = "UI_MinidoracatAutoDrive_VoiceLanguage", block = 1,
                 tooltip = "UI_MinidoracatAutoDrive_VoiceLanguage_tooltip",
                 items = VOICE_LANG_KEYS,
                 default = 1,
                 get = voiceLanguageIndex, set = setVoiceLanguageIndex },
-            { label = "UI_MinidoracatAutoDrive_VoiceActor",
+            { label = "UI_MinidoracatAutoDrive_VoiceActor", block = 1,
                 tooltip = "UI_MinidoracatAutoDrive_VoiceActor_tooltip",
                 items = HUD.voiceActorKeys(),
                 default = 1,
@@ -4202,37 +4206,37 @@ local function registerMiniMapSettings()
         },
     }
     -- 顯示與外觀：HUD 主題後面緊接新儀表各款色調（和 ESC 頁同序；儀表檔沒載入就沒有）
-    local displayCombos = { hudCombo("HUDTheme", THEME_KEYS, STYLE_METAL) }
+    local displayCombos = { hudCombo("HUDTheme", THEME_KEYS, STYLE_METAL, nil, 1) }
     if MDADDash then
         for i = 1, #MDADDash.IDS do
             local id, items = MDADDash.IDS[i], {}
             for j, name in ipairs(MDADDash.TONE_NAMES[MDADDash.family(id)]) do
                 items[j] = "UI_MinidoracatAutoDrive_DashTone_" .. name
             end
-            displayCombos[#displayCombos + 1] = hudCombo("DashTone" .. id, items, 1, nil)
+            displayCombos[#displayCombos + 1] = hudCombo("DashTone" .. id, items, 1, nil, 1)
         end
     end
     for _, combo in ipairs({
         hudCombo("HUDLayout", {
             "UI_MinidoracatAutoDrive_HUDLayoutFull",
             "UI_MinidoracatAutoDrive_HUDLayoutCompact",
-        }, LAYOUT_FULL, nil),
+        }, LAYOUT_FULL, nil, 1),
         hudCombo("HUDScale", {
             "UI_MinidoracatAutoDrive_HUDScale75",
             "UI_MinidoracatAutoDrive_HUDScale100",
             "UI_MinidoracatAutoDrive_HUDScale125",
-        }, 2, "UI_MinidoracatAutoDrive_HUDScale_tooltip"),
+        }, 2, "UI_MinidoracatAutoDrive_HUDScale_tooltip", 1),
         hudCombo("FSDOpacity", {
             "UI_MinidoracatAutoDrive_FSDOpacity100",
             "UI_MinidoracatAutoDrive_FSDOpacity80",
             "UI_MinidoracatAutoDrive_FSDOpacity60",
-        }, 1, "UI_MinidoracatAutoDrive_FSDOpacity_tooltip"),
-        hudCombo("FSDCardPos", HUD.FSD_CARD_POS_KEYS, 1, "UI_MinidoracatAutoDrive_FSDCardPos_tooltip"),
+        }, 1, "UI_MinidoracatAutoDrive_FSDOpacity_tooltip", 2),
+        hudCombo("FSDCardPos", HUD.FSD_CARD_POS_KEYS, 1, "UI_MinidoracatAutoDrive_FSDCardPos_tooltip", 2),
         hudCombo("Units", {
             "UI_MinidoracatAutoDrive_UnitsMetric",
             "UI_MinidoracatAutoDrive_UnitsImperial",
-        }, 1, "UI_MinidoracatAutoDrive_Units_tooltip"),
-        { label = "UI_MinidoracatAutoDrive_TrajectoryWidth",
+        }, 1, "UI_MinidoracatAutoDrive_Units_tooltip", 3),
+        { label = "UI_MinidoracatAutoDrive_TrajectoryWidth", block = 3,
             tooltip = "UI_MinidoracatAutoDrive_TrajectoryWidth_tooltip",
             items = {
                 "UI_MinidoracatAutoDrive_TrajectoryWidthThin",
@@ -4246,11 +4250,13 @@ local function registerMiniMapSettings()
     end
     local display = {
         label = "UI_MinidoracatAutoDrive_SectionDisplay", icon = "sidebar", group = "addon", order = 15.2,
+        blocks = { "UI_MinidoracatAutoDrive_BlockLook", "UI_MinidoracatAutoDrive_BlockFSD",
+            "UI_MinidoracatAutoDrive_BlockContent" },
         ticks = {
-            { label = "UI_MinidoracatAutoDrive_ShowTrajectory",
+            { label = "UI_MinidoracatAutoDrive_ShowTrajectory", block = 3,
                 tooltip = "UI_MinidoracatAutoDrive_ShowTrajectory_tooltip",
                 default = true, get = trajectoryVisible, set = setTrajectoryVisible },
-            { label = "UI_MinidoracatAutoDrive_SpeedDetails",
+            { label = "UI_MinidoracatAutoDrive_SpeedDetails", block = 3,
                 tooltip = "UI_MinidoracatAutoDrive_SpeedDetails_tooltip",
                 default = false, get = speedDetails, set = setSpeedDetails },
         },
@@ -4258,19 +4264,20 @@ local function registerMiniMapSettings()
     }
     local diag = {
         label = "UI_MinidoracatAutoDrive_SectionDiag", icon = "document", group = "addon", order = 15.3,
+        blocks = { "UI_MinidoracatAutoDrive_BlockReport", "UI_MinidoracatAutoDrive_BlockLogs" },
         ticks = {
-            { label = "UI_MinidoracatAutoDrive_ExportTelemetry",
+            { label = "UI_MinidoracatAutoDrive_ExportTelemetry", block = 2,
                 tooltip = "UI_MinidoracatAutoDrive_ExportTelemetry_tooltip",
                 default = false, get = telemetryEnabled, set = setTelemetryEnabled },
-            { label = "UI_MinidoracatAutoDrive_DiagLine",
+            { label = "UI_MinidoracatAutoDrive_DiagLine", block = 2,
                 tooltip = "UI_MinidoracatAutoDrive_DiagLine_tooltip",
                 default = false, get = HUD.diagLine, set = HUD.setDiagLine },
-            { label = "UI_MinidoracatAutoDrive_ShareDiagnostics",
+            { label = "UI_MinidoracatAutoDrive_ShareDiagnostics", block = 2,
                 tooltip = "UI_MinidoracatAutoDrive_ShareDiagnostics_tooltip",
                 default = true, get = shareDiagnostics, set = setShareDiagnostics },
         },
         combos = {
-            { label = "UI_MinidoracatAutoDrive_TelemetryRetentionDays",
+            { label = "UI_MinidoracatAutoDrive_TelemetryRetentionDays", block = 2,
                 tooltip = "UI_MinidoracatAutoDrive_TelemetryRetentionDays_tooltip",
                 items = {
                     "UI_MinidoracatAutoDrive_TelemetryRetention1",
@@ -4287,18 +4294,19 @@ local function registerMiniMapSettings()
         },
     }
     if api.settingsApiVersion >= 2 then
-        -- 匯出診斷（單一檔案）排第一：回報先用它，要更早的紀錄才壓縮整個資料夾
+        -- 匯出診斷（單一檔案）排第一：回報先用它，要更早的紀錄才壓縮整個資料夾。v6 起「回報問題」小標題排在
+        -- 「診斷紀錄」之前，齒輪視窗裡它也真的畫在第一個（v5 以下照 ticks → actions，畫在勾選之後）
         diag.actions = {
-            { label = "UI_MinidoracatAutoDrive_ExportDiag",
+            { label = "UI_MinidoracatAutoDrive_ExportDiag", block = 1,
                 tooltip = "UI_MinidoracatAutoDrive_ExportDiag_tooltip",
                 run = function(pn) if MDADDiagExport then MDADDiagExport.start(pn) end end },
-            { label = "UI_MinidoracatAutoDrive_ReportIssue",
+            { label = "UI_MinidoracatAutoDrive_ReportIssue", block = 1,
                 tooltip = "UI_MinidoracatAutoDrive_ReportIssue_tooltip",
                 run = function(pn) copyDiag(pn, "copyReportLink") end },
-            { label = "UI_MinidoracatAutoDrive_CopyLatestTelemetry",
+            { label = "UI_MinidoracatAutoDrive_CopyLatestTelemetry", block = 2,
                 tooltip = "UI_MinidoracatAutoDrive_CopyLatestTelemetry_tooltip",
                 run = function(pn) copyDiag(pn, "copyLatestPath") end },
-            { label = "UI_MinidoracatAutoDrive_CopyTelemetryFolder",
+            { label = "UI_MinidoracatAutoDrive_CopyTelemetryFolder", block = 2,
                 tooltip = "UI_MinidoracatAutoDrive_CopyTelemetryFolder_tooltip",
                 run = function(pn) copyDiag(pn, "copyFolderPath") end },
         }
@@ -4306,7 +4314,7 @@ local function registerMiniMapSettings()
     -- v3 以下忽略 sliders：音量仍可從 ESC 與 HUD 拉桿改，不另做 combo 退路。
     if api.settingsApiVersion >= 4 then
         voice.sliders = {
-            { label = "UI_MinidoracatAutoDrive_VoiceVolume",
+            { label = "UI_MinidoracatAutoDrive_VoiceVolume", block = 1,
                 tooltip = "UI_MinidoracatAutoDrive_VoiceVolume_tooltip",
                 min = 0, max = 100, step = VOICE_VOLUME_STEP, default = VOICE_VOLUME_DEFAULT,
                 fmt = "%d%%", get = voiceVolume, set = setVoiceVolume },
