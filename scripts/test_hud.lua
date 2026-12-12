@@ -1748,6 +1748,25 @@ do
     tick()
     check(not panel._fsd and panel.capTip.fsd == nil and panel.themeButton:isVisible() and not panel._collapsed,
         "(fsd) other cars keep the four themes; a chip forced by the charge card does not follow the player out")
+    -- 1212 H0：位置鈕只屬 FSD 卡片；四主題展開與收合都不出現（剛離開卡片時它還開著，這裡就是收掉的證明）
+    do
+        local themeOpt = optionSets.MinidoracatAutoDrive:getOption("HUDTheme")
+        local savedTheme, shown = themeOpt:getValue(), {}
+        for s = 1, 4 do
+            themeOpt:setValue(s)
+            for _, folded in ipairs({ false, true }) do
+                panel:setCollapsed(folded)
+                tick()
+                if panel.posButton:isVisible() then shown[#shown + 1] = s .. (folded and "/folded" or "") end
+            end
+        end
+        themeOpt:setValue(savedTheme)
+        panel:setCollapsed(false)
+        tick()
+        check(#shown == 0 and not panel.posButton:isVisible(),
+            "(pos-hidden-outside-fsd) the card position key never shows on the four themes, open or folded ("
+                .. table.concat(shown, ",") .. ")")
+    end
     check(panel:onMouseDown(5, 5) == false and panel:onMouseUp() == false,
         "(fsd-drag-up-nontesla) other cars: the panel passes presses through and returns false on release")
     check(pin.x == 40 and pin.y == 30, "(fsd-pin-drag) other cars still use their own dragged spot")

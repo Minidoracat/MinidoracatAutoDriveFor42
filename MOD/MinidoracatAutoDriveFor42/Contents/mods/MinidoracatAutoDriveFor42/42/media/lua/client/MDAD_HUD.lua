@@ -1389,6 +1389,9 @@ function MDADHUDPanel:createChildren()
     -- 改道鈕：只在「煞停等待」出現，接在狀態字後（statusW 已為最長狀態字保留寬度）。
     self.detourButton = makeButton(self, getText("UI_MinidoracatAutoDrive_HUDDetourButton"), MDADHUDPanel.onDetour)
     self.detourButton:setVisible(false)
+    -- FSD 卡片的位置鈕（1212，點了開位置選單＝MDADFSD.onPos）：只在展開的卡片上出現，其他版面一律藏（applyLayout）。
+    self.posButton = makeButton(self, "", MDADHUDPanel.onPos, nil)
+    self.posButton:setVisible(false)
     self.statusTip = makeButton(self, "", function() end, MDADHUDTipZone)
     self.statusTip:setVisible(false)
     self.capTip = makeButton(self, "", MDADHUDPanel.onSpeedPin, MDADHUDCapZone)
@@ -1879,6 +1882,7 @@ function MDADHUDPanel:applyLayout()
     -- 貼著換掉原版儀表的選配 MOD（Tesla 儀表）：改畫 FSD 卡片（MDAD_FSD.lua），主題不適用。其他車照舊走下面四主題。
     self._fsd = false
     self.capTip.fsd = nil
+    self.posButton:setVisible(false) -- 只屬 FSD 卡片（MDADFSD.layout 展開時才打開）
     if self._tsX and MDADFSD then
         if self._dash then MDADDash.leave(self) end
         self._style = STYLE_METAL
@@ -3496,6 +3500,11 @@ function MDADHUDPanel:onContinuation()
     elseif step then
         step.notAvailable = true
     end
+end
+
+-- FSD 卡片的位置鈕：選單與寫入都在 MDAD_FSD.lua（F.onPos）
+function MDADHUDPanel:onPos()
+    if self._fsd then MDADFSD.onPos(self) end
 end
 
 function MDADHUDPanel:onContinuationPick(enabled, expectedRevision)
