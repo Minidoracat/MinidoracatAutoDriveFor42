@@ -3,7 +3,7 @@
 -- telemetry」合成單一 .txt，Toast／Halo 告知路徑並複製到剪貼簿。只有截圖的回報定不了罪（10-09 拖車回報
 -- 分析 47 分鐘、跑 9 輪仍缺車型／MOD 清單／選項），這個檔讓玩家附一個檔就夠。
 --
--- 檔案：<cache>/Lua/MinidoracatAutoDrive/Export/diag-export.txt。getFileWriter 只收 ini/cfg/txt/log/json、
+-- 檔案：本 MOD 寫入根下的 MinidoracatAutoDrive/Export/diag-export.txt。42.22 只收 ini/cfg/txt/log/json、
 -- 路徑禁 ..、目錄自動 mkdirs（LuaManager.java:1035、6727-6763，42.21）。
 -- ponytail: 每次匯出覆寫同一檔（沒有刪檔 API，不累積磁碟）；要保留多份再改成固定槽輪替。
 -- 大檔分 tick：OnTickEvenPaused（單機暫停／ESC 也照跑，GameWindow.java:354-367）每 tick 最多搬 E.TICK_BYTES，
@@ -13,6 +13,7 @@
 -- 環境段的 header 行與 telemetry header 同源：MDADDiagnostics.envStamp／encodeProfile（game／mode／mods／opts／profile）。
 
 if MDADDiagExport then return end
+if not MDADStorage then require "MDAD_Storage" end
 
 local E = {}
 MDADDiagExport = E
@@ -44,6 +45,7 @@ local function notify(pn, good, key, arg)
     local ok, text
     if arg ~= nil then ok, text = pcall(getText, key, arg) else ok, text = pcall(getText, key) end
     if not ok or type(text) ~= "string" then text = key end
+    if arg and not string.find(text, arg, 1, true) then text = text .. "\n" .. arg end
     local okp, player = pcall(getSpecificPlayer, pn)
     local halo = HaloTextHelper and (good and HaloTextHelper.addGoodText or HaloTextHelper.addBadText)
     if okp and player and halo then pcall(halo, player, text) end
@@ -51,18 +53,9 @@ local function notify(pn, good, key, arg)
     if diag and type(diag.toast) == "function" then pcall(diag.toast, text, good and "good" or "bad") end
 end
 
-local function absPath()
-    local folder = try(getMyDocumentFolder)
-    local sep = try(getFileSeparator)
-    if type(folder) ~= "string" or type(sep) ~= "string" then return "Zomboid/Lua/" .. E.DIR .. "/" .. E.FILE end
-    return folder .. sep .. "Lua" .. sep .. "MinidoracatAutoDrive" .. sep .. "Export" .. sep .. E.FILE
-end
-
+local FS = MDADStorage
 local function openReader(path)
-    if type(getFileReader) ~= "function" then return nil end
-    local ok, reader = pcall(getFileReader, path, false)
-    if ok then return reader end
-    return nil
+    return try(FS.reader, path)
 end
 
 local function closeHandle(h)
@@ -74,16 +67,16 @@ local function readSmall(path)
     local reader = openReader(path)
     if not reader then return nil end
     local lines, n = {}, 0
-    pcall(function()
-        local line = reader:readLine()
+    local ok = pcall(function()
+        local line = FS.line(reader:readLine())
         while line ~= nil and n < 256 do
             n = n + 1
             lines[n] = line
-            line = reader:readLine()
+            line = FS.line(reader:readLine())
         end
     end)
     closeHandle(reader)
-    return lines
+    if ok then return lines end
 end
 
 -- session-index.txt（8 欄 TSV：slot startTs endTs bytes reason file drive part）→ 最近 E.DRIVES 趟的檔，
@@ -214,13 +207,17 @@ local function finish(j, ok)
     closeHandle(j.reader)
     closeHandle(j.writer)
     j.reader, j.writer = nil, nil
-    if not ok then
+    local rel = E.DIR .. "/" .. E.FILE
+    local path = ok and FS.path(rel, false)
+    if not path or (getModStorage ~= nil and not FS.exists(rel, false)) then
         notify(j.pn, false, "UI_MinidoracatAutoDrive_ExportDiagFailed")
         return
     end
-    local path = absPath()
-    if Clipboard and Clipboard.setClipboard then pcall(Clipboard.setClipboard, path) end
-    notify(j.pn, true, "UI_MinidoracatAutoDrive_ExportDiagDone", path)
+    if Clipboard and Clipboard.setClipboard and pcall(Clipboard.setClipboard, path) then
+        notify(j.pn, true, "UI_MinidoracatAutoDrive_ExportDiagDone", path)
+    else
+        notify(j.pn, false, "UI_MinidoracatAutoDrive_TelemetryCopyFailed", path)
+    end
     if not j.telemetry then notify(j.pn, false, "UI_MinidoracatAutoDrive_ExportDiagTelemetryOff") end
 end
 
@@ -241,16 +238,24 @@ local function step(j)
                 return true
             end
             j.reader = openReader(E.TELEMETRY .. "/" .. f.file)
-            if not j.reader then
+            -- 舊 index 可能指向已被新根重用的同名槽。不可把另一趟的內容貼在這個標題下。
+            local header = j.reader and j.reader:readLine() or ""
+            local slot, ts = string.match(header, '"t":"h","slot":(%d+),"ts":(%d+)')
+            local drive = tonumber(string.match(header, '"drive":(%d+)'))
+            local part = tonumber(string.match(header, '"part":(%d+)'))
+            if not slot or tonumber(slot) ~= tonumber(string.match(f.file, "%d+"))
+                    or (f.st and (tonumber(ts) ~= f.st or (drive and f.drive ~= drive) or (part and f.part ~= part))) then
+                closeHandle(j.reader)
+                j.reader = nil
                 put(j, { "== file " .. f.file .. " unreadable ==" }, 1)
                 return true
             end
-            n = 1
+            n, buf[2], size = 2, header, #header + 1
             buf[1] = "== file " .. f.file .. " drive=" .. tostring(f.drive) .. " part=" .. tostring(f.part)
                 .. " bytes=" .. tostring(f.bytes) .. " reason=" .. tostring(f.reason) .. " =="
         end
         while size < E.TICK_BYTES do
-            local line = j.reader:readLine()
+            local line = FS.line(j.reader:readLine())
             if line == nil then
                 closeHandle(j.reader)
                 j.reader = nil
@@ -266,7 +271,7 @@ local function step(j)
         return true
     end
     while size < E.TICK_BYTES do
-        local line = j.reader:readLine()
+        local line = FS.line(j.reader:readLine())
         if line == nil then
             closeHandle(j.reader)
             j.reader = nil
@@ -274,6 +279,7 @@ local function step(j)
             return true
         end
         j.read = j.read + 1
+        if j.read == 2 and line ~= j.mark then return false end
         j.last = line
         size = size + #line + 1
     end
@@ -298,11 +304,7 @@ function E.start(pn)
         notify(pn, false, "UI_MinidoracatAutoDrive_ExportDiagBusy")
         return false
     end
-    local writer = nil
-    if type(getFileWriter) == "function" then
-        local ok, w = pcall(getFileWriter, E.DIR .. "/" .. E.FILE, true, false)
-        if ok then writer = w end
-    end
+    local writer = try(FS.writer, E.DIR .. "/" .. E.FILE, false)
     if not writer then
         notify(pn, false, "UI_MinidoracatAutoDrive_ExportDiagFailed")
         return false
@@ -312,7 +314,9 @@ function E.start(pn)
     local hud = MDAD and MDAD.HUD
     local j = { pn = pn, writer = writer, files = files, fi = 0, written = 0, phase = "copy",
         telemetry = hud and try(hud.telemetryEnabled) == true }
-    local okEnv, lines = pcall(E.envLines, pn, try(getTimestampMs) or 0, files, indexLines)
+    local now = try(getTimestampMs) or 0
+    j.mark = "exportedTs: " .. tostring(now)
+    local okEnv, lines = pcall(E.envLines, pn, now, files, indexLines)
     if not okEnv or not pcall(put, j, lines, #lines) then
         closeHandle(writer)
         notify(pn, false, "UI_MinidoracatAutoDrive_ExportDiagFailed")

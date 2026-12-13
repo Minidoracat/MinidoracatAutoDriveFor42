@@ -1,6 +1,7 @@
 -- MDAD_UploadServer.lua — 伺服器端收診斷上傳（client/MDAD_Upload.lua 送）。
 --
--- 版面（getFileWriter 相對 <伺服器 Zomboid>/Lua/，LuaManager.java:1263-1264、6729-6761）：
+-- 伺服器快取（42.22 的 Lua/ 或 42.23 的 mod_storage/minidoracatautodrivefor42/）：
+--   MinidoracatAutoDrive/Uploads/storage-state.txt    搬移、清槽、整理與輪替未完成就停寫
 --   MinidoracatAutoDrive/Uploads/index.txt            全部片段一列一筆（追加；啟動時整理）
 --   MinidoracatAutoDrive/Uploads/<玩家名>/clip-NN.log  每人 32 槽，滿了先覆蓋優先級低、較舊的
 --   MinidoracatAutoDrive/Uploads/summary-N.log         行程摘要，8 檔 × 1MB 輪流（每列伺服器補 srv／u）
@@ -8,11 +9,12 @@
 -- 信任邊界：玩家身分只取 OnClientCommand actor（GameServer.java:2264）；資料夾、檔名、
 -- index 欄位都由伺服器產生或清理。客戶端只能寫進自己的資料夾。收到就寫、不在記憶體累積
 -- 內容（每位玩家只記一筆進行中的中繼資料）。
--- 沒有刪檔 API：清除＝寫空檔，資料夾保留。writeLog 不用：ZLogger 超過 10MB 以同名重開
+-- 清除＝寫空檔遮住舊根；刪私檔會復活舊片段。writeLog 不用：ZLogger 超過 10MB 以同名重開
 -- 等於清空（ZLogger.java:95-101）。
 if isClient() then return end
 
 require "MDAD"
+require "MDAD_Storage"
 
 local S = {}
 MDADUploadServer = S
@@ -42,6 +44,7 @@ local loaded = false
 local folders = {}      -- folder → { user = , slots = { [i] = clip } }
 local userFolder = {}   -- username → folder
 local total = 0         -- 現存片段字元數
+local readOnlyBytes = 0
 local rows = 0          -- index 列數（整理門檻）
 local live = 0
 local sumIdx, sumBytes = 1, 0
@@ -78,12 +81,88 @@ local function clipName(i)
     return "clip-" .. i .. ".log"
 end
 
+local FS = MDADStorage
+local STATE = ROOT .. "/storage-state.txt"
+local blocked, indexBytes = false, 0
+
+local function pause(reason)
+    if not blocked then print("[MinidoracatAutoDriveFor42] upload storage paused: " .. reason) end
+    blocked = true
+    return false
+end
+
 local function writeFile(path, text, append)
-    local w = getFileWriter(path, true, append == true)
-    if not w then return false end
+    local opened, w = pcall(FS.writer, path, append)
+    if not opened or not w then return false end
     local ok = pcall(function() w:write(text) end)
-    pcall(function() w:close() end)
-    return ok
+    local closed = pcall(function() w:close() end)
+    return ok and closed
+end
+
+local function readFile(path, check)
+    local opened, r = pcall(FS.reader, path)
+    if not opened or not r then return false end
+    local ok, result = pcall(check, r)
+    local closed = pcall(function() r:close() end)
+    return ok and closed and result
+end
+
+-- BufferedReader.skip 與 Kahlua # 都數 UTF-16 單位。readLine 分不出最後的換行有沒有落盤。
+local function lengthIs(path, size, newline)
+    return readFile(path, function(r)
+        local skip = newline and size - 1 or size
+        return r:skip(skip) == skip and (not newline or r:read() == 10) and r:read() == -1
+    end)
+end
+
+-- PrintWriter 會吞錯。整寫比對每列；追加只比較本次尾段及總長，不能只看最後一列（可能是重送）。
+local function writeRows(path, text, offset)
+    if not writeFile(path, text, offset ~= nil) or not FS.exists(path, false) then return false end
+    return readFile(path, function(r)
+        if offset then
+            -- 追加只有一列。只暫存這列，核對 LF 和內容不必重讀整份歷史。
+            if r:skip(offset) ~= offset then return false end
+            r:mark(#text + 1)
+            if r:skip(#text - 1) ~= #text - 1 or r:read() ~= 10 or r:read() ~= -1 then return false end
+            r:reset()
+            return r:readLine() == string.sub(text, 1, -2)
+        end
+        local pos = 1
+        while pos <= #text do
+            local stop = string.find(text, "\n", pos, true)
+            if r:readLine() ~= string.sub(text, pos, stop - 1) then return false end
+            pos = stop + 1
+        end
+        return r:read() == -1
+    end) and (offset ~= nil or lengthIs(path, #text, true))
+end
+
+-- 只有舊根可讀時不能直接 append。雙根無已核實的切換紀錄也不可猜哪份完整。
+local function source(path, ready)
+    local here = FS.exists(path, false)
+    if here == nil then return nil end
+    if getModStorage ~= nil then
+        local old = FS.exists(path, true)
+        if old == nil or (here and old and not ready) then return nil end
+        if not here and old then return "legacy" end
+    end
+    return here and "current" or "missing"
+end
+
+local function summaryPath(i)
+    return ROOT .. "/summary-" .. i .. ".log"
+end
+
+-- ModStorage.validName 逐段檢查，資料夾也受副檔名限制。
+local forbidden = { exe=true, com=true, bat=true, cmd=true, msi=true, scr=true, pif=true, lnk=true,
+    reg=true, dll=true, ps1=true, vbs=true, vbe=true, js=true, jse=true, wsf=true, wsh=true,
+    jar=true, sh=true, command=true, app=true, dylib=true, so=true }
+local function reserved(folder)
+    local ext = string.match(folder, "%.([^.]+)$")
+    local stem = string.upper(string.match(folder, "^[^.]*"))
+    return (ext and forbidden[string.lower(ext)]) or string.find(folder, "[%.%s]$")
+        or stem == "CON" or stem == "NUL" or stem == "AUX" or stem == "PRN"
+        or string.match(stem, "^COM[1-9]$") or string.match(stem, "^LPT[1-9]$")
 end
 
 local function jstr(s)
@@ -101,8 +180,9 @@ local function folderFor(user)
     base = string.gsub(base, "%.%.+", "_")
     base = string.gsub(base, "^[%.%s]+", "_")
     base = string.gsub(base, "[%.%s]+$", "_")
-    if #base > 48 then base = string.sub(base, 1, 48) end
+    if #base > 48 then base = string.gsub(string.sub(base, 1, 48), "[%.%s]+$", "_") end
     if base == "" then base = "player" end
+    if reserved(base) then base = "_" .. string.gsub(base, "%.", "_") end
     f = base
     local n = 2
     while folders[f] and folders[f].user ~= user do
@@ -152,15 +232,22 @@ local function compact()
     end
     m = m + 1
     out[m] = "S\t" .. sumIdx
-    writeFile(INDEX, table.concat(out, "\n", 1, m) .. "\n", false)
-    rows = m
-    live = n
+    local text = table.concat(out, "\n", 1, m) .. "\n"
+    if not writeRows(INDEX, text, nil) then return pause("index-compact") end
+    rows, live, indexBytes = m, n, #text
+    return true
+end
+
+-- 直到完整回讀才標 ready；中斷後停寫留證，取回端也拒收未完成的批次。
+local function transition(state)
+    return writeRows(STATE, state .. "\n", nil) or pause("state-" .. state)
 end
 
 local function appendRow(line)
-    writeFile(INDEX, line .. "\n", true)
-    rows = rows + 1
-    if rows > live * 2 + 200 then compact() end
+    local text = line .. "\n"
+    if not writeRows(INDEX, text, indexBytes) then return pause("index-append") end
+    rows, indexBytes = rows + 1, indexBytes + #text
+    return true
 end
 
 local function split(line)
@@ -176,66 +263,121 @@ local function split(line)
     return t, n
 end
 
-local function load()
-    if loaded then return end
-    loaded = true
-    local r = getFileReader(INDEX, false)
-    if r then
-        while true do
-            local line = r:readLine()
-            if line == nil then break end
-            local t, n = split(line)
-            if t[1] == "C" and n >= 15 then
-                local slot = tonumber(t[5])
-                local folder = t[4]
-                if isInt(slot, 1, SLOTS) and folder ~= "" then
-                    local fo = folders[folder]
-                    if not fo then fo = { user = t[14], slots = {} }; folders[folder] = fo end
-                    local old = fo.slots[slot]
-                    if old then total = total - old.bytes end
-                    local c = { id = t[2], ts = tonumber(t[3]) or 0, folder = folder, slot = slot,
-                        bytes = tonumber(t[6]) or 0, kind = t[7], pri = tonumber(t[8]) or 9,
-                        trig = tonumber(t[9]), rev = t[10], veh = t[11], x = tonumber(t[12]),
-                        y = tonumber(t[13]), user = t[14], drive = tonumber(t[15]) }
-                    fo.slots[slot] = c
-                    total = total + c.bytes
-                    if t[14] ~= "" then userFolder[t[14]] = folder end
-                end
-            elseif t[1] == "X" and n >= 3 then
-                local fo = folders[t[2]]
-                local slot = tonumber(t[3])
-                if fo and slot and fo.slots[slot] then
-                    total = total - fo.slots[slot].bytes
-                    fo.slots[slot] = nil
-                end
-            elseif t[1] == "S" and n >= 2 then
-                local idx = tonumber(t[2])
-                if isInt(idx, 1, SUM_FILES) then sumIdx = idx end
+local function replay(r)
+    local hasSlot = false
+    while true do
+        local line = FS.line(r:readLine())
+        if line == nil then break end
+        rows, indexBytes = rows + 1, indexBytes + #line + 1
+        local t, n = split(line)
+        if rows == 1 then
+            if line ~= HEADER then return false end
+        elseif t[1] == "C" and n == 15 then
+            local slot, folder, bytes, pri = tonumber(t[5]), t[4], tonumber(t[6]), tonumber(t[8])
+            if not isInt(slot, 1, SLOTS) or not isInt(bytes, 1, CLIP_MAX) or not isInt(pri, 1, 9)
+                    or not finite(tonumber(t[3])) or folder == ""
+                    or string.find(folder, '[%z\1-\31/\\:%*%?"<>|]') or string.find(folder, "..", 1, true)
+                    or string.find(folder, "^[%.%s]") then return false end
+            local fo = folders[folder]
+            if not fo then
+                -- Linux 舊檔可能取了新版不允許的名字。保留索引與用量，不再選它寫入或清槽。
+                fo = { user = t[14], slots = {}, readOnly = reserved(folder) }
+                folders[folder] = fo
             end
+            local old = fo.slots[slot]
+            if old then total = total - old.bytes else live = live + 1 end
+            fo.slots[slot] = { id = t[2], ts = tonumber(t[3]), folder = folder, slot = slot,
+                bytes = bytes, kind = t[7], pri = pri, trig = tonumber(t[9]), rev = t[10], veh = t[11],
+                x = tonumber(t[12]), y = tonumber(t[13]), user = t[14], drive = tonumber(t[15]) }
+            total = total + bytes
+            if not fo.readOnly and t[14] ~= "" then userFolder[t[14]] = folder end
+        elseif t[1] == "X" and n == 3 then
+            local fo, slot = folders[t[2]], tonumber(t[3])
+            if not isInt(slot, 1, SLOTS) then return false end
+            if fo and fo.slots[slot] then
+                total, live = total - fo.slots[slot].bytes, live - 1
+                fo.slots[slot] = nil
+            end
+        elseif t[1] == "S" and n == 2 and isInt(tonumber(t[2]), 1, SUM_FILES) then
+            sumIdx, hasSlot = tonumber(t[2]), true
+        else
+            return false
         end
-        pcall(function() r:close() end)
     end
-    -- 目前摘要檔已寫多少（最多 1MB，只在啟動讀一次）
-    local sr = getFileReader(ROOT .. "/summary-" .. sumIdx .. ".log", false)
-    if sr then
-        while true do
-            local line = sr:readLine()
-            if line == nil then break end
-            sumBytes = sumBytes + #line + 1
+    return hasSlot and r:read() == -1
+end
+
+local function load()
+    local marker = FS.exists(STATE, false)
+    -- 42.22 的 pending 也必須擋下；但舊根的 ready 不能證明私根搬完了。
+    local state = marker
+    if marker == false and getModStorage ~= nil then state = FS.exists(STATE, true) end
+    if state == nil or (state and not (readFile(STATE, function(r) return r:readLine() == "ready" end)
+            and lengthIs(STATE, 6, true))) then return pause("incomplete-transition") end
+    local idx = source(INDEX, marker)
+    if not idx then return pause("index-source") end
+    if marker and idx ~= "current" then return pause("index-not-current") end
+    if state and not marker and idx ~= "legacy" then return pause("index-legacy-missing") end
+    if idx ~= "missing" and not (readFile(INDEX, replay) and lengthIs(INDEX, indexBytes, true)) then
+        return pause("index-invalid")
+    end
+    -- ready 不能替未驗證的其他槽背書，下一次輪替就可能覆寫它。
+    local src
+    for i = 1, SUM_FILES do
+        local root = source(summaryPath(i), marker)
+        if not root then return pause("summary-source") end
+        if idx == "missing" and root ~= "missing" then return pause("index-missing") end
+        if i == sumIdx then src = root end
+    end
+    if marker and src == "legacy" then return pause("summary-legacy-only") end
+    if sumIdx ~= 1 and src == "missing" then return pause("summary-missing") end
+    local path = summaryPath(sumIdx)
+    local history = src == "legacy" and {} or nil
+    if src ~= "missing" then
+        local valid = readFile(path, function(r)
+            while true do
+                local line = FS.line(r:readLine())
+                if not line then break end
+                sumBytes = sumBytes + #line + 1
+                if sumBytes > SUM_FILE_MAX or not string.match(line, '^%{"srv":%d+,"u":"')
+                        or not string.find(line, '","t":"sum"', 1, true) or string.sub(line, -1) ~= "}" then return false end
+                if history then history[#history + 1] = line end
+            end
+            return sumBytes > 0 and r:read() == -1
+        end)
+        if not valid or not lengthIs(path, sumBytes, true) then return pause("summary-invalid") end
+    end
+    local rewrite = idx ~= "current" or rows > live + 2
+    if rewrite or history or not marker then
+        if not transition("pending") then return false end
+        if history and not writeRows(path, table.concat(history, "\n") .. "\n", nil) then return pause("summary-migrate") end
+        if rewrite and not compact() then return false end
+        if not transition("ready") then return false end
+    end
+    -- 重播完才加總，舊索引中同一槽可能有多次替換或清除。
+    readOnlyBytes = 0
+    for _, fo in pairs(folders) do
+        if fo.readOnly then
+            for _, c in pairs(fo.slots) do readOnlyBytes = readOnlyBytes + c.bytes end
         end
-        pcall(function() sr:close() end)
     end
-    compact()
+    if readOnlyBytes > 0 then
+        print("[MinidoracatAutoDriveFor42] upload storage: read-only clip bytes=" .. readOnlyBytes)
+    end
+    loaded = true
+    return true
 end
 
 local function clearSlot(fo, folder, slot)
     local c = fo.slots[slot]
-    if not c then return end
-    writeFile(ROOT .. "/" .. folder .. "/" .. clipName(slot), "", false)
+    local path = ROOT .. "/" .. folder .. "/" .. clipName(slot)
+    if not transition("pending") then return false end
+    if not writeFile(path, "", false) or not lengthIs(path, 0, false) then return pause("clip-clear") end
+    if not appendRow("X\t" .. folder .. "\t" .. slot) or not transition("ready") then return false end
     total = total - c.bytes
     fo.slots[slot] = nil
     live = live - 1
-    appendRow("X\t" .. folder .. "\t" .. slot)
+    return true
 end
 
 -- 全伺服器最舊的片段（總量上限用）。
@@ -243,15 +385,14 @@ local function evictOldest(skipFolder, skipSlot)
     local vf, vs, vc = nil, nil, nil
     for folder, fo in pairs(folders) do
         for slot, c in pairs(fo.slots) do
-            if not (folder == skipFolder and slot == skipSlot)
+            if not fo.readOnly and not (folder == skipFolder and slot == skipSlot)
                     and (not vc or c.ts < vc.ts) then
                 vf, vs, vc = folder, slot, c
             end
         end
     end
     if not vc then return false end
-    clearSlot(folders[vf], vf, vs)
-    return true
+    return clearSlot(folders[vf], vf, vs)
 end
 
 -- 選槽：空槽優先；滿了先覆蓋 rev 與這段不同的片段（1008：舊版的 pri 1–2 片段永久佔槽，正式服槽滿的玩家約八成是
@@ -299,18 +440,20 @@ local function budgetOk(user, t, len)
 end
 
 local function writeSummary(user, data, t)
-    if string.sub(data, 1, 1) ~= "{" then return end
+    if string.sub(data, 1, 10) ~= '{"t":"sum"' or string.sub(data, -1) ~= "}" then return false end
     data = string.gsub(data, "[\r\n]", " ")
-    local line = '{"srv":' .. tostring(t) .. ',"u":' .. jstr(user) .. ',' .. string.sub(data, 2)
-    if sumBytes + #line + 1 > SUM_FILE_MAX then
-        sumIdx = sumIdx % SUM_FILES + 1
-        sumBytes = 0
-        writeFile(ROOT .. "/summary-" .. sumIdx .. ".log", "", false)
-        appendRow("S\t" .. sumIdx)
+    local text = '{"srv":' .. tostring(t) .. ',"u":' .. jstr(user) .. ',' .. string.sub(data, 2) .. "\n"
+    if sumBytes + #text > SUM_FILE_MAX then
+        local slot = sumIdx % SUM_FILES + 1
+        if not transition("pending") then return false end
+        if not writeRows(summaryPath(slot), text, nil) then return pause("summary-rotate") end
+        if not appendRow("S\t" .. slot) or not transition("ready") then return false end
+        sumIdx, sumBytes = slot, 0
+    elseif not writeRows(summaryPath(sumIdx), text, sumBytes) then
+        return pause("summary-append")
     end
-    if writeFile(ROOT .. "/summary-" .. sumIdx .. ".log", line .. "\n", true) then
-        sumBytes = sumBytes + #line + 1
-    end
+    sumBytes = sumBytes + #text
+    return true
 end
 
 local function beginClip(user, args, t)
@@ -326,11 +469,11 @@ local function beginClip(user, args, t)
     -- 低優先片段會把剛收下的重要片段擠掉。別版的片段照舊先被覆蓋；不收的不扣每小時額度。
     local old = fo.slots[slot]
     if old and old.pri < args.pri and (rev == "" or old.rev == rev) then return nil end
-    if not budgetOk(user, t, len) then return nil end
-    if old then clearSlot(fo, folder, slot) end
     local cap = capBytes()
+    if readOnlyBytes + len > cap or not budgetOk(user, t, len) then return nil end
+    if old and not clearSlot(fo, folder, slot) then return nil end
     while total + len > cap do
-        if not evictOldest(folder, slot) then break end
+        if not evictOldest(folder, slot) then return nil end
     end
     local p = {
         id = args.id, n = args.n, len = len, q = 0, got = 0, folder = folder, slot = slot,
@@ -356,12 +499,12 @@ function S.receive(player, args)
     end
     local user = player:getUsername()
     if type(user) ~= "string" or user == "" then return false end
-    load()
+    if blocked or (not loaded and not load()) then return false end
+    if rows > live * 2 + 200 and not (transition("pending") and compact() and transition("ready")) then return false end
     local t = now()
     if args.k == "sum" then
         if args.n ~= 1 or not budgetOk(user, t, #data) then return false end
-        writeSummary(user, data, t)
-        return true
+        return writeSummary(user, data, t)
     end
     if args.k ~= "clip" then return false end
     local p = inprog[user]
@@ -385,16 +528,17 @@ function S.receive(player, args)
     p.q, p.got, p.at = args.q, p.got + #data, t
     if p.q < p.n then return true end
     inprog[user] = nil
+    if p.got ~= p.len or not lengthIs(p.path, p.len, false) then return false end
     local fo = folders[p.folder]
     -- 多塊期間同一槽可能被總量上限清掉（別人的大片段），此時仍以完成的內容記回。
     local c = { id = p.folder .. "/" .. clipName(p.slot) .. "@" .. tostring(t), ts = t,
         folder = p.folder, slot = p.slot, bytes = p.got, kind = p.kind, pri = p.pri,
         trig = p.trig, rev = p.rev, veh = p.veh, x = p.x, y = p.y,
         user = cell(user, 64), drive = p.drive }
+    if not appendRow(indexRow(c)) then return false end
     if fo.slots[p.slot] then total = total - fo.slots[p.slot].bytes else live = live + 1 end
     fo.slots[p.slot] = c
     total = total + c.bytes
-    appendRow(indexRow(c))
     return true
 end
 
@@ -402,6 +546,7 @@ end
 function S._reset()
     loaded, folders, userFolder, total, rows, live = false, {}, {}, 0, 0, 0
     sumIdx, sumBytes, inprog, budget = 1, 0, {}, {}
+    blocked, indexBytes = false, 0
 end
 
 function S._stats()

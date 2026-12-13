@@ -1,7 +1,8 @@
 """telemetry 復盤工具：本機 session、E2E 收集目錄、上傳片段共用。
 
 來源參數（可給多個；同一趟的多個 part 依 header 的 drive／part 自動串成一趟，給的順序不拘）：
-    012 / 12                       本機 %USERPROFILE%\\Zomboid\\Lua\\MinidoracatAutoDrive\\Telemetry\\session-012.log
+    012 / 12                       本機 session-012.log，逐檔先找 42.23 私有目錄，再找 42.22 舊檔
+    使用自訂快取時設 MDAD_CACHEDIR 為該玩家的 Zomboid 目錄；要查被遮住的舊槽請直接給完整檔名。
     <檔案路徑>                      session-NNN.log 或上傳片段 clip-NN.log（片段各自獨立，不跨檔合併）
     <目錄>                          E2E 收集目錄（讀其下 Telemetry/）、Telemetry 目錄或 Uploads 的玩家資料夾
 
@@ -29,10 +30,12 @@ import json
 import math
 import os
 import re
+import stat
 import statistics as S
 import sys
 
-TDIR = os.path.expandvars(r"%USERPROFILE%\Zomboid\Lua\MinidoracatAutoDrive\Telemetry")
+CACHE = os.environ.get("MDAD_CACHEDIR") or os.path.expanduser("~/Zomboid")
+PRIVATE = os.path.join("mod_storage", "minidoracatautodrivefor42")
 
 
 # ---------- 載入 ----------
@@ -53,6 +56,9 @@ def load_file(path):
         except ValueError:
             cut = True
             continue
+        if not isinstance(o, dict):
+            cut = True
+            continue
         t = o.get("t")
         if t == "clip":
             clip = o
@@ -66,7 +72,7 @@ def load_file(path):
     return clip, hdr or {}, recs
 
 
-def resolve(arg):
+def resolve(arg, cache=CACHE):
     if os.path.isfile(arg):
         return [arg]
     if os.path.isdir(arg):
@@ -78,8 +84,16 @@ def resolve(arg):
             sys.exit(f"{arg}：目錄裡沒有 session-*.log／clip-*.log")
         return files
     if arg.isdigit():
-        p = os.path.join(TDIR, "session-%03d.log" % int(arg))
-        if os.path.isfile(p):
+        for root in (PRIVATE, "Lua"):
+            p = os.path.join(cache, root, "MinidoracatAutoDrive", "Telemetry", "session-%03d.log" % int(arg))
+            try:
+                info = os.stat(p)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                sys.exit(f"無法確認紀錄位置：{exc}")
+            if not stat.S_ISREG(info.st_mode) or not info.st_size:
+                sys.exit(f"紀錄不是一般檔案或內容為空：{p}")
             return [p]
     sys.exit(f"找不到來源：{arg}")
 
@@ -90,6 +104,8 @@ def drives(args):
     for a in args:
         for p in resolve(a):
             clip, hdr, recs = load_file(p)
+            if a.isdigit() and not hdr:
+                sys.exit(f"紀錄缺少有效檔頭：{p}")
             key = ("clip", p) if clip else ("drive", hdr.get("drive") or hdr.get("ts") or p)
             groups.setdefault(key, []).append((hdr.get("part") or 1, p, clip, hdr, recs))
     out = []
@@ -427,6 +443,21 @@ def self_test():
 
         def s(ms, **kw):
             return dict(t="s", ts=T + ms, x=1, y=2, h=0, spd=10, **kw)
+
+        rel = os.path.join("MinidoracatAutoDrive", "Telemetry", "session-012.log")
+        for root in ("Lua", PRIVATE):
+            os.makedirs(os.path.dirname(os.path.join(d, root, rel)))
+        old = put(os.path.join("Lua", rel), [dict(t="h", rev="old")])
+        check(resolve("12", d) == [old], "私有目錄已存在，目標槽仍在舊根")
+        cur = put(os.path.join(PRIVATE, rel), [dict(t="h", rev="new")])
+        check(resolve("012", d) == [cur] and resolve(old, d) == [old], "同名私有檔優先；完整路徑仍能查舊檔")
+        put(cur, [])
+        try:
+            resolve("12", d)
+        except SystemExit as exc:
+            check(cur in str(exc), "零長私有檔報錯而非復活舊槽")
+        else:
+            check(False, "零長私有檔未報錯")
 
         p1 = put("session-001.log", [
             dict(t="h", ts=T, drive=T, part=1, rev="t1"),

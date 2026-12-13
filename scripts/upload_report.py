@@ -4,10 +4,14 @@
     python scripts/upload_report.py --self-test
 
 <pull 目錄>＝pull_uploads.py 的落地目錄（<玩家>/clip-NN.log、summary-*.log）；窗口＝片段 trig ≥ since。
+42.23 升級後要用同一次逐檔核對成功的批次：新根優先，私有目錄缺的檔案仍可能在舊根。
+先跑 python scripts/upload_index.py new <pull 目錄> --since <sinceEpoch秒>；MISSING 要先補拉。
+出現 pull.incomplete 時請重新取回，不要手動刪掉旗標或沿用舊的 pull.json。
+--with 只補較早批次，不能把兩個遊戲目錄當作兩批輸入，否則會算到已被清空的片段。
 --current＝駕駛行為與 HEAD 相同的 rev（C／D／K 與 B 的可用性只看這些）。玩家名一律輸出匿名代號（P##，沿用 pull 目錄的
 anon-users.tsv、新玩家接續編號；新的一批還沒有這個檔時沿用同層最新一批的表，代碼才跟前次報告與 open-issues 一致）；每次執行重寫
 <pull 目錄>/anon-users.tsv（代碼<TAB>玩家名，摘要＋片段全部玩家）與
-clips-anon.tsv（anon path overview，目錄內全部片段），寫完重讀、有人沒代碼或片段沒列到就中止。兩檔含真名，只留本機。
+clips-anon.tsv（anon path overview，本機仍在索引中的片段；無索引的舊批次列全部），寫完重讀、有人沒代碼或片段沒列到就中止。兩檔含真名，只留本機。
 --picks 寫 TSV（category time anon rev kind veh path note）列出 C–E、G–J 背後的片段，path 含真實資料夾名，只留本機。
 --with（可重複）＝較早的 pull 目錄：A 節併入它們的摘要（8 檔輪寫，舊 build 的趟會被輪掉；同 (u, drive) 以本批為準）與全部片段。
   A 摘要：(u, drive) 去重、依 build 分組：趟數／玩家／km、impact／impZ／contact 每千 km＋Poisson 95%、
@@ -97,12 +101,13 @@ NEW_CELLS = (("Dirkerdam", 7, 12, ((5, 40),)), ("Dirkerdam", 13, 17, ((5, 8), (1
 
 class Anon:
     """玩家 → P##。給 root 時沿用 <root>/anon-users.tsv（每列「代碼<TAB>玩家名」），沒列到的從最大號往後編；
-    片段資料夾名先經 index.txt 換回玩家名（伺服器把路徑危險字元換成 _），同一人摘要與片段同碼。"""
+    輸入是玩家名，不再當成資料夾名查一次，兩者可能剛好撞名。"""
 
     def __init__(self, root=None):
-        self.ids, self.alias, self.n = {}, {}, 0
+        self.ids, self.n = {}, 0
         if not root:
             return
+        UI.require_complete(root)
         p = os.path.join(root, ANON_USERS)
         if not os.path.exists(p):   # 新的一批：沿用同層最新一批的表（2026-10-20 新批從 P01 重編，open-issues 的 P## 全對不上）
             prev = glob.glob(os.path.join(os.path.dirname(os.path.abspath(root)), "*", ANON_USERS))
@@ -114,11 +119,8 @@ class Anon:
                     if u:
                         self.ids[u] = code
                         self.n = max(self.n, int(code[1:]))
-        if os.path.exists(os.path.join(root, "index.txt")):
-            self.alias = {t[3]: t[13] for t in UI.rows(root) if t[0] == "C" and len(t) > 13}
 
     def __call__(self, u):
-        u = self.alias.get(u, u)
         if u not in self.ids:
             self.n += 1
             self.ids[u] = f"P{self.n:02d}"
@@ -382,27 +384,51 @@ def seg_flag(e, pt):
 # ---------- 載入 ----------
 
 def load_summaries(root):
+    UI.require_complete(root)
     S = {}
     for f in sorted(glob.glob(os.path.join(root, "summary-*.log"))):
-        for ln in open(f, encoding="utf-8", errors="replace"):
-            if not ln.startswith("{"):
-                continue
-            try:
-                o = json.loads(ln)
-            except ValueError:
-                continue
-            if o.get("t") == "sum":
+        with open(f, encoding="utf-8") as fh:
+            for n, ln in enumerate(fh, 1):
+                try:
+                    o = json.loads(ln)
+                except ValueError:
+                    sys.exit(f"{f}:{n}：摘要損毀或不完整，請先核對原檔")
+                if not isinstance(o, dict) or o.get("t") != "sum" or not ln.endswith("\n"):
+                    sys.exit(f"{f}:{n}：不是完整的摘要列，請先核對原檔")
                 S[(o.get("u"), o.get("drive"))] = o
     return S
 
 
+def clip_files(root):
+    """各批次用自己的有效槽歸戶。只讀實際找到的本機路徑，不用索引指定檔案。"""
+    files = sorted(glob.glob(os.path.join(root, "*", "clip-*.log")))
+    if not os.path.exists(os.path.join(root, "index.txt")):
+        return {f: os.path.basename(os.path.dirname(f)) for f in files}
+    live = {UI.clip_path(root, c): c for c in UI.live_clips(root)}
+    owners = {}
+    for f in files:
+        c = live.get(f)
+        if c is None:
+            continue
+        why = UI.local_state(root, c)
+        if why:
+            sys.exit(f"{root}：片段與索引不符（{why}），請重新取回")
+        owners[f] = c["user"] or c["folder"]
+    return owners
+
+
 def load_clips(root, since_ms=None):
     """since_ms 省略＝pull.json 的 since（pull_uploads 寫的窗口）。"""
+    UI.require_complete(root)
     if since_ms is None:
         with open(os.path.join(root, "pull.json"), encoding="utf-8") as fh:
             since_ms = json.load(fh)["since"] * 1000
+    return read_clips(root, clip_files(root), since_ms)
+
+
+def read_clips(root, files, since_ms):
     C = []
-    for f in sorted(glob.glob(os.path.join(root, "*", "clip-*.log"))):
+    for f, user in files.items():
         clip, hdr, recs = AT.load_file(f)
         if not clip or (clip.get("trig") or 0) < since_ms:
             continue
@@ -411,7 +437,7 @@ def load_clips(root, since_ms=None):
         prof = hdr.get("profile") or {}
         # trig＝事故時間：片段被更重要的事故升級過（首行 trig2，1110d）時 kind／at 是升級那次的，各節的事故窗口跟著它算；
         # 窗口過濾（上面）仍看片段開始的 trig
-        C.append(dict(f=os.path.relpath(f, root).replace(os.sep, "/"), u=os.path.basename(os.path.dirname(f)),
+        C.append(dict(f=os.path.relpath(f, root).replace(os.sep, "/"), u=user, start=clip.get("trig") or 0,
                       kind=clip.get("kind"), trig=clip.get("trig2") or clip.get("trig"), drive=clip.get("drive"),
                       at=clip.get("at") or {},
                       rev=hdr.get("rev"), build=hdr.get("build"), veh=str(prof.get("scriptName"))[5:], prof=prof,
@@ -1082,12 +1108,10 @@ def sec_m(E, C, A, S=None):
     return out
 
 
-def write_anon(root, S, A):
+def write_anon(root, S, A, files):
     """摘要與片段裡的玩家全部編碼，寫 anon-users.tsv 與 clips-anon.tsv（path 一律 / 分隔）；寫完用 Anon(root) 重讀，
     有玩家沒代碼或片段沒列到就中止（2026-10-17 舊表漏 2 人、clips-anon 缺 11 段，各復盤代理自補 X##／Px1／P?? 對不起來）。"""
-    files = sorted(glob.glob(os.path.join(root, "*", "clip-*.log")))
-    folders = [os.path.basename(os.path.dirname(f)) for f in files]
-    rows = [(A(u), f.replace("\\", "/"), AT.clip_row(f) or "") for u, f in zip(folders, files)]
+    rows = [(A(u), f.replace("\\", "/"), AT.clip_row(f) or "") for f, u in files.items()]
     users = sorted({u for u, _ in S if u is not None})
     for u in users:
         A(u)
@@ -1096,13 +1120,14 @@ def write_anon(root, S, A):
     with open(os.path.join(root, CLIPS_ANON), "w", encoding="utf-8", newline="") as fh:
         fh.write("anon\tpath\toverview\n" + "".join("\t".join(r) + "\n" for r in rows))
     back = Anon(root)
-    miss = {back.alias.get(u, u) for u in folders + users} - set(back.ids)
+    owners = set(files.values())
+    miss = (owners | set(users)) - back.ids.keys()
     with open(os.path.join(root, CLIPS_ANON), encoding="utf-8") as fh:
         listed = {ln.split("\t")[1] for ln in list(fh)[1:]}
     lost = [f for f in files if f.replace("\\", "/") not in listed]
     if miss or lost:
         raise SystemExit(f"匿名對照不完整（{root}）：{len(miss)} 位玩家沒代碼、{len(lost)} 段片段沒列進 {CLIPS_ANON}")
-    print(f"匿名對照：{ANON_USERS} {len(back.ids)} 人（片段 {len(set(folders))} 人＋摘要 {len(users)} 人全有代碼）、"
+    print(f"匿名對照：{ANON_USERS} {len(back.ids)} 人（片段 {len(owners)} 人＋摘要 {len(users)} 人全有代碼）、"
           f"{CLIPS_ANON} {len(files)} 段 → {root}（含真名，只留本機）\n")
 
 
@@ -1119,15 +1144,17 @@ def report(root, since_s, cur, picks_path=None, withs=()):
     S = {}
     for d in (*withs, root):                          # 摘要 8 檔輪寫、舊 build 的趟會被輪掉：先載較早的批，同 (u, drive) 以本批為準
         S.update(load_summaries(d))
-    write_anon(root, S, A)
-    C = load_clips(root, since)
-    # 下車煞車判定要查同趟摘要：片段資料夾名是伺服器清理過的玩家名，和摘要 u 不一定相同，另以 drive 唯一時備查
+    files = clip_files(root)
+    write_anon(root, S, A, files)
+    current = read_clips(root, files, 0)
+    C = [r for r in current if r["start"] >= since]
+    # 沒有索引的歷史批次只知道資料夾名；下車煞車另以 drive 唯一時備查。
     Sd = dict(S)
     byd = collections.Counter(d for _, d in S)
     for (u, d), o in S.items():
         if byd[d] == 1:
             Sd[("*", d)] = o
-    Eall = dedupe([r for d in (*withs, root) for r in load_clips(d, 0)])   # A 不限窗口：各 build 有片段的撞擊都扣小動物
+    Eall = dedupe(r for d in (*withs, root) for r in (current if d == root else load_clips(d, 0)))
     real, _, soft = real_impacts(Eall, Sd)
     cover = collections.Counter(rec["build"] for _, rec in real + soft)   # 摘要算進 impact、片段裡找得到的
     a = sec_a(S, small_impacts(Eall, Sd), cur, cover)  # 不限 rev：摘要也是全部 build
@@ -1184,6 +1211,22 @@ def self_test():
         put("summary-1.log", old + new[:10])
         put("summary-2.log", new)                                   # new[:10] 在兩份輪寫摘要都有：去重
         put("summary-3.log", [sm("u1", T + 200, "b-3")])             # <20 趟的 build 不列
+        put("summary-4.log", [new[0]])
+        check(len(load_summaries(d)) == 41, "輪替和重送：同玩家同一趟只算一次")
+        put("pull.json", [{"since": 0}])
+        check(len(load_summaries(d)) == 41, "舊批次沒有 complete 欄位也能讀")
+        for name, text in (("pull.incomplete", ""), ("summary-4.log", '{"t":"sum","drive":'),
+                           ("summary-4.log", json.dumps(new[0])), ("pull.json", '{"complete":false}')):
+            path = os.path.join(d, name)
+            with open(path, "w", encoding="utf-8", newline="") as fh:
+                fh.write(text)
+            try:
+                report(d, 0, {"2"})
+            except SystemExit as exc:
+                check("請" in str(exc), f"{name}：拒絕未完成或損毀的批次")
+            else:
+                check(False, f"{name}：未完成的批次不應產生報告")
+            os.remove(path)
 
         def clip(u, slot, kind, trig, rows, evs, rev="2", drive=T):
             put(f"{u}/clip-{slot:02d}.log", [dict(t="clip", kind=kind, trig=trig, drive=drive, at={"fbw": "blocked", "spd": 14}),
@@ -1191,6 +1234,21 @@ def self_test():
                                             dict(t="e", ts=trig - 30000, n="route", src=[1])]
                  + [dict(t="s", ts=trig - 100 * k, ctl="TRACK", x=0, y=0, **r) for k, r in rows]
                  + [dict(t="e", **e) for e in evs])
+
+        batch = os.path.join(d, "_mapped")
+        put("_mapped/summary-1.log", [sm("p.sh", T, "b-2"), sm("_p_sh", T + 1, "b-2")])
+        with open(os.path.join(batch, "index.txt"), "w", encoding="utf-8", newline="") as fh:
+            for folder in ("p.sh", "_p_sh", "gone"):
+                clip("_mapped/" + folder, 1, "brake", T + 59000, [], [])
+                size = os.path.getsize(os.path.join(batch, folder, "clip-01.log"))
+                fh.write(f"C\t{folder}/clip-01.log@1\t1\t{folder}\t1\t{size}\tbrake\t1\t{T+59000}\t2\tCar\t\t\tp.sh\t{T}\n")
+            fh.write("X\tgone\t1\nS\t1\n")
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            mapped = report(batch, 0, {"2"})
+        check("窗口片段 2 段，玩家 1" in captured.getvalue() and len(mapped["H"]) == 2
+              and all(end == 1000 for _, _, end in mapped["H"]), "舊新兩夾按有效槽歸戶，已清槽不復活，判堵對得上摘要")
+        check(set(Anon(batch).ids) == {"p.sh", "_p_sh"}, "真名剛好是另一人的資料夾名，仍各有獨立代碼")
 
         base = [(k, {}) for k in range(40, 0, -1)]
         clip("pa", 1, "impact", T + 50000, base + [(0, {"nb": {"z": [1.0, 1.0, 0.5]}})],
@@ -1408,6 +1466,15 @@ def self_test():
         dold = os.path.join(d, "_old")                                 # 較早的一批：只有摘要（同 (u, drive) 的那趟以本批為準）
         put("_old/summary-1.log", [sm("o%d" % i, T - 10 ** 6 + i, "b-0", impact=0) for i in range(20)]
             + [sm("u0", T + 100, "b-2", impact=5)])
+        put("_old/pull.json", [{"complete": True}])
+        put("_old/pull.incomplete", [])
+        try:
+            report(d, T / 1000, {"2"}, None, [dold])
+        except SystemExit as exc:
+            check("取回未完成" in str(exc), "--with 取回中時即使有舊成功紀錄也拒絕產生報告")
+        else:
+            check(False, "--with 採用未完成批次")
+        os.remove(os.path.join(dold, "pull.incomplete"))
         with contextlib.redirect_stdout(io.StringIO()):
             a2 = report(d, T / 1000, {"2"}, None, [dold])["A"]
         check(a2.get("b-0", {}).get("trips") == 20 and a2["b-2"]["impact"] == 2,

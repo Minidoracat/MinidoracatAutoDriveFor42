@@ -37,6 +37,7 @@ function isServer() return false end
 function getText(k) return k end
 function getMyDocumentFolder() return "C:/Zomboid" end
 function getFileSeparator() return "/" end
+function fileExists(path) return files[path:sub(#"C:/Zomboid/Lua/" + 1)] ~= nil end
 
 -- 引擎只允許這幾種副檔名（LuaManager.java:1034、6729-6765），其餘回 nil。
 local ALLOWED_EXT = { ini = true, cfg = true, txt = true, log = true, json = true }
@@ -51,8 +52,12 @@ end
 function getFileReader(path)
     local content = files[path]
     if content == nil then return nil end
-    local pos = 1
+    local pos, mark = 1
     return {
+        mark = function() mark = pos end,
+        reset = function() pos = mark end,
+        skip = function(_, n) local len = math.min(n, #content - pos + 1); pos = pos + len; return len end,
+        read = function() local c = content:byte(pos); pos = pos + 1; return c or -1 end,
         readLine = function()
             if pos > #content then return nil end
             local i = string.find(content, "\n", pos, true)
@@ -125,6 +130,7 @@ local function loadFile(rel)
 end
 
 client = false
+loadFile("shared/MDAD_Storage.lua")
 loadFile("server/MDAD_UploadServer.lua")
 client = true
 loadFile("client/MDAD_Diagnostics.lua")
@@ -2872,6 +2878,162 @@ for i = 1, #sent do
     if a.k == "clip" and a.q == 1 and a.len > maxLen then maxLen = a.len end
 end
 check(maxLen > 900000 and maxLen <= U.CLIP_TOTAL_MAX, "(total) every clip sent is <= CLIP_TOTAL_MAX (max " .. maxLen .. ")")
+
+scenario("RC4: migration, restart, conflicting roots, partial writes and rotation")
+;(function()
+    local fs = dofile("scripts/storage_fixture.lua")("C:/Zomboid")
+    local idx, path, state = ROOT .. "index.txt", ROOT .. "summary-2.log", ROOT .. "storage-state.txt"
+    local first = '{"srv":1,"u":"Synth","t":"sum","drive":1}\n'
+    local history = first .. '{"srv":2,"u":"Synth","t":"sum","drive":2}\n'
+    local function seed()
+        S._reset()
+        fs.old = { [idx] = "# type\tid\tserverTs\tfolder\tslot\tbytes\tkind\tpri\ttrig\trev\tveh\tx\ty\tuser\tdrive\nS\t2\n", [path] = history }
+        fs.new, fs.filter, fs.refuse, fs.unreadable, fs.unknown = {}, nil, nil, nil, nil
+        sandbox.DiagnosticsUpload, serverUser, nowMs = true, "Synth", 3
+    end
+    local function send(n)
+        nowMs = n
+        return S.receive(player0, { id = n, q = 1, n = 1, k = "sum", data = '{"t":"sum","drive":' .. n .. '}' })
+    end
+    seed()
+    for i = 3, 5 do
+        S._reset()
+        check(send(i), "first append and two restarts accepted " .. i)
+        check(fs.new[path] and fs.new[path]:sub(1, #history) == history and count(fs.new[path], '"drive":') == i,
+            "old summary retained exactly once, new rows visible " .. i)
+    end
+    check(fs.old[path] == history and fs.new[state] == "ready\n", "old source unchanged after commit")
+    check(send(5) and count(fs.new[path], '"drive":5') == 2, "duplicate receipt is preserved for report deduplication")
+    fs.filter = function(p, text) return p == path and "" or text end
+    check(not send(5), "silent drop is not mistaken for previous identical tail")
+    seed()
+    check(send(3), "migrate before short append")
+    fs.filter = function(p, text) return p == path and text:sub(1, -2) or text end
+    check(not send(4), "append must include the final LF even if readLine returns the entire row")
+    seed()
+    fs.filter = function(p, text) return p == path and first or text end
+    check(not send(3) and fs.new[state] == "pending\n" and fs.new[path] == first, "partial prefix not committed")
+    for i = 1, 2 do
+        fs.filter = nil
+        S._reset()
+        check(not send(4) and fs.new[path] == first and fs.old[path] == history, "interrupted migration stays paused " .. i)
+    end
+    for _, invalid in ipairs({ "", "broken\n", first:sub(1, -2) }) do
+        seed()
+        fs.new[state], fs.new[idx], fs.new[path] = "ready\n", fs.old[idx], invalid
+        check(not send(3) and fs.new[path] == invalid and fs.old[path] == history, "bad current file never revives old data")
+        seed()
+        fs.old[idx] = invalid
+        check(not send(3) and next(fs.new) == nil, "invalid index is not compacted")
+    end
+    seed()
+    fs.new[path] = first
+    check(not send(3) and fs.new[path] == first and not fs.new[idx], "unconfirmed dual history is preserved")
+    seed()
+    fs.unreadable = path
+    check(not send(3) and next(fs.new) == nil, "unreadable history or directory name collision stops writes")
+    seed()
+    fs.interrupt = path
+    check(not send(3) and next(fs.new) == nil, "zero returns in the middle of legacy history are not EOF")
+    fs.interrupt = nil
+    seed()
+    fs.unknown = true
+    check(not send(3) and next(fs.new) == nil, "unknown root stops writes")
+    seed()
+    fs.refuse = state
+    check(not send(3) and next(fs.new) == nil, "failed pending marker precedes all writes")
+    seed()
+    fs.filter = function(p, text) return p == idx and "" or text end
+    check(not send(3) and fs.new[state] == "pending\n" and fs.old[path] == history, "failed compact blocks transition")
+    seed()
+    local full = first:sub(1, -3) .. ',"pad":"' .. string.rep("x", 1048576 - #first - 9) .. '"}\n'
+    fs.old[path], fs.old[state], fs.old[ROOT .. "summary-3.log"] = full, "pending\n", first
+    check(not send(3) and next(fs.new) == nil, "failed pre-upgrade rotation blocks the first private write")
+    fs.old[state] = "ready\n"
+    S._reset()
+    check(send(3) and fs.new[path] == full and S._stats().sumIdx == 3 and fs.new[ROOT .. "summary-3.log"]:find('"drive":3'),
+        "only a full slot rotates, first row written before switching")
+    local nextPath = ROOT .. "summary-3.log"
+    local rotated = fs.new[nextPath]
+    fs.new[idx] = nil
+    for i = 1, 2 do
+        S._reset()
+        check(not send(4) and fs.new[nextPath] == rotated and fs.new[idx] == nil, "lost private index cannot rewind a rotation " .. i)
+    end
+    seed()
+    fs.old[path], fs.old[nextPath], fs.new[nextPath] = full, first, history
+    check(not send(3) and fs.new[nextPath] == history and not fs.new[state], "conflicting inactive slot blocks first migration")
+    seed()
+    fs.old[path] = full
+    fs.filter = function(p, text) return p == idx and text == "S\t3\n" and "" or text end
+    check(not send(3) and fs.new[state] == "pending\n" and S._stats().sumIdx == 2, "dropped rotation S leaves a pending transition")
+    S._reset()
+    check(not send(4) and not fs.new[ROOT .. "summary-3.log"]:find('"drive":4'), "restart cannot overwrite pending new slot")
+    seed()
+    local function part(q, data)
+        return S.receive(player0, { k = "clip", id = 1, q = q, n = 2, len = 6, kind = "stuck", pri = 1, data = data })
+    end
+    for _, orphan in ipairs({ false, true }) do
+        seed()
+        if orphan then fs.new[idx] = fs.old[idx]:gsub("S\t2", "S\t1") end
+        local before = fs.new[idx]
+        local clip = ROOT .. "Synth/clip-01.log"
+        fs.old = { [state] = "ready\n", [clip] = "legacy" }
+        for i = 1, 2 do
+            S._reset()
+            check(not part(1, "abc") and not fs.new[clip] and not fs.new[state] and fs.new[idx] == before,
+                "legacy ready without its index never shadows old clips: " .. tostring(orphan) .. "/" .. i)
+        end
+    end
+    seed()
+    check(part(1, "abc") and not part(2, "d") and S._stats().live == 0, "short clip is not indexed")
+    fs.filter = function(p, text) return text == "def" and "de" or text end
+    check(part(1, "abc") and not part(2, "def") and not fs.new[idx]:find("C\t"), "short disk write has no C row")
+    fs.filter = nil
+    check(part(1, "abc") and part(2, "def") and S._stats().live == 1, "complete resend repairs interrupted slot")
+    for i = 2, S.SLOTS do
+        nowMs = i + 3
+        check(part(1, "abc") and part(2, "def"), "fill slot for eviction " .. i)
+    end
+    fs.filter = function(p, text) return p == idx and text:sub(1, 2) == "X\t" and "" or text end
+    check(not part(1, "abc") and fs.new[state] == "pending\n", "failed eviction X cannot leave a ready index")
+    for i = 1, 2 do
+        S._reset()
+        check(not send(99) and fs.new[state] == "pending\n", "restart after failed eviction cannot resurrect stale C " .. i)
+    end
+    for _, user in ipairs({ "Con", "nul.old", "john.COM", "a.b.sh", "LPT9.js", "a.exe", "a.bat", "a.cmd",
+            "a.msi", "a.scr", "a.pif", "a.lnk", "a.reg", "a.dll", "a.ps1", "a.vbs", "a.vbe", "a.js", "a.jse",
+            "a.wsf", "a.wsh", "a.jar", "a.command", "a.app", "a.dylib", "a.so" }) do
+        seed()
+        serverUser = user
+        local oldClip = ROOT .. user .. "/clip-01.log"
+        fs.old[oldClip] = "legacy"
+        fs.old[idx] = fs.old[idx] .. "C\t" .. user .. "/clip-01.log@1\t1\t" .. user
+            .. "\t1\t6\tstuck\t1\t1\told\tCar\t\t\t" .. user .. "\t1\n"
+        fs.forbidden = ROOT .. user .. "/"
+        check(send(3) and part(1, "abc") and part(2, "def"), "unwritable old name does not block uploads: " .. user)
+        S._reset()
+        local ok = send(4)
+        local stats = S._stats()
+        check(ok and stats.live == 2 and stats.total == 12 and stats.folders[user] and stats.folders[user].slots[1]
+            and fs.old[oldClip] == "legacy" and not fs.new[oldClip], "read-only history stays indexed after restart: " .. user)
+        local safe
+        for folder in pairs(stats.folders) do if folder ~= user then safe = folder end end
+        check(safe and not safe:lower():match("%.(%w+)$") and fs.new[ROOT .. safe .. "/clip-01.log"] == "abcdef",
+            "new clips use a writable folder: " .. user)
+        if user == "Con" then
+            local before = fs.new[idx]
+            S.capOverride = 11
+            check(not part(1, "abc") and fs.new[idx] == before and fs.new[ROOT .. safe .. "/clip-01.log"] == "abcdef",
+                "reject impossible upload without erasing a writable clip")
+            S.capOverride = 12
+            check(part(1, "abc") and part(2, "def") and S._stats().total == 12,
+                "exactly enough writable quota still allows replacement")
+            S.capOverride = nil
+        end
+    end
+    fs.close()
+end)()
 
 print(string.format("情境 %d 個、斷言 %d 項、失敗 %d", scenarios, assertions, failures))
 if failures > 0 then os.exit(1) end

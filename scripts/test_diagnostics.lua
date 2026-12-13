@@ -132,6 +132,7 @@ HaloTextHelper = {
 }
 
 MDAD = {
+    MOD_ID = "MinidoracatAutoDriveFor42",
     BUILD = "m57-test",
     HUD = {
         telemetryEnabled = function() return enabled end,
@@ -232,6 +233,7 @@ function listFilesInZomboidLuaDirectory(directory)
     }
 end
 
+dofile((PROD:gsub("client/MDAD_Diagnostics.lua$", "shared/MDAD_Storage.lua")))
 local function loadProd()
     MDADDiagnostics = nil
     menuHandlers = {}
@@ -2168,6 +2170,64 @@ end
 
 closeScenario()
 print()
+scenario("RC4: latest session, not the pointer or directory, decides the path")
+do
+    resetFs()
+    local fs = dofile("scripts/storage_fixture.lua")("C:/Zomboid")
+    local dir, name = "MinidoracatAutoDrive/Telemetry", "session-001.log"
+    local p = dir .. "/" .. name
+    local row = '{"v":1,"t":"h","slot":1,"ts":100,"drive":100,"part":1}\n'
+    fs.old[p], fs.new[dir .. "/latest.txt"] = row, name .. "\n"
+    loadProd()
+    local D = MDADDiagnostics
+    check(D.copyLatestPath(0) and clipText == fs.legacy .. p, "new pointer, old file")
+    check(D.copyFolderPath(0) and clipText == fs.legacy .. dir, "folder follows latest physical record")
+    fs.old[p] = nil
+    check(not D.copyLatestPath(0) and halos[#halos] and halos[#halos].text == "UI_MinidoracatAutoDrive_TelemetryNoFile",
+        "stale pointer with no session reports no file, not a clipboard error")
+    fs.old[p] = row
+    fs.new[p] = row:gsub("100", "200")
+    check(D.copyLatestPath(0) and clipText == fs.private .. p, "same name: new body takes precedence")
+    fs.new[p] = ""
+    check(not D.copyLatestPath(0), "empty new session does not revive old body")
+    fs.new[p] = "corrupt"
+    check(not D.copyLatestPath(0), "bad new header cannot be copied as a valid session")
+    fs.new[p] = nil
+    local manifest = {}
+    for i = 1, 64 do manifest[i] = i .. "\t0\t0\t0\n" end
+    fs.old[MANIFEST_PATH] = table.concat(manifest)
+    fs.new[sessionPath(2)] = "damaged"
+    nowMs, enabled, days = 300, true, 7
+    fs.interrupt = MANIFEST_PATH
+    check(not D.start(0, nil, profile) and not fs.new[MANIFEST_PATH], "interrupted manifest cannot be written back")
+    fs.interrupt = nil
+    check(D.start(0, nil, profile) and D.copyLatestPath(0) and clipText == fs.private .. sessionPath(3),
+        "stale empty manifest cannot erase old or damaged slots; live session uses new root")
+    for _, path in ipairs({ INDEX_PATH, MANIFEST_PATH }) do
+        fs.interrupt = path
+        check(not D.start(1, nil, profile), "second player's metadata read interrupted: " .. path)
+    end
+    fs.interrupt = nil
+    D.stop(0, "arrive")
+    check(fs.new[INDEX_PATH]:find("session-001.log", 1, true) and fs.new[INDEX_PATH]:find("session-003.log", 1, true),
+        "first player's stop after an interrupted second start retains history and active session")
+    check(not fs.new[p] and fs.old[p] == row and fs.new[sessionPath(2)] == "damaged", "originals remain intact")
+    fs.new[INDEX_PATH] = nil
+    fs.old[p] = row:gsub('"drive":100,"part":1', '"drive":50,"part":2')
+    nowMs = 400
+    check(D.start(0, nil, profile) and fs.new[INDEX_PATH]:find("session-001.log\t50\t2\n", 1, true),
+        "missing session index recovers continuation drive and part from the file itself")
+    D.stop(0, "end")
+    dofile((PROD:gsub("MDAD_Diagnostics.lua$", "MDAD_DiagExport.lua")))
+    local export = MDADDiagExport
+    check(export.start(0), "start export after index recovery")
+    for i = 1, 20 do if export.busy() then export.pump() end end
+    local body = fs.new["MinidoracatAutoDrive/Export/diag-export.txt"] or ""
+    check(not export.busy() and body:find("== file session-001.log drive=50 part=2", 1, true)
+        and body:find(fs.old[p], 1, true), "export includes continuation under its original drive")
+    fs.close()
+end
+closeScenario()
 print("scenarios " .. scenarios .. ", asserts " .. assertions)
 if failures > 0 then
     print(failures .. " failed")

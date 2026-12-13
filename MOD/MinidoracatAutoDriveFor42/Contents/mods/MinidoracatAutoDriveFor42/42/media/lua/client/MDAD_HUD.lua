@@ -4413,7 +4413,7 @@ local function registerMiniMapSettings()
         },
     }
     if api.settingsApiVersion >= 2 then
-        -- 匯出診斷（單一檔案）排第一：回報先用它，要更早的紀錄才壓縮整個資料夾。v6 起「回報問題」小標題排在
+        -- 匯出診斷（單一檔案）排第一：要更早的紀錄才壓縮該趟所有分段。v6 起「回報問題」小標題排在
         -- 「診斷紀錄」之前，齒輪視窗裡它也真的畫在第一個（v5 以下照 ticks → actions，畫在勾選之後）
         diag.actions = {
             { label = "UI_MinidoracatAutoDrive_ExportDiag", block = 1,

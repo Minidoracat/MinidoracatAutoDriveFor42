@@ -23,7 +23,24 @@ COLS = ["type", "id", "serverTs", "folder", "slot", "bytes", "kind", "pri", "tri
         "rev", "veh", "x", "y", "user", "drive"]
 
 
+def require_complete(root):
+    """取回中的輸出可能還有上一批的完整收據；直接檢查伺服器副本時則以搬移標記為準。"""
+    if os.path.lexists(os.path.join(root, "pull.incomplete")):
+        sys.exit(f"{root}：取回未完成，請重新取回")
+    state = os.path.join(root, "storage-state.txt")
+    if os.path.lexists(state):
+        with open(state, "rb") as fh:
+            if fh.read(7) != b"ready\n":
+                sys.exit(f"{root}：資料轉換未完成，請先核對原檔")
+    receipt = os.path.join(root, "pull.json")
+    if os.path.lexists(receipt):
+        with open(receipt, encoding="utf-8") as fh:
+            if json.load(fh).get("complete", True) is not True:
+                sys.exit(f"{root}：取回未完成，請重新取回")
+
+
 def rows(root):
+    require_complete(root)
     with open(os.path.join(root, "index.txt"), encoding="utf-8") as fh:
         for line in fh:
             yield line.rstrip("\n").split("\t")
@@ -224,6 +241,16 @@ def self_test():
         check(run(["new", root]) == 1, "有 MISSING 時 new exit 1")
         check(run(["mark", root, "--help"]) == 0 and not os.path.exists(LEDGER), "mark --help 只印說明、不寫 ledger")
         check(run(["mark", root, "B/clip-09.log@1"]) == 2 and not os.path.exists(LEDGER), "mark 拒收 index 沒有的 id、不寫 ledger")
+        for name, body in (("pull.incomplete", b""), ("storage-state.txt", b"pending\n"),
+                           ("storage-state.txt", b"ready\nx"), ("storage-state.txt", b"ready\r\n")):
+            path = os.path.join(root, name)
+            with open(path, "wb") as fh:
+                fh.write(body)
+            check("未完成" in str(run(["new", root])) and "未完成" in str(run(["mark", root, a2]))
+                  and not os.path.exists(LEDGER), f"{name}：拒絕對帳與標記半份資料")
+            os.remove(path)
+        with open(os.path.join(root, "storage-state.txt"), "wb") as fh:
+            fh.write(b"ready\n")
         check(run(["mark", root, a2]) == 0 and ledger() == {a2}, "mark 合法 id 寫入")
         check([c["id"] for c in new_clips(root, None)[0]] == [c1], "mark 後 new 不再列該段，只剩沒 mark 的")
         check(run(["mark", root, a2]) == 0 and open(LEDGER, encoding="utf-8").read().count(a2) == 1, "重複 mark 不重寫")

@@ -30,7 +30,7 @@ Project Zomboid Build 42 MOD。
 - **預計剩餘**：「行車時間」旁的第三個同構欄，自動駕駛時顯示到目的地（多站行程是到下一站）大約還要開幾分鐘，用現實時間；分鐘四捨五入，最後一分鐘顯示「不到 1 分」，分鐘交界前後 10 秒內不改字。滑鼠移到這一欄上會顯示沿路線還剩多遠（滿 1 公里用公里一位小數，以下用公尺）。估計先照路線剖面（彎道、終點收油）與目前的巡航上限算出計畫秒數，再依這一趟實際開的快慢修正；停車等待、繞行、改道、換檔後重算，讓位手動駕駛與單機暫停不計時。精簡單行寬度不夠時最先讓出這一欄，收合時不顯示。
 - **速度與距離單位**：ESC 的 MOD Options 或 MiniMap 齒輪「自駕：顯示與外觀」分類可選公制（預設）或英制。選英制時現速、巡航上限、檔位按鈕（19／31／43）、速度明細、FSD 卡片改用 mph，剩餘路程改用英里（不到 0.1 英里用英尺、取 50 英尺）。只改顯示：行駛、沙盒設定、診斷行與診斷紀錄維持 km/h 與公尺；選項說明與殭屍／屍體減速的提示也維持公制。
 - 可從 ESC 的 MOD Options 或支援 client-settings API v1 的 MiniMap 齒輪「自駕：顯示與外觀」分類開關，並選擇 1／3／7 像素的細／標準／粗單線；三檔每段都只呼叫一次 client renderer，粗線只增加少量客戶端像素填充，完全不使用伺服器資源。舊版 MiniMap 不顯示齒輪分類，ESC 選項仍可用。紅色障礙圈、路面帶等診斷標記仍只在 DebugOverlay 顯示
-- **開發用診斷紀錄（預設關閉）**：可在 MOD Options／新版 MiniMap「自駕：診斷與回報」分類選擇匯出本機診斷紀錄，設定從下一段自駕生效。紀錄只寫在這台電腦，含世界座標、時間戳記、啟用 MOD 與車輛物理狀態；採固定 64 個紀錄槽、每槽最多 2MiB。單槽寫滿後接續下一槽，同趟各段可由 `session-index.txt` 的 `drive`／`part` 對應；保留期限可選 1／3／7／14／30 天。回報問題請按「匯出診斷（單一檔案）」產生單一 `.txt` 並附上（已含環境資訊與最近幾趟紀錄）；要附更早的紀錄時再改附整個紀錄資料夾的 ZIP。複製路徑優先顯示家族共用 Toast，舊版框架或 Toast 失敗則改用頭上提示；更舊版 MiniMap 仍可用 ESC 選項
+- **開發用診斷紀錄（預設關閉）**：可在 MOD Options／新版 MiniMap「自駕：診斷與回報」分類選擇匯出本機診斷紀錄，設定從下一段自駕生效。紀錄只寫在這台電腦，含世界座標、時間戳記、啟用 MOD 與車輛物理狀態；採固定 64 個紀錄槽、每槽最多 2MiB。單槽寫滿後接續下一槽，同趟各段可由 `session-index.txt` 的 `drive`／`part` 對應；保留期限可選 1／3／7／14／30 天。回報問題請按「匯出診斷（單一檔案）」產生單一 `.txt` 並附上（已含環境資訊與最近幾趟紀錄）；要附更早的紀錄時請按時間和 `drive` 找出該趟所有分段再壓縮。升級後保留期限不會刪除舊版原檔。複製路徑優先顯示家族共用 Toast，舊版框架或 Toast 失敗則改用頭上提示；更舊版 MiniMap 仍可用 ESC 選項
 - **靠右行駛**：沿路線右車道行駛（偏移量沙盒可調 0-2 公尺，0＝關閉），會車時雙方自然錯開；繞行時從右車道平滑切換到繞行線再回來
 - 轉向採作用於車身前方的側向衝量，量級隨車重與車速縮放；原地調頭使用力偶。實際循跡仍受車況、路面與物理滑移影響
 - 玩家碰方向盤、油門或煞車時預設立即關閉自駕並交還控制；只有在「手動介入後」選了 2／3／5／10 秒，才會在放手後倒數恢復，期間計時繼續。恢復時仍依車速與方向處理，不與玩家搶控制
@@ -107,14 +107,17 @@ HUD 會區分已停靠、已略過、下一目標與行程完成，完整內容�
 3. 同一頁按「匯出診斷（單一檔案）」，完成後 `diag-export.txt` 的完整檔案路徑會複製到剪貼簿
 4. 在表單的「診斷檔案」欄點附加檔案開啟選檔對話框，把剪貼簿的完整路徑貼進檔名欄並開啟上傳；只附檔案，不要把路徑貼到公開的表單內文（含你的電腦帳號名稱）
 
-要附更早的紀錄時，改按「複製紀錄資料夾路徑」，貼到檔案總管網址列開啟資料夾，把整個 `Telemetry` 資料夾壓成 ZIP 附上（ZIP 超過 25 MB 時請分成數個各低於 25 MB 的 ZIP 並全部附上，保留所有 `session-NNN.log` 與 `session-index.txt`／`latest.txt`／`manifest.txt`）。紀錄含遊戲內絕對座標、原始 epoch 毫秒時間戳與啟用的 MOD 清單，沒有帳號／Steam ID／IP／伺服器名稱；公開 repo 的附件任何人都能下載，請自行斟酌。
+要附更早的紀錄時，按「複製紀錄資料夾路徑」，貼到檔案總管。核對時間和檔頭的 `drive`，只壓縮該趟的所有 `part`；超過 25 MB 請拆成數個 ZIP。升級後舊版原檔仍在 `Lua`，同名檔不一定是同一趟。紀錄含遊戲座標、時間戳與 MOD 清單，公開附件任何人都能下載，請先檢查內容。
 
 English: open a GitHub issue with the "AutoDrive behavior problem" form and attach the `.txt` file made by "Export diagnostics (one file)" (paste the copied full file path into the attachment file picker, not the issue body) — the form lists the steps.
 
 ## 開發
 - `link_workshop.bat`：手動同步、狀態檢查與歸檔卸載（實體副本，不使用目錄連結）
 - `PZ_Test.bat`：啟動前自動同步 MOD 與家族依賴；Steam／no-Steam／Debug／多開皆保留。資料邊界見 `../pz-family-docs/tools.md`
-- 診斷紀錄（需先在選項開啟）：本機 `Lua/MinidoracatAutoDrive/Telemetry`，每段自駕一個 `session-NNN.log`；管理檔為 `manifest.txt`、`latest.txt`、`session-index.txt`。後者固定最多 64 列，以 raw epoch ms 對應每段檔案；MiniMap v2 可匯出單一診斷檔（`Lua/MinidoracatAutoDrive/Export/diag-export.txt`）或複製最新檔／資料夾絕對路徑
+- 診斷紀錄（需先在選項開啟）：玩家快取下的 `Telemetry/`，每段自駕一個 `session-NNN.log`；管理檔為 `manifest.txt`、`latest.txt`、`session-index.txt`。後者固定最多 64 列，以 raw epoch ms 對應每段檔案；MiniMap v2 可匯出單一診斷檔（`Export/diag-export.txt`）或複製最新檔／資料夾絕對路徑。
+- 以上路徑以 `Zomboid/Lua/MinidoracatAutoDrive/`（42.22）或 `Zomboid/mod_storage/minidoracatautodrivefor42/MinidoracatAutoDrive/`（42.23）為起點。自訂卡片位置是 `fsd-card-<玩家編號>.txt`。伺服器啟用收集後，上傳資料在**伺服器自己快取**的 `Uploads/`，不是玩家的匯出檔。升級後同名檔以新位置為準，未重寫的檔案可能仍在舊位置。
+- 升級前先分別備份兩處 `Uploads/`。若兩處都有同名索引或摘要卻無法確認是否搬完，伺服器會顯示 `upload storage paused` 並停收診斷。請保留原檔，在副本核對索引、摘要與片段後，從同一批備份還原。不要刪除狀態檔、只搬索引，或直接覆蓋其中一份。
+- 舊片段的資料夾名稱若不符合新版規則，伺服器會保留片段並列出 `read-only clip bytes`。這些片段仍占容量，空間不足時不收新片段；請先核對備份，必要時調高收集容量。
 
 ## 版本
 

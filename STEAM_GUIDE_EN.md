@@ -438,9 +438,10 @@ Separate 0–500% power and extra-fuel settings for GPS and autodrive (default 5
 [*] Press "Export diagnostics (one file)" on the same page. In the report form, add an attachment under "Diagnostics file". Paste the copied path into the file name box and click Open to attach the .txt file. Don't paste the path into the public issue body: it contains your computer account name.
 [/olist]
 [list]
-[*] [b]Older drives[/b]: press "Copy log folder path" and zip the whole Telemetry folder instead.
+[*] [b]Older drives[/b]: press "Copy log folder path". In Telemetry/, check the time and drive ID in each header and zip only the parts of that drive. Upgrading leaves the originals in Zomboid/Lua/MinidoracatAutoDrive/ (42.22). The new location is Zomboid/mod_storage/minidoracatautodrivefor42/MinidoracatAutoDrive/ (42.23). Look in Export/ for the exported file. Do not overwrite matching filenames.
 [*] [b]Before a screenshot[/b]: turn on "Show diagnostic line" (off by default) on the same page to show the speed-limit reason, speeds and AutoDrive state above the HUD.
 [*] [b]What logs hold[/b]: coordinates, timestamps and your mod list; no account, Steam ID or IP.
 [*] [b]Public[/b]: attachments are public.
-[*] [b]Over 25 MB[/b]: attach session-index.txt, latest.txt, manifest.txt and the last few session logs.
+[*] [b]Over 25 MB[/b]: split the files for that drive into ZIPs smaller than 25 MB each.
 [/list]
+[b]Server admins[/b]: before upgrading, back up Uploads/ in both locations in the server's cache. If you see "upload storage paused", keep both originals. Check the index, summaries and clips on copies, then restore a consistent backup. Do not delete the state file or overwrite the new folder with the old one. Only diagnostic collection pauses, not autodrive.

@@ -448,9 +448,10 @@ GPS 與自駕的耗電、額外油耗，各自可在沙盒調整 0–500%（預�
 [*] 同一頁按「匯出診斷（單一檔案）」。到回報表單的「診斷檔案」欄按附加檔案，把自動複製的路徑貼到選檔視窗的檔名欄，按「開啟」就能附上 .txt。不要把路徑貼在公開的表單內文，裡面有你的電腦帳號名稱。
 [/olist]
 [list]
-[*] [b]要附更早的紀錄[/b]：改按「複製紀錄資料夾路徑」，把整個 Telemetry 資料夾壓成 ZIP 附上。
+[*] [b]要附更早的紀錄[/b]：按「複製紀錄資料夾路徑」，在 Telemetry/ 核對時間與檔頭的 drive，只壓縮該趟所有分段。42.22 的原檔仍留在 Zomboid/Lua/MinidoracatAutoDrive/，42.23 改寫到 Zomboid/mod_storage/minidoracatautodrivefor42/MinidoracatAutoDrive/。匯出檔在各自的 Export/，不要覆蓋同名檔。
 [*] [b]截圖回報前[/b]：可在同一頁打開「顯示診斷行」（預設關），HUD 上方會多一行限速原因、車速與自動駕駛狀態。
 [*] [b]紀錄內容[/b]：遊戲內座標、時間戳記與啟用的 MOD 清單，沒有帳號、Steam ID 或 IP。
 [*] [b]附件公開[/b]：GitHub 附件任何人都能下載，請自行斟酌。
-[*] [b]ZIP 超過 25 MB[/b]：只附 session-index.txt、latest.txt、manifest.txt 與最後幾段 session 紀錄。
+[*] [b]ZIP 超過 25 MB[/b]：將該趟檔案分成數個各小於 25 MB 的 ZIP。
 [/list]
+[b]伺服器管理員[/b]：升級前請備份伺服器快取內新舊位置的 Uploads/。如果看到「upload storage paused」，請保留兩份原檔，在副本上核對索引、摘要和片段，再從一致的備份還原。不要刪除狀態檔或用舊資料夾直接蓋過新資料夾。暫停的是診斷收集，不影響自駕。

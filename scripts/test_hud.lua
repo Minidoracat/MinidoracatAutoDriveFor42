@@ -673,6 +673,7 @@ local function loadHUD()
     require = realRequire
 end
 dofile("MOD/MinidoracatAutoDriveFor42/Contents/mods/MinidoracatAutoDriveFor42/42/media/lua/shared/MDAD_Dynamics.lua")
+dofile("MOD/MinidoracatAutoDriveFor42/Contents/mods/MinidoracatAutoDriveFor42/42/media/lua/shared/MDAD_Storage.lua")
 loadHUD()
 
 check(type(MDAD.HUD) == "table", "HUD facade published")
@@ -1889,6 +1890,29 @@ do
         tick()
         pos(1)
         check(panel._fPosAt == 1 and bottom() + 8 == ts.y, "(fsd-pos) back to above")
+        local dual = dofile("scripts/storage_fixture.lua")("C:/Zomboid")
+        dual.old[path], MDADFSD.cdx[0] = "520 0", nil
+        pos(4)
+        check(panel._fPosAt == 4 and panel.x == x0 + 520, "RC4 FSD reads the old saved position")
+        mouse.x, mouse.y, mouse.down = 1000, 1000, true
+        panel:onMouseDown(100, 50)
+        mouse.x = 1040
+        panel:prerender()
+        mouse.down = false
+        panel:onMouseUpOutside()
+        for i = 1, 2 do
+            MDADFSD.cdx[0] = nil
+            tick()
+            check(panel.x == x0 + 560 and dual.new[path] == "560.00 0.00" and dual.old[path] == "520 0",
+                "RC4 FSD reopens the saved private position " .. i)
+        end
+        for _, bad in ipairs({ "", "broken", "520 0 junk" }) do
+            dual.new[path], MDADFSD.cdx[0] = bad, nil
+            tick()
+            check(panel._fPosAt == 1, "RC4 invalid private position falls back above, not to old position")
+        end
+        dual.close()
+        pos(1)
         getFileWriter, getFileReader, getMouseX, getMouseY, isMouseButtonDown = savedW, savedR, nil, nil, nil
         MDADFSD.cdx[0] = nil
         pinOpt:setValue(true)
@@ -6663,10 +6687,10 @@ do
     local big = {}
     for i = 1, 300 do big[i] = '{"t":"s","i":' .. i .. ',"pad":"' .. string.rep("x", 1000) .. '"}' end
     fs[TEL .. "session-001.log"] = '{"t":"h","slot":1}\n{"t":"s","old":1}\n'
-    fs[TEL .. "session-002.log"] = '{"t":"h","slot":2}\n'
-    fs[TEL .. "session-005.log"] = '{"t":"h","slot":5,"part":2}\n'
-    fs[TEL .. "session-003.log"] = '{"t":"h","slot":3}\n'
-    fs[TEL .. "session-004.log"] = table.concat(big, "\n") .. "\n"
+    fs[TEL .. "session-002.log"] = '{"t":"h","slot":2,"ts":2000}\n'
+    fs[TEL .. "session-005.log"] = '{"t":"h","slot":5,"ts":2500,"part":2}\n'
+    fs[TEL .. "session-003.log"] = '{"t":"h","slot":3,"ts":3000}\n'
+    fs[TEL .. "session-004.log"] = '{"t":"h","slot":4,"ts":4000}\n' .. table.concat(big, "\n") .. "\n"
     fs[TEL .. "session-index.txt"] = table.concat({
         "1\t1000\t1100\t40\tarrive\tsession-001.log\t1000\t1",
         "5\t2500\t2600\t30\tarrive\tsession-005.log\t2000\t2",
@@ -6710,8 +6734,8 @@ do
         "parts 64 and 65 of one drive are both exported, in part order")
     toasts = {}
     local savedIndex = fs[TEL .. "session-index.txt"]
-    fs[TEL .. "session-010.log"] = '{"t":"h","slot":10,"part":66}\n{"t":"s","tail":66}\n'
-    fs[TEL .. "session-011.log"] = '{"t":"h","slot":11,"part":65}\n{"t":"s","tail":65}\n'
+    fs[TEL .. "session-010.log"] = '{"t":"h","slot":10,"ts":9100,"part":66}\n{"t":"s","tail":66}\n'
+    fs[TEL .. "session-011.log"] = '{"t":"h","slot":11,"ts":9000,"part":65}\n{"t":"s","tail":65}\n'
     fs[TEL .. "session-index.txt"] = "10\t9100\t0\t40\tactive\tsession-010.log\t6000\t66\n"
         .. "11\t9000\t9100\t40\tcontinued\tsession-011.log\t6000\t65\n"
     check(E.start(0) == true, "export starts when every remaining part is beyond 64")
@@ -6733,6 +6757,22 @@ do
     dropPath = nil
     check(toasted("bad:UI_MinidoracatAutoDrive_ExportDiagFailed") and not toasted("ExportDiagDone"),
         "a silently dropped export is reported as failed after the read-back")
+
+    local dual = dofile("scripts/storage_fixture.lua")("C:/Users/u/Zomboid")
+    dual.old = fs
+    dual.old[EXPORT] = "old export"
+    dual.new[TEL .. "session-003.log"] = '{"t":"h","slot":3,"ts":3100,"rev":"different-drive"}\n'
+    clip, toasts = nil, {}
+    check(E.start(0), "RC4 private export starts")
+    run()
+    check(clip == dual.private .. EXPORT and dual.old[EXPORT] == "old export" and dual.new[EXPORT]:find('"i":300,')
+        and not dual.new[EXPORT]:find("different-drive", 1, true), "old sessions exported, mismatched session excluded")
+    dual.filter = function(_, s) return (s:gsub("exportedTs: %d+", "exportedTs: stale")) end
+    clip, toasts = nil, {}
+    check(E.start(0), "RC4 stale export test starts")
+    run()
+    check(not clip and toasted("ExportDiagFailed"), "same line count and end marker do not validate a stale export")
+    dual.close()
 
     getFileWriter, getFileReader, MDADDiagnostics, MDADVehicleProfile, MDAD.HUD, PZAPI, SandboxVars,
         HaloTextHelper, Clipboard, getCore, isClient, getWorld, getLotDirectories, getMyDocumentFolder, getFileSeparator,

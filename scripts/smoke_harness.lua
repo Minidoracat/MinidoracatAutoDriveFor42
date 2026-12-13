@@ -1429,6 +1429,7 @@ function require(name)
 end
 
 require "MDAD"
+require "MDAD_Storage"
 require "MDAD_Recipe"
 -- MDAD_DeviceParts 在載入期只註冊 OnGameBoot（注入要等 ScriptManager.Load 之後），
 -- 所以這裡載入不會動到任何腳本；注入由情境自己 fire。
@@ -34121,7 +34122,7 @@ end
 MinidoracatMiniMapAPI.getNavTarget = function() return nil end
 checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_RouteNotReady", "(t6-not-stopped) 單站沒目的地＋未停穩先報路線")
 M.stops, MinidoracatMiniMapAPI.getNavTarget = savedStops, savedGetTarget
-checkEq(MDAD.Drive.REV, "1213e", "(rev) Drive.REV bumped to 1213e")
+checkEq(MDAD.Drive.REV, "1213f", "(rev) Drive.REV bumped to 1213f")
 ready(true)
 setTrip("draft")
 checkNil(MDAD.Drive.hudStartReason(0), "(t6) draft 有 pending：可開始行程")

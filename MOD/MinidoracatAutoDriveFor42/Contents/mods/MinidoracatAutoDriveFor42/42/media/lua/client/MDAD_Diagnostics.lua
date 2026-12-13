@@ -1,7 +1,7 @@
 -- MDAD_Diagnostics.lua
 -- Phase 1 opt-in client telemetry ring. Cache and JSONL only; never feeds control.
 --
--- File IO (42.20.4, sourced):
+-- MDAD_Storage resolves the cache root. Legacy file IO (42.20.4, sourced):
 --   getFileWriter LuaManager.java:6729-6761; ALLOWED_FILE_EXTENSIONS :1034 (log/txt)
 --   getFileReader LuaManager.java:5937-5964 (UTF-8); createIfNull unused here
 --   getMyDocumentFolder Core.java:1670-1671 (= ZomboidFileSystem cache dir)
@@ -428,16 +428,19 @@ local function copiedNotice(pn, key)
     halo(pn, true, key, "copied")
 end
 
-local function absFolder()
-    if type(getMyDocumentFolder) ~= "function" or type(getFileSeparator) ~= "function" then
-        return nil
+if not MDADStorage then require "MDAD_Storage" end
+local FS = MDADStorage
+local function absFolder(name)
+    if getModStorage ~= nil then
+        local rel = name and DIR .. "/" .. name or DIR
+        local here = FS.exists(rel, false)
+        if here == nil then return nil end
+        if not here then
+            if FS.exists(rel, true) then return FS.path(DIR, true) end
+            if name then return nil end
+        end
     end
-    local okd, folder = pcall(getMyDocumentFolder)
-    local oks, sep = pcall(getFileSeparator)
-    if not (okd and oks and type(folder) == "string" and type(sep) == "string") then
-        return nil
-    end
-    return folder .. sep .. "Lua" .. sep .. "MinidoracatAutoDrive" .. sep .. "Telemetry"
+    return FS.path(DIR, false)
 end
 
 local function clip(text)
@@ -452,32 +455,29 @@ local function closeWriter(writer)
 end
 
 local function openWriter(path, append)
-    if type(getFileWriter) ~= "function" then return nil end
-    local ok, writer = pcall(getFileWriter, path, true, append == true)
+    local ok, writer = pcall(FS.writer, path, append)
     if ok then return writer end
     return nil
 end
 
 local function readLine1(path)
-    if type(getFileReader) ~= "function" then return nil end
-    local ok, reader = pcall(getFileReader, path, false)
-    if not ok or not reader then return nil end
-    local line = nil
-    pcall(function() line = reader:readLine() end)
+    local ok, reader = pcall(FS.reader, path)
+    if not ok or not reader then return nil, false end
+    local read, line = pcall(function() return FS.line(reader:readLine()) end)
     pcall(function() reader:close() end)
-    return line
+    if read then return line, true end
+    return nil, false
 end
 
 local function readLastLine(path)
-    if type(getFileReader) ~= "function" then return nil end
-    local ok, reader = pcall(getFileReader, path, false)
+    local ok, reader = pcall(FS.reader, path)
     if not ok or not reader then return nil end
     local last = nil
     local readOk = pcall(function()
-        local line = reader:readLine()
+        local line = FS.line(reader:readLine())
         while line ~= nil do
             last = line
-            line = reader:readLine()
+            line = FS.line(reader:readLine())
         end
     end)
     pcall(function() reader:close() end)
@@ -496,7 +496,10 @@ local function writeText(path, text, expectedLast)
         closeWriter(writer)
         return false
     end
-    if expectedLast == nil then return readLine1(path) == nil end
+    if expectedLast == nil then
+        local line, read = readLine1(path)
+        return read and line == nil
+    end
     return readLastLine(path) == expectedLast
 end
 
@@ -531,12 +534,11 @@ end
 -- 段落索引裡該槽的完整復原資料。slot／startTs／file 必須三者一致；
 -- endTs／bytes 另做值域驗證，壞列整筆不用，避免舊槽資料掛到新 session。
 local function readIndexRows()
-    if type(getFileReader) ~= "function" then return nil end
-    local ok, reader = pcall(getFileReader, INDEX, false)
+    local ok, reader = pcall(FS.reader, INDEX)
     if not ok or not reader then return nil end
     local acc = {}
     local readOk = pcall(function()
-        local line = reader:readLine()
+        local line = FS.line(reader:readLine())
         local lineN = 0
         while line ~= nil and lineN < SLOT_N do
             lineN = lineN + 1
@@ -566,11 +568,11 @@ local function readIndexRows()
                     drive = drive, part = part,
                 }
             end
-            line = reader:readLine()
+            line = FS.line(reader:readLine())
         end
     end)
     pcall(function() reader:close() end)
-    if not readOk then return nil end
+    if not readOk then return false end
     return acc
 end
 
@@ -592,21 +594,16 @@ local function recoverMeta()
     for _, s in pairs(sessions) do
         if s and s.slot then live[s.slot] = s end
     end
-    local i = 1
-    while i <= SLOT_N do
-        clearMeta(i)
-        i = i + 1
-    end
+    -- 分割畫面另一人可能還在錄，管理檔沒讀完前不能清掉他續檔時要用的槽位。
     local idxRows = readIndexRows()
-
-    local manifestValid = false
-    if type(getFileReader) == "function" then
-        local ok, reader = pcall(getFileReader, MANIFEST, false)
+    if idxRows == false then return false end
+    local manifest, manifestValid = {}, false
+    do
+        local ok, reader = pcall(FS.reader, MANIFEST)
         if ok and reader then
             local parsedN = 0
-            local seen = {}
             local readOk = pcall(function()
-                local line = reader:readLine()
+                local line = FS.line(reader:readLine())
                 local lineN = 0
                 while line ~= nil and lineN < SLOT_N do
                     lineN = lineN + 1
@@ -616,24 +613,24 @@ local function recoverMeta()
                     started = tonumber(started)
                     bytes = tonumber(bytes)
                     ended = tonumber(ended)
-                    if slot and slot >= 1 and slot <= SLOT_N and not seen[slot]
+                    if slot and slot >= 1 and slot <= SLOT_N and not manifest[slot]
                             and finite(started) and finite(bytes) and finite(ended) then
-                        seen[slot] = true
+                        manifest[slot] = { started = started, bytes = bytes, ended = ended }
                         parsedN = parsedN + 1
-                        meta[slot].started = started
-                        meta[slot].bytes = bytes
-                        meta[slot].ended = ended
                     end
-                    line = reader:readLine()
+                    line = FS.line(reader:readLine())
                 end
             end)
             pcall(function() reader:close() end)
-            manifestValid = readOk and parsedN == SLOT_N
+            if not readOk then return false end
+            manifestValid = parsedN == SLOT_N
         end
     end
 
-    i = 1
+    local i = 1
     while i <= SLOT_N do
+        local saved = manifest[i]
+        if saved then meta[i] = saved else clearMeta(i) end
         local active = live[i]
         if active then
             meta[i].started = active.started or 0
@@ -642,18 +639,25 @@ local function recoverMeta()
             meta[i].reason = "active"
             meta[i].drive, meta[i].part = active.drive or 0, active.part or 0
         else
-            if manifestValid then
-                if meta[i].started > 0 then
-                    local hslot, ts = parseHeader(readLine1(slotRel(i)))
-                    if hslot ~= i or ts ~= meta[i].started then
-                        meta[i].started = 0
-                        meta[i].bytes = 0
-                        meta[i].ended = 0
-                    end
+            -- 管理檔和本體可能分屬兩根，不能用舊 manifest 的空槽覆蓋新 session。
+            meta[i].unreadable = false
+            local drive, part
+            if not manifestValid or meta[i].started > 0 or getModStorage ~= nil then
+                local path = slotRel(i)
+                local line, read = readLine1(path)
+                local hslot, ts = parseHeader(line)
+                if hslot ~= i or ts ~= meta[i].started then
+                    clearMeta(i)
+                    if hslot == i then meta[i].started = ts end
                 end
-            else
-                local hslot, ts = parseHeader(readLine1(slotRel(i)))
-                if hslot == i then meta[i].started = ts end
+                if hslot == i then
+                    drive = tonumber(string.match(line, '"drive":(%d+)'))
+                    part = tonumber(string.match(line, '"part":(%d+)'))
+                elseif line ~= nil then
+                    meta[i].unreadable = true
+                elseif not read and getModStorage ~= nil then
+                    meta[i].unreadable = FS.exists(path, false) ~= false or FS.exists(path, true) ~= false
+                end
             end
             -- reason 只從 index 取，且要求 startTs 對得上：槽會被回收重用，舊列的
             -- reason 掛到新 session 上就是假證據。對不上就維持函式開頭重設的 ""。
@@ -674,10 +678,10 @@ local function recoverMeta()
                 else
                     meta[i].reason = row.reason
                 end
-                meta[i].drive, meta[i].part = row.drive, row.part
+                meta[i].drive, meta[i].part = drive or row.drive, part or row.part
             else
                 meta[i].reason = ""
-                meta[i].drive, meta[i].part = 0, 0
+                meta[i].drive, meta[i].part = drive or 0, part or 0
             end
         end
         i = i + 1
@@ -704,6 +708,7 @@ local function recoverMeta()
     else
         lastName = nil
     end
+    return true
 end
 
 local function dumpManifest()
@@ -773,6 +778,9 @@ local function liveSlots()
     local live = {}
     for _, s in pairs(sessions) do
         if s and s.slot then live[s.slot] = true end
+    end
+    for i = 1, SLOT_N do
+        if meta[i].unreadable then live[i] = true end
     end
     return live
 end
@@ -1963,8 +1971,8 @@ local function latestExists(name)
     for _, s in pairs(sessions) do
         if s and s.active and s.slot and slotFile(s.slot) == name then return true end
     end
-    local line = readLine1(DIR .. "/" .. name)
-    return type(line) == "string" and line ~= ""
+    local slot = parseHeader(readLine1(DIR .. "/" .. name))
+    return slot ~= nil and slotFile(slot) == name
 end
 
 -- 開一檔（D.start 的第 1 檔與 stopFull 的接續檔共用）：配槽、寫 header、durable
@@ -2068,8 +2076,12 @@ function D.start(pn, vehicle, profile)
     local fileOk = false
     if telemetryOn() then
         local days = retentionDays()
-        recoverMeta()
-        fileOk = openPart(pn, now, days, days * DAY_MS, profile, now, 1, nil) ~= nil
+        if recoverMeta() then
+            fileOk = openPart(pn, now, days, days * DAY_MS, profile, now, 1, nil) ~= nil
+        else
+            logOnce("diagnostics metadata read interrupted")
+            halo(pn, false, "UI_MinidoracatAutoDrive_TelemetryWriteFailed", "diagnostic logging stopped")
+        end
     end
     if uploadWanted() then
         -- slot 0／ret 0＝上傳片段的檔頭（不對應本機槽）
@@ -2437,17 +2449,13 @@ end
 
 function D.copyLatestPath(pn)
     local name = readPointer()
-    if type(name) ~= "string" or name == "" then
+    if not name or not latestExists(name) then
         halo(pn, false, "UI_MinidoracatAutoDrive_TelemetryNoFile", "no diagnostic log yet")
         return false
     end
-    local folder = absFolder()
+    local folder = absFolder(name)
     if not folder then
         halo(pn, false, "UI_MinidoracatAutoDrive_TelemetryCopyFailed", "copy failed")
-        return false
-    end
-    if not latestExists(name) then
-        halo(pn, false, "UI_MinidoracatAutoDrive_TelemetryNoFile", "no diagnostic log yet")
         return false
     end
     local sep
@@ -2467,7 +2475,7 @@ function D.copyLatestPath(pn)
 end
 
 function D.copyFolderPath(pn)
-    local folder = absFolder()
+    local folder = absFolder(readPointer()) or absFolder(nil)
     if not folder then
         halo(pn, false, "UI_MinidoracatAutoDrive_TelemetryCopyFailed", "copy failed")
         return false

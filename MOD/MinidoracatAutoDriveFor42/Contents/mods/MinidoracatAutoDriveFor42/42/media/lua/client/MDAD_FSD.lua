@@ -11,6 +11,7 @@
 -- setStencilRect／clearStencilRect（UIElement.java:1875-1926；Lua 包裝 ISUIElement.lua:459、1254）、
 -- 子元件畫在面板 prerender 之後、render 之前（UIElement.java:1615-1635）。
 
+if not MDADStorage then require "MDAD_Storage" end
 MDADFSD = MDADFSD or {}
 local F = MDADFSD
 
@@ -213,13 +214,13 @@ function F.customOffset(pn)
     local dx = F.cdx[pn]
     if dx == nil then
         dx = false
-        local ok, r = pcall(getFileReader, F.posFile(pn), false)
+        local ok, r = pcall(MDADStorage.reader, F.posFile(pn))
         if ok and r then
-            local line = r:readLine()
-            r:close()
-            local a, b = tostring(line or ""):match("^(%-?[%d%.]+) (%-?[%d%.]+)")
+            local read, line = pcall(function() return r:readLine() end)
+            pcall(function() r:close() end)
+            local a, b = tostring(read and line or ""):match("^(%-?[%d%.]+) (%-?[%d%.]+)$")
             a, b = tonumber(a), tonumber(b)
-            if a and b then dx, F.cdy[pn] = a, b end
+            if a and b and a * 0 == 0 and b * 0 == 0 then dx, F.cdy[pn] = a, b end
         end
         F.cdx[pn] = dx
     end
@@ -304,12 +305,13 @@ function F.dragEnd(p, cancel)
         local pn, S = p.playerNum, p._fS or 1
         local dx = (p:getX() + p.width / 2 - p._tsX - p._tsW / 2) / S
         local dy = (p:getY() + p.height - p._tsY - p._tsH) / S
-        F.cdx[pn], F.cdy[pn] = dx, dy
-        local ok, w = pcall(getFileWriter, F.posFile(pn), true, false)
+        local ok, w = pcall(MDADStorage.writer, F.posFile(pn), false)
         if ok and w then
-            w:write(string.format("%.2f %.2f", dx, dy))
-            w:close()
+            pcall(function() w:write(string.format("%.2f %.2f", dx, dy)) end)
+            pcall(function() w:close() end)
         end
+        -- 排版重新讀實際保存值，避免 PrintWriter 吞錯後只在本場看似成功。
+        F.cdx[pn] = nil
     end
     p._fDragMoved = false
     if p._fsd then F.reposition(p) end
