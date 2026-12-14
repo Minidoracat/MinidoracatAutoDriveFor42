@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1214x"
+Drive.REV = "1214y"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -19929,12 +19929,16 @@ local function onPlayerUpdate(player, viaTick)
     -- 「停止導航」之後不該還有人跟他搶煞車（§6.4「失效即交還控制」）。
     if s.legToken then
         local trip = TRIP.api()
-        if not trip or trip.getNavLeg(playerNum) ~= s.legToken then
+        local token, stopId
+        if trip then token, stopId = trip.getNavLeg(playerNum) end
+        if not trip or token ~= s.legToken then
             -- 只有讀到不同 token 才確認已撤銷；介面缺席仍須保存待交還紀錄。
             if trip then s.legToken = nil end
             Drive.stop(playerNum, trip and TRIP.lostKey(trip, playerNum) or KEY_API)
             return
         end
+        -- 單站改目標沿用 token：ETA 樣本（sessionGoal）要標新站，E 款航線條才收得到新距離。
+        s.legStopId = stopId
     end
 
     local now = getTimestampMs()

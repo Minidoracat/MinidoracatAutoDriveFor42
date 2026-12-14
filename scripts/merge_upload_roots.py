@@ -14,6 +14,7 @@
 """
 import contextlib
 import io
+import math
 import os
 import re
 import shutil
@@ -41,6 +42,8 @@ def read_lines(path):
         text = fh.read()
     if text and not text.endswith("\n"):
         raise ValueError(f"{path}：最後一列沒有 LF（寫入未完成？）")
+    if "\r" in text:  # 伺服器的 readLine 在 CR 也切行，CRLF 或裸 CR 都會讓它讀到別的列
+        raise ValueError(f"{path}：含 CR，伺服器讀到的列會和這裡不同")
     return text.split("\n")[:-1] if text else []
 
 
@@ -65,7 +68,8 @@ def read_index(path):
         if t[0] == "C" and len(t) == 15:
             folder = t[3]
             ok = (int_in(t[4], 1, SLOTS) and int_in(t[5], 1, CLIP_MAX) and int_in(t[7], 1, 9)
-                  and re.match(r"^-?[0-9]+(\.[0-9]+)?$", t[2]) and folder and not BAD_FOLDER.search(folder)
+                  and re.match(r"^-?[0-9]+(\.[0-9]+)?$", t[2]) and math.isfinite(float(t[2]))
+                  and folder and not BAD_FOLDER.search(folder)
                   and ".." not in folder and not re.match(r"^[.\s]", folder))
             if not ok:
                 raise ValueError(f"{path}:{no}：C 列欄位不合伺服器規則 {line[:80]!r}")
@@ -143,17 +147,16 @@ def plan(old_root, new_root):
         return [n for n in range(1, SUM_FILES + 1) if os.path.lexists(os.path.join(root, f"summary-{n}.log"))]
 
     new_state = state(new_root)
-    old_idx = read_index(os.path.join(old_root, "index.txt"))
     new_idx = read_index(os.path.join(new_root, "index.txt"))
-    if new_state is not None:  # 私根有狀態檔就只看私根（舊根狀態被遮住）
+    if new_state is not None:  # 私根有狀態檔就只看私根（被遮住的舊檔壞了也不影響候選，不讀）
         if new_state != b"ready\n":
             conflicts.append(f"私根 storage-state.txt＝{new_state[:20]!r}：有未完成的轉換，先查原因，不合併")
         elif new_idx is None:
             conflicts.append("私根已 ready 卻沒有 index.txt：候選會以 index-not-current 停寫，要人工查")
         else:
             cur = f"summary-{new_idx[1]}.log"
-            old_cur = read_summary(os.path.join(old_root, cur))
-            if old_cur is not None and not os.path.lexists(os.path.join(new_root, cur)):
+            old_cur = None if os.path.lexists(os.path.join(new_root, cur)) else read_summary(os.path.join(old_root, cur))
+            if old_cur is not None:
                 # 已 ready 但目前檔只在舊根：候選會以 summary-legacy-only 停寫，照樣複製過去
                 writes[cur] = "".join(line + "\n" for _, _, line in old_cur)
                 notes.append(f"私根已有 ready，但 {cur}（目前檔）只在舊根：複製到私根（{len(old_cur)} 列），不必再寫 storage-state.txt")
@@ -161,6 +164,7 @@ def plan(old_root, new_root):
             if not conflicts and not writes:
                 notes.append("私根已有 ready：候選不會因雙根停寫，不必合併")
         return writes, notes, conflicts
+    old_idx = read_index(os.path.join(old_root, "index.txt"))
     old_state = state(old_root)
     if old_state is not None and old_state != b"ready\n":
         conflicts.append(f"舊根 storage-state.txt＝{old_state[:20]!r}：有未完成的轉換，先查原因，不合併")
@@ -225,6 +229,7 @@ def inside(path, root):
 
 
 def run(old_root, new_root, out):
+    out = os.path.realpath(out)  # 檢查、建目錄、寫檔都用同一條解析後的路徑（`x/../y` 不能先建出 x）
     if os.path.lexists(out):
         print(f"{out} 已存在：換一個新目錄，避免混到上一次的輸出", file=sys.stderr)
         return 1
@@ -271,6 +276,9 @@ def run(old_root, new_root, out):
 
 
 def self_test():
+    if not __debug__:
+        print("self-test 要啟用 assert：不要帶 -O 或 PYTHONOPTIMIZE", file=sys.stderr)
+        return 1
     def row(cid, slot, ts, drive):
         return "\t".join(["C", cid, str(ts), "Synth", str(slot), "23", "stuck", "2", "", "1209e", "Base.Car", "10", "20", "Synth", str(drive)])
 
@@ -383,7 +391,25 @@ def self_test():
     assert rc == 0 and got.get("summary-1.log") == old["summary-1.log"] and "storage-state.txt" not in got, got
     rc, got = case(old, dict(ready_new, **{"index.txt": idx_new}))
     assert rc == 0 and got.get("summary-2.log") == old["summary-2.log"], got
-    print("merge_upload_roots self-test: 27 cases OK")
+    # 第 2 輪反例：溢位時間、CR、被遮住的壞舊檔、帶 .. 的輸出路徑
+    rc, got = case(old, dict(new, **{"index.txt": idx_new + row("Synth/clip-03.log@9", 3, "9" * 400, 6) + "\n"}))
+    assert rc == 1 and got == {}, got
+    cr = dict(old, **{"summary-1.log": '{"srv":1,"u":"Synth","t":"sum",\r"drive":1}\n'})
+    rc, got = case(cr, ready_new)
+    assert rc == 1 and got == {}, got
+    shadowed = {"index.txt": idx_old[:-1], "storage-state.txt": "pending\n", "summary-2.log": '{"srv":1'}
+    rc, got = case(shadowed, dict(new, **{"storage-state.txt": "ready\n"}))
+    assert rc == 0 and "不必合併" in got["MERGE.txt"], got
+    tmp = tempfile.mkdtemp(prefix="mdad-merge-")
+    o, n = os.path.join(tmp, "old"), os.path.join(tmp, "new")
+    os.makedirs(o)
+    tree(n, new)
+    before = sorted(os.walk(n))
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        rc = run(o, n, os.path.join(n, "storage-state.txt", "..", "..", "result"))
+    assert rc == 0 and sorted(os.walk(n)) == before and os.path.isdir(os.path.join(tmp, "result")), "no dirs created in a root"
+    shutil.rmtree(tmp)
+    print("merge_upload_roots self-test: 31 cases OK")
     return 0
 
 

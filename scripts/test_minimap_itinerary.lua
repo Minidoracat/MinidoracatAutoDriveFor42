@@ -672,6 +672,9 @@ do
         assert(MDAD.Drive.isActive(0) and MDAD.Drive.debugSession(0).legToken == heldToken
             and api.getNavTarget(0) == 60 and api.getNavItinerary(0).claimed,
             "auto-drive keeps driving the same claimed leg toward the new target")
+        local _, newStop = api.getNavLeg(0)
+        assert(newStop and MDAD.Drive.debugSession(0).legStopId == newStop,
+            "same-token retarget moves the session's stop id, so ETA samples are tagged with the new stop")
         dveh._stopped, dveh._speed = true, 0
         resetTrip(false)
         print("test_minimap_itinerary: PASS (real itinerary, graph, preview, driver, manual stops, automatic continuation and real-voice arrival pause)")
