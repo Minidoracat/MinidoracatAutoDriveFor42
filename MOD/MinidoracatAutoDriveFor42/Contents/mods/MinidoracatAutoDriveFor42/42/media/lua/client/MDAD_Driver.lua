@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1215a"
+Drive.REV = "1215b"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -19695,7 +19695,7 @@ function Drive.etaTick(s, now)
     if last and now > last and now - last <= TUNE.ETA_GAP_MS then
         s.etaElapsed = s.etaElapsed + (now - last) / 1000
     end
-    if now < (s.etaNextMs or 0) then return end
+    if s.etaHold or now < (s.etaNextMs or 0) then return end
     s.etaNextMs = now + TUNE.ETA_STEP_MS
     local profile = s.profile
     if not profile or profile.ready ~= true or s.profileTargetSeq ~= s.targetSeq then return end
@@ -19939,15 +19939,10 @@ local function onPlayerUpdate(player, viaTick)
         end
         if stopId ~= s.legStopId then
             -- 單站改目標沿用 token：ETA 樣本（sessionGoal）改標新站，E 款航線條才收得到新距離。
-            -- etaTick 在取路之前跑：本幀就取路（座標變了會推進 targetSeq、擋到新剖面建好），
-            -- 這一步不出樣，免得舊剖面的距離被標成新站。
+            -- 舊剖面的距離不屬新站：下一次取到路線（座標變了會推進 targetSeq、擋到新剖面）之前不出樣。
+            -- 不提前取路：大路網新目標第一幀必回 building，有 claim 時會被當成路線遺失。arrive 不取路，整段不出樣。
             s.legStopId = stopId
-            s.nextRouteMs = 0
-            s.etaNextMs = getTimestampMs() + TUNE.ETA_STEP_MS
-            if s.mode == "arrive" then
-                -- arrive 每幀在取路前返回，剖面不會換：清掉 ETA，煞停收尾期間不再從舊站剖面出樣
-                s.etaSec, s.etaDistM, s.etaEnd, s.etaTarget = nil, nil, nil, nil
-            end
+            s.etaHold = true
         end
     end
 
@@ -20136,6 +20131,7 @@ local function onPlayerUpdate(player, viaTick)
             Drive.stop(playerNum, KEY_LOST)
             return
         end
+        s.etaHold = nil
 
         local targetChanged = finite(s.lastTx) and finite(s.lastTy)
             and finite(tx) and finite(ty)

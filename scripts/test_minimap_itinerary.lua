@@ -677,6 +677,18 @@ do
             assert(etaTag ~= stopB or (etaDist and etaDist <= 60 - dveh._x + 1),
                 "a distance tagged with the new stop comes from the new route, not the old profile")
         end
+        ss.nextRouteMs = 0
+        local resumed
+        for _ = 1, 120 do
+            pump()
+            local _, etaDist, etaTag = MDAD.Drive.etaSeconds(0)
+            if etaTag == stopB then
+                assert(etaDist <= 60 - dveh._x + 1, "resumed ETA measures the new route")
+                resumed = true
+                break
+            end
+        end
+        assert(resumed, "ETA resumes for the new stop once the new route is in")
         assert(MDAD.Drive.isActive(0) and MDAD.Drive.debugSession(0).legToken == heldToken
             and api.getNavTarget(0) == 60 and api.getNavItinerary(0).claimed,
             "auto-drive keeps driving the same claimed leg toward the new target")
