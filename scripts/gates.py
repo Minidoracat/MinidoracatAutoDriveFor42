@@ -1,6 +1,6 @@
 """一次跑全部離線閘門，逐支判綠並印表；任一不綠 exit 1。repo 根目錄執行：
 
-    python scripts/gates.py              # 全部 15 支（並行）
+    python scripts/gates.py              # 全部 16 支（並行）
     python scripts/gates.py -v           # 不綠的那支另印最後 40 行
     python scripts/gates.py --self-test  # 判讀規則自測
 
@@ -37,6 +37,8 @@ GATES = [
     ("lua scripts/test_upload.lua", TALLY),
     ("lua scripts/test_relay.lua", TALLY),
     ("lua scripts/test_dash_picker.lua", re.compile(r"test_dash_picker: \d+ 項斷言、(?P<fail>\d+) 項失敗$")),
+    # 42.23 雙根上傳合併工具：判斷要和 MDAD_UploadServer.lua load() 一致，改伺服器時一起紅
+    ("python scripts/merge_upload_roots.py --self-test", re.compile(r"merge_upload_roots self-test: \d+ cases OK$")),
 ]
 FAIL_LINE = re.compile(r"(?:^|[\s\[])FAIL(?:\]|:|\s|$)")
 SUMMARY_LINE = re.compile(r"/ FAIL \d+ /")   # verify 的摘要行本身含 FAIL

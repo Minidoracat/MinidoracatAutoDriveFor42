@@ -5,7 +5,8 @@
 
 舊根＝<cache>/Lua/MinidoracatAutoDrive/Uploads，私根＝<cache>/mod_storage/minidoracatautodrivefor42/MinidoracatAutoDrive/Uploads。
 兩根都只讀；輸出目錄必須不存在。停服、兩根先整包備份後再跑，照輸出的 MERGE.txt 把檔案複製進私根，storage-state.txt 最後複製。
-結束碼：0＝輸出完成或不必合併、2＝衝突（只寫 MERGE.txt，要人工裁定）、1＝用法或讀檔錯誤。
+結束碼：0＝輸出完成或不必合併、2＝衝突（只寫 MERGE.txt，要人工裁定）、1＝用法、路徑或讀檔錯誤（含 index 不合伺服器規則）。
+候選只在第一筆有效上傳時檢查（不是開機），所以驗收要實際收一趟。
 
 為什麼只合併 summary：舊碼在 42.23 第一次開機就把完整索引 compact 進私根（之後的列都追加在私根），片段缺私檔時伺服器
 自己會讀舊根；只有舊根最後一個 S 指的 summary-N 被第一次追加遮住（appender 不複製舊根內容）。其他 summary-N
@@ -22,6 +23,8 @@ import tempfile
 HEADER = "# type\tid\tserverTs\tfolder\tslot\tbytes\tkind\tpri\ttrig\trev\tveh\tx\ty\tuser\tdrive"
 SUM_FILES = 8
 SUM_FILE_MAX = 1048576
+SLOTS = 32
+CLIP_MAX = 1000000
 SUM_LINE = re.compile(r'^\{"srv":(\d+),"u":("(?:[^"\\]|\\.)*"),')
 
 
@@ -41,22 +44,39 @@ def read_lines(path):
     return text.split("\n")[:-1] if text else []
 
 
+INT = re.compile(r"^[0-9]+$")
+BAD_FOLDER = re.compile(r'[\x00-\x1f/\\:*?"<>|]')
+
+
+def int_in(s, lo, hi):
+    return bool(INT.match(s)) and lo <= int(s) <= hi
+
+
 def read_index(path):
-    """回傳 (C 列 id→整列, 最後 S)；檔案不存在回 None。"""
+    """照伺服器 replay() 的規則驗每一列（比它嚴不比它鬆）；回傳 (C 列 id→整列, 最後 S)，檔案不存在回 None。"""
     lines = read_lines(path)
     if lines is None:
         return None
     if not lines or lines[0] != HEADER:
         raise ValueError(f"{path}：檔頭不符")
     rows, last_s = {}, None
-    for line in lines[1:]:
+    for no, line in enumerate(lines[1:], 2):
         t = line.split("\t")
         if t[0] == "C" and len(t) == 15:
+            folder = t[3]
+            ok = (int_in(t[4], 1, SLOTS) and int_in(t[5], 1, CLIP_MAX) and int_in(t[7], 1, 9)
+                  and re.match(r"^-?[0-9]+(\.[0-9]+)?$", t[2]) and folder and not BAD_FOLDER.search(folder)
+                  and ".." not in folder and not re.match(r"^[.\s]", folder))
+            if not ok:
+                raise ValueError(f"{path}:{no}：C 列欄位不合伺服器規則 {line[:80]!r}")
             rows[t[1]] = line
-        elif t[0] == "S" and len(t) == 2 and t[1].isdigit() and 1 <= int(t[1]) <= SUM_FILES:
+        elif t[0] == "X" and len(t) == 3:
+            if not int_in(t[2], 1, SLOTS):
+                raise ValueError(f"{path}:{no}：X 列槽號不合 {line[:80]!r}")
+        elif t[0] == "S" and len(t) == 2 and int_in(t[1], 1, SUM_FILES):
             last_s = int(t[1])
-        elif not (t[0] == "X" and len(t) == 3):
-            raise ValueError(f"{path}：無法辨識的列 {line[:80]!r}")
+        else:
+            raise ValueError(f"{path}:{no}：無法辨識的列 {line[:80]!r}")
     if last_s is None:
         raise ValueError(f"{path}：沒有 S 列")
     return rows, last_s
@@ -93,37 +113,77 @@ def merge_summary(old, new):
     return merged, dups, conflicts
 
 
+def check_current(root, s, label, text=None):
+    """候選 load() 對目前摘要檔的判法；text 給了就驗它（要複製進去的內容），否則讀 root 那份。回衝突列。"""
+    name = f"summary-{s}.log"
+    if text is None:
+        rows = read_summary(os.path.join(root, name))
+        text = None if rows is None else "".join(line + "\n" for _, _, line in rows)
+    if text is None:
+        return [f"{label} {name}（S 指的目前檔）不存在：候選會以 summary-missing 停寫，要先找回來源"] if s != 1 else []
+    if text == "":
+        return [f"{label} {name}（目前檔）是空檔：候選會以 summary-invalid 停寫，要人工處理"]
+    if units(text) > SUM_FILE_MAX:
+        return [f"{label} {name}（目前檔）{units(text)} 單位超過 {SUM_FILE_MAX}：候選會以 summary-invalid 停寫，要人工決定留哪些列"]
+    return []
+
+
 def plan(old_root, new_root):
-    """回 (要寫的檔 名→內容, 報告列, 衝突列)。不寫任何檔。"""
+    """回 (要寫的檔 名→內容, 報告列, 衝突列)。不寫任何檔。判斷順序照候選 MDAD_UploadServer.lua load()。"""
     writes, notes, conflicts = {}, [], []
-    for root, label in ((old_root, "舊根"), (new_root, "私根")):
-        state = os.path.join(root, "storage-state.txt")
-        if os.path.lexists(state):
-            with open(state, "rb") as fh:
-                body = fh.read()
-            if body != b"ready\n":
-                conflicts.append(f"{label} storage-state.txt＝{body[:20]!r}：有未完成的轉換，先查原因，不合併")
-            elif label == "私根":
-                notes.append("私根已有 ready：候選不會因雙根停寫，不必合併")
-                return writes, notes, conflicts
-    if conflicts:
-        return writes, notes, conflicts
+
+    def state(root):
+        path = os.path.join(root, "storage-state.txt")
+        if not os.path.lexists(path):
+            return None
+        with open(path, "rb") as fh:
+            return fh.read()
+
+    def sums(root):
+        return [n for n in range(1, SUM_FILES + 1) if os.path.lexists(os.path.join(root, f"summary-{n}.log"))]
+
+    new_state = state(new_root)
     old_idx = read_index(os.path.join(old_root, "index.txt"))
     new_idx = read_index(os.path.join(new_root, "index.txt"))
-    new_sums = [n for n in range(1, SUM_FILES + 1) if os.path.lexists(os.path.join(new_root, f"summary-{n}.log"))]
-    if new_idx is None:
-        if new_sums:
-            conflicts.append(f"私根沒有 index.txt 卻有 summary {new_sums}：不是舊碼留下的狀態，要人工查")
+    if new_state is not None:  # 私根有狀態檔就只看私根（舊根狀態被遮住）
+        if new_state != b"ready\n":
+            conflicts.append(f"私根 storage-state.txt＝{new_state[:20]!r}：有未完成的轉換，先查原因，不合併")
+        elif new_idx is None:
+            conflicts.append("私根已 ready 卻沒有 index.txt：候選會以 index-not-current 停寫，要人工查")
         else:
-            notes.append("私根沒有 index.txt：候選開機會自己從舊根搬移，不必合併")
+            cur = f"summary-{new_idx[1]}.log"
+            old_cur = read_summary(os.path.join(old_root, cur))
+            if old_cur is not None and not os.path.lexists(os.path.join(new_root, cur)):
+                # 已 ready 但目前檔只在舊根：候選會以 summary-legacy-only 停寫，照樣複製過去
+                writes[cur] = "".join(line + "\n" for _, _, line in old_cur)
+                notes.append(f"私根已有 ready，但 {cur}（目前檔）只在舊根：複製到私根（{len(old_cur)} 列），不必再寫 storage-state.txt")
+            conflicts.extend(check_current(new_root, new_idx[1], "私根", writes.get(cur)))
+            if not conflicts and not writes:
+                notes.append("私根已有 ready：候選不會因雙根停寫，不必合併")
+        return writes, notes, conflicts
+    old_state = state(old_root)
+    if old_state is not None and old_state != b"ready\n":
+        conflicts.append(f"舊根 storage-state.txt＝{old_state[:20]!r}：有未完成的轉換，先查原因，不合併")
+        return writes, notes, conflicts
+    if old_state is not None and old_idx is None:
+        conflicts.append("舊根有 ready 卻沒有 index.txt：候選會以 index-legacy-missing 停寫，舊片段歸屬要人工查")
+        return writes, notes, conflicts
+    if old_idx is None and sums(old_root):
+        conflicts.append(f"舊根沒有 index.txt 卻有 summary {sums(old_root)}：不是舊碼留下的狀態，要人工查")
+        return writes, notes, conflicts
+    if new_idx is None:
+        if sums(new_root):
+            conflicts.append(f"私根沒有 index.txt 卻有 summary {sums(new_root)}：不是舊碼留下的狀態，要人工查")
+        elif old_idx is not None:
+            conflicts.extend(check_current(old_root, old_idx[1], "舊根"))
+            if not conflicts:
+                notes.append("私根沒有 index.txt：候選第一次收件時會自己從舊根搬移，不必合併")
+        else:
+            notes.append("兩根都沒有 index.txt：候選當新服，不必合併")
         return writes, notes, conflicts
     new_rows, s_cur = new_idx
     if old_idx is None:
-        old_sums = [n for n in range(1, SUM_FILES + 1) if os.path.lexists(os.path.join(old_root, f"summary-{n}.log"))]
-        if old_sums:
-            conflicts.append(f"舊根沒有 index.txt 卻有 summary {old_sums}：不是舊碼留下的狀態，要人工查")
-        else:
-            notes.append("舊根沒有 index.txt：私根就是全部，只需寫 ready")
+        notes.append("舊根沒有 index.txt：私根就是全部，只需寫 ready")
         s0 = None
     else:
         old_rows, s0 = old_idx
@@ -149,29 +209,33 @@ def plan(old_root, new_root):
             continue
         lines, dups, bad = merge_summary(old, new)
         conflicts.extend(f"{name} {c}" for c in bad)
-        size = sum(units(line) + 1 for line in lines)
-        if size > SUM_FILE_MAX:
-            conflicts.append(f"{name}：合併後 {size} 單位超過 {SUM_FILE_MAX}，要人工決定留哪些列")
-        writes[name] = "\n".join(lines) + "\n" if lines else ""
+        writes[name] = "".join(line + "\n" for line in lines)
         notes.append(f"{name}：舊根 {len(old)} 列＋私根 {len(new)} 列，重放去重 {dups} 列，合併 {len(lines)} 列")
     # 寫 ready 之前照候選 load() 的判法看目前檔，否則開服仍會停寫。
-    cur = f"summary-{s_cur}.log"
-    cur_text = writes.get(cur)
-    if cur_text is None:
-        cur_lines = read_lines(os.path.join(new_root, cur))  # 只在舊根的目前檔已在 writes
-        cur_text = None if cur_lines is None else "".join(line + "\n" for line in cur_lines)
-    if cur_text is None and s_cur != 1:
-        conflicts.append(f"{cur}（私根 S 指的目前檔）兩根都沒有：候選會以 summary-missing 停寫，要先找回來源")
-    elif cur_text == "":
-        conflicts.append(f"{cur}（目前檔）是空檔：候選會以 summary-invalid 停寫，要人工處理")
+    conflicts.extend(check_current(new_root, s_cur, "合併後", writes.get(f"summary-{s_cur}.log")))
     if not conflicts:
         writes["storage-state.txt"] = "ready\n"
     return writes, notes, conflicts
 
 
+def inside(path, root):
+    path, root = os.path.realpath(path), os.path.realpath(root)
+    return os.path.normcase(path) == os.path.normcase(root) or \
+        os.path.normcase(path).startswith(os.path.normcase(root).rstrip(os.sep) + os.sep)
+
+
 def run(old_root, new_root, out):
     if os.path.lexists(out):
         print(f"{out} 已存在：換一個新目錄，避免混到上一次的輸出", file=sys.stderr)
+        return 1
+    if not (os.path.isdir(old_root) and os.path.isdir(new_root)):
+        print("舊根與私根都要是已存在的 Uploads 目錄（路徑打錯會把舊根當成空的）", file=sys.stderr)
+        return 1
+    if inside(old_root, new_root) or inside(new_root, old_root):
+        print("舊根與私根是同一處或互相包含：檢查參數", file=sys.stderr)
+        return 1
+    if inside(out, old_root) or inside(out, new_root):
+        print(f"{out} 在輸入根裡：輸出要放在兩根以外，工具不得改動兩根", file=sys.stderr)
         return 1
     try:
         writes, notes, conflicts = plan(old_root, new_root)
@@ -190,8 +254,16 @@ def run(old_root, new_root, out):
         if copies or "storage-state.txt" in writes:
             report += ["", "## 複製步驟（停服中）", "1. 兩根整包備份並記 sha256。"]
             report += [f"{i}. 複製 {n} 到私根 Uploads/（覆蓋）。" for i, n in enumerate(copies, 2)]
-            report += [f"{len(copies) + 2}. 最後複製 storage-state.txt。",
-                       f"{len(copies) + 3}. 開服後 console 不得出現 `upload storage paused`；再用取件工具取一次核對。"]
+            k = len(copies) + 2
+            if "storage-state.txt" in writes:
+                report += [f"{k}. 最後複製 storage-state.txt（摘要都蓋好之後；先放 ready 會讓候選讀未合併的摘要）。"]
+                k += 1
+        else:
+            k = 1
+            report += ["", "## 驗收"]
+        # 伺服器在第一筆有效上傳時才跑 load()，開機本身不印 paused。
+        report += [f"{k}. 開服後讓一位已開「分享診斷」的測試玩家完成一趟上傳：console 不得出現 `upload storage paused`，"
+                   "私根 summary 多出這一趟；再用取件工具取一次核對。"]
     with open(os.path.join(out, "MERGE.txt"), "w", encoding="utf-8", newline="") as fh:
         fh.write("\n".join(report) + "\n")
     print("\n".join(report))
@@ -215,13 +287,16 @@ def self_test():
     def case(old_files, new_files):
         tmp = tempfile.mkdtemp(prefix="mdad-merge-")
         old, new, out = (os.path.join(tmp, d) for d in ("old", "new", "out"))
+        os.makedirs(old)
+        os.makedirs(new)
         tree(old, old_files)
         tree(new, new_files)
         before = {p: open(p, "rb").read() for d in (old, new) for p in _walk(d)}
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             rc = run(old, new, out)
         assert before == {p: open(p, "rb").read() for d in (old, new) for p in _walk(d)}, "inputs must stay byte-identical"
-        got = {n: open(os.path.join(out, n), encoding="utf-8", newline="").read() for n in os.listdir(out)}
+        names = os.listdir(out) if os.path.isdir(out) else []
+        got = {n: open(os.path.join(out, n), encoding="utf-8", newline="").read() for n in names}
         shutil.rmtree(tmp)
         return rc, got
 
@@ -278,7 +353,37 @@ def self_test():
     big = "".join(s(1000 + i, 9, ',"pad":"' + "x" * 1000 + '"') + "\n" for i in range(1100))
     rc, got = case(old, dict(new, **{"summary-2.log": big}))
     assert rc == 2 and "超過" in got["MERGE.txt"], got["MERGE.txt"]
-    print("merge_upload_roots self-test: 15 cases OK")
+    # 審查反例（1215）：候選 load() 會停寫的狀態都不能拿到 ready
+    rc, got = case({"storage-state.txt": "ready\n", "Synth/clip-01.log": s(1, 1) + "\n"}, {"index.txt": HEADER + "\nS\t1\n"})
+    assert rc == 2 and "index-legacy-missing" in got["MERGE.txt"], got  # RC 測試版留下的孤兒 ready
+    rc, got = case(old, dict(new, **{"index.txt": idx_new + "X\tSynth\t33\n"}))
+    assert rc == 1 and got == {}, got  # index 列不合伺服器 replay
+    rc, got = case(old, dict(new, **{"index.txt": idx_new + "S\t3\n", "summary-3.log": big}))
+    assert rc == 2 and "summary-invalid" in got["MERGE.txt"], got  # 只在私根的目前檔超限
+    rc, got = case(old, {"storage-state.txt": "ready\n"})
+    assert rc == 2 and "index-not-current" in got["MERGE.txt"], got
+    rc, got = case(dict(old, **{"storage-state.txt": "pending\n"}), dict(new, **{"storage-state.txt": "ready\n"}))
+    assert rc == 0 and set(got) == {"MERGE.txt"} and "不必合併" in got["MERGE.txt"], got  # 私根狀態遮住舊根
+    rc, got = case(dict(old, **{"index.txt": idx_old + "S\t3\n"}), {})
+    assert rc == 2 and "summary-missing" in got["MERGE.txt"], got  # 不必合併的分支也照候選驗舊根目前檔
+
+    tmp = tempfile.mkdtemp(prefix="mdad-merge-")
+    o, n = os.path.join(tmp, "old"), os.path.join(tmp, "new")
+    tree(n, new)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        assert run(o, n, o) == 1 and not os.path.lexists(o), "output must not become an input root"
+        os.makedirs(o)
+        assert run(o, n, os.path.join(n, "out")) == 1 and not os.path.lexists(os.path.join(n, "out"))
+        assert run(n, n, os.path.join(tmp, "out")) == 1
+        assert run(os.path.join(tmp, "typo"), n, os.path.join(tmp, "out")) == 1 and not os.path.lexists(os.path.join(tmp, "out"))
+    shutil.rmtree(tmp)
+
+    ready_new = {"index.txt": idx_new.replace("S\t2", "S\t1"), "storage-state.txt": "ready\n"}  # 已 ready、目前檔只在舊根
+    rc, got = case(old, ready_new)
+    assert rc == 0 and got.get("summary-1.log") == old["summary-1.log"] and "storage-state.txt" not in got, got
+    rc, got = case(old, dict(ready_new, **{"index.txt": idx_new}))
+    assert rc == 0 and got.get("summary-2.log") == old["summary-2.log"], got
+    print("merge_upload_roots self-test: 27 cases OK")
     return 0
 
 
