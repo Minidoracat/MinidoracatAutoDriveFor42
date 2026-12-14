@@ -119,7 +119,11 @@ def plan(old_root, new_root):
         return writes, notes, conflicts
     new_rows, s_cur = new_idx
     if old_idx is None:
-        notes.append("舊根沒有 index.txt：私根就是全部，只需寫 ready")
+        old_sums = [n for n in range(1, SUM_FILES + 1) if os.path.lexists(os.path.join(old_root, f"summary-{n}.log"))]
+        if old_sums:
+            conflicts.append(f"舊根沒有 index.txt 卻有 summary {old_sums}：不是舊碼留下的狀態，要人工查")
+        else:
+            notes.append("舊根沒有 index.txt：私根就是全部，只需寫 ready")
         s0 = None
     else:
         old_rows, s0 = old_idx
@@ -136,7 +140,7 @@ def plan(old_root, new_root):
             continue
         if new is None:
             if n == s_cur:  # 目前檔只在舊根：候選有 ready 時會以 summary-legacy-only 停寫
-                writes[name] = old and "\n".join(line for _, _, line in old) + "\n"
+                writes[name] = "".join(line + "\n" for _, _, line in old)
                 notes.append(f"{name}：只在舊根且是目前檔，複製到私根（{len(old)} 列）")
             continue
         if n != s0:
@@ -150,6 +154,16 @@ def plan(old_root, new_root):
             conflicts.append(f"{name}：合併後 {size} 單位超過 {SUM_FILE_MAX}，要人工決定留哪些列")
         writes[name] = "\n".join(lines) + "\n" if lines else ""
         notes.append(f"{name}：舊根 {len(old)} 列＋私根 {len(new)} 列，重放去重 {dups} 列，合併 {len(lines)} 列")
+    # 寫 ready 之前照候選 load() 的判法看目前檔，否則開服仍會停寫。
+    cur = f"summary-{s_cur}.log"
+    cur_text = writes.get(cur)
+    if cur_text is None:
+        cur_lines = read_lines(os.path.join(new_root, cur))  # 只在舊根的目前檔已在 writes
+        cur_text = None if cur_lines is None else "".join(line + "\n" for line in cur_lines)
+    if cur_text is None and s_cur != 1:
+        conflicts.append(f"{cur}（私根 S 指的目前檔）兩根都沒有：候選會以 summary-missing 停寫，要先找回來源")
+    elif cur_text == "":
+        conflicts.append(f"{cur}（目前檔）是空檔：候選會以 summary-invalid 停寫，要人工處理")
     if not conflicts:
         writes["storage-state.txt"] = "ready\n"
     return writes, notes, conflicts
@@ -217,7 +231,7 @@ def self_test():
     old = {"index.txt": idx_old, "summary-1.log": s(50, 0) + "\n", "summary-2.log": s(100, 1) + "\n" + s(200, 2) + "\n"}
     new = {"index.txt": idx_new, "summary-2.log": s(300, 3) + "\n" + s(400, 4) + "\n"}
 
-    rc, got = case(old, new)  # 無交集：串接、排序、寫 ready
+    rc, got = case(old, new)  # 無交集：舊根接私根、寫 ready
     assert rc == 0 and got["storage-state.txt"] == "ready\n", got
     assert [int(x) for x in re.findall(r'"drive":(\d+)', got["summary-2.log"])] == [1, 2, 3, 4], got["summary-2.log"]
     assert "summary-1.log" not in got, "non-current legacy-only summary stays in Lua/"
@@ -245,6 +259,14 @@ def self_test():
 
     rc, got = case(old, {"index.txt": idx_new})  # 目前檔只在舊根：複製
     assert rc == 0 and got["summary-2.log"] == old["summary-2.log"], got
+    rc, got = case(dict(old, **{"summary-2.log": ""}), {"index.txt": idx_new})  # 目前檔只在舊根且是空檔
+    assert rc == 2 and set(got) == {"MERGE.txt"} and "summary-invalid" in got["MERGE.txt"], got
+    rc, got = case(old, {"index.txt": idx_new + "S\t3\n"})  # 目前檔 3 兩根都沒有
+    assert rc == 2 and set(got) == {"MERGE.txt"} and "summary-missing" in got["MERGE.txt"], got
+    rc, got = case({"summary-1.log": s(50, 0) + "\n"}, new)  # 舊根缺 index 卻有摘要
+    assert rc == 2 and set(got) == {"MERGE.txt"} and "舊根沒有 index.txt" in got["MERGE.txt"], got
+    rc, got = case({}, {"index.txt": idx_new})  # 只有私根、目前檔 2 不在：候選本來就會停，不能寫 ready
+    assert rc == 2 and "summary-missing" in got["MERGE.txt"], got
 
     rc, got = case(old, dict(new, **{"storage-state.txt": "pending\n"}))
     assert rc == 2 and set(got) == {"MERGE.txt"}, got
@@ -256,7 +278,7 @@ def self_test():
     big = "".join(s(1000 + i, 9, ',"pad":"' + "x" * 1000 + '"') + "\n" for i in range(1100))
     rc, got = case(old, dict(new, **{"summary-2.log": big}))
     assert rc == 2 and "超過" in got["MERGE.txt"], got["MERGE.txt"]
-    print("merge_upload_roots self-test: 11 cases OK")
+    print("merge_upload_roots self-test: 15 cases OK")
     return 0
 
 
