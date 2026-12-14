@@ -176,7 +176,8 @@ local function splitLines(content)
     return lines
 end
 
-function getFileWriter(path, _, append)
+local fakeIO = {}
+function fakeIO.writer(path, append)
     writerCalls = writerCalls + 1
     writerOpens[#writerOpens + 1] = { path = path, append = append == true }
     if failWriter or writerCalls == failOpenAt or (failPath and path == failPath) then
@@ -201,7 +202,7 @@ function getFileWriter(path, _, append)
     }
 end
 
-function getFileReader(path, _)
+function fakeIO.reader(path)
     readerCalls = readerCalls + 1
     if lockLiveReads and (openWriters[path] or 0) > 0 then return nil end
     local content = files[path]
@@ -214,6 +215,26 @@ function getFileReader(path, _)
             return lines[idx]
         end,
         close = function() end,
+    }
+end
+
+-- 42.23 起只走 ModStorage。一般情境＝沒有舊根的乾淨安裝；雙根案例另用 storage_fixture。
+function fileExists(path)
+    local private = "C:/Zomboid/mod_storage/minidoracatautodrivefor42/"
+    if path:sub(1, #private) ~= private then return false end
+    local rel = path:sub(#private + 1)
+    if files[rel] ~= nil then return true end
+    for name in pairs(files) do
+        if name:sub(1, #rel + 1) == rel .. "/" then return true end
+    end
+    return false
+end
+function getModStorage(id)
+    assert(id == "MinidoracatAutoDriveFor42")
+    return {
+        reader = function(_, path) return fakeIO.reader(path) end,
+        writer = function(_, path) return fakeIO.writer(path, false) end,
+        appender = function(_, path) return fakeIO.writer(path, true) end,
     }
 end
 
@@ -336,8 +357,8 @@ checkEq(MDADDiagnostics.start(0, nil, profile), false, "disabled start reports i
 MDADDiagnostics.sample(0, nowMs, 10, 20, 0, 30, 30, 100, 0, 0, 0, 0, "follow", 2, true, nil)
 MDADDiagnostics.event(0, "x")
 MDADDiagnostics.stop(0, "end")
-checkEq(writerCalls, w0, "no getFileWriter")
-checkEq(readerCalls, r0, "no getFileReader")
+checkEq(writerCalls, w0, "no writer open")
+checkEq(readerCalls, r0, "no reader open")
 checkEq(listCalls, l0, "no listFiles")
 checkEq(sessionFiles(), 0, "no session files")
 enabled = true
@@ -561,14 +582,14 @@ nowMs = 50000
 check(MDADDiagnostics.copyLatestPath(0) == false, "copy latest fails")
 checkEq(halos[#halos] and halos[#halos].kind, "bad", "latest miss is Halo bad")
 check(MDADDiagnostics.copyFolderPath(0) == true, "folder copy works empty")
-checkEq(clipText, "C:/Zomboid/Lua/MinidoracatAutoDrive/Telemetry", "folder abs path")
+checkEq(clipText, "C:/Zomboid/mod_storage/minidoracatautodrivefor42/MinidoracatAutoDrive/Telemetry", "folder abs path")
 lockLiveReads = true
 checkEq(MDADDiagnostics.start(0, nil, profile), true, "active copy session starts")
 local readsBeforeLiveCopy = readerCalls
 halos = {}
 check(MDADDiagnostics.copyLatestPath(0) == true, "copy latest works while writer is active")
 checkEq(readerCalls, readsBeforeLiveCopy, "live copy bypasses locked file reader")
-checkEq(clipText, "C:/Zomboid/Lua/MinidoracatAutoDrive/Telemetry/session-001.log",
+checkEq(clipText, "C:/Zomboid/mod_storage/minidoracatautodrivefor42/MinidoracatAutoDrive/Telemetry/session-001.log",
     "active latest abs path")
 checkEq(halos[#halos] and halos[#halos].kind, "good", "active copy Halo good")
 nowMs = 51000

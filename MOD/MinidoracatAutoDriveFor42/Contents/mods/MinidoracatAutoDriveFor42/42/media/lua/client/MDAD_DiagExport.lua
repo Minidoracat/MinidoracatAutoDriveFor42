@@ -3,8 +3,8 @@
 -- telemetry」合成單一 .txt，Toast／Halo 告知路徑並複製到剪貼簿。只有截圖的回報定不了罪（10-09 拖車回報
 -- 分析 47 分鐘、跑 9 輪仍缺車型／MOD 清單／選項），這個檔讓玩家附一個檔就夠。
 --
--- 檔案：本 MOD 寫入根下的 MinidoracatAutoDrive/Export/diag-export.txt。42.22 只收 ini/cfg/txt/log/json、
--- 路徑禁 ..、目錄自動 mkdirs（LuaManager.java:1035、6727-6763，42.21）。
+-- 檔案：本 MOD 私根（mod_storage/minidoracatautodrivefor42/）下的 MinidoracatAutoDrive/Export/diag-export.txt；
+-- ModStorage 拒絕空名、絕對路徑、雙點與禁用副檔名（ModStorage.java:28-52,105-247，42.23.0）。
 -- ponytail: 每次匯出覆寫同一檔（沒有刪檔 API，不累積磁碟）；要保留多份再改成固定槽輪替。
 -- 大檔分 tick：OnTickEvenPaused（單機暫停／ESC 也照跑，GameWindow.java:354-367）每 tick 最多搬 E.TICK_BYTES，
 -- 寫完再分 tick 回讀「行數＋末行」驗證落盤——PrintWriter 吞錯（pz-family-docs/pitfalls.md「getFileWriter
@@ -209,7 +209,7 @@ local function finish(j, ok)
     j.reader, j.writer = nil, nil
     local rel = E.DIR .. "/" .. E.FILE
     local path = ok and FS.path(rel, false)
-    if not path or (getModStorage ~= nil and not FS.exists(rel, false)) then
+    if not path or not FS.exists(rel, false) then
         notify(j.pn, false, "UI_MinidoracatAutoDrive_ExportDiagFailed")
         return
     end

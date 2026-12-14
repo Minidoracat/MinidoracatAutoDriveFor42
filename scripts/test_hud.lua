@@ -1575,20 +1575,23 @@ do
     do
         cc.visible = false
         pinOpt:setValue(false)
-        local files, savedW, savedR = {}, getFileWriter, getFileReader
+        local files, savedS = {}, getModStorage
         local wargs = {}
-        getFileWriter = function(path, create, append)
-            wargs.create, wargs.append = create, append
+        local store = {}
+        function store:writer(path)
+            wargs.append = false
             local f = {}
             function f:write(s) files[path] = s end
             function f:close() end
             return f
         end
-        getFileReader = function(path)
+        function store:appender() wargs.append = true end
+        function store:reader(path)
             local s = files[path]
             if not s then return nil end
             return { readLine = function() return s end, close = function() end }
         end
+        getModStorage = function() return store end
         local mouse = { x = 0, y = 0, down = false }
         getMouseX = function() return mouse.x end
         getMouseY = function() return mouse.y end
@@ -1783,7 +1786,7 @@ do
         panel:onMouseUpOutside()
         tick()
         check(files[path] == "520.00 0.00" and panel._fPosAt == 4 and panel.x == x0 + 520 and bottom() == 1080
-            and not panel.captured and wargs.create == true and wargs.append == false,
+            and not panel.captured and wargs.append == false,
             "(fsd-drag-move) release overwrites the file with the offset from the dashboard and the card stays there ("
                 .. tostring(files[path]) .. ")")
         -- 放開被上層別的介面吃掉：下一次 refresh 收尾
@@ -1913,7 +1916,7 @@ do
         end
         dual.close()
         pos(1)
-        getFileWriter, getFileReader, getMouseX, getMouseY, isMouseButtonDown = savedW, savedR, nil, nil, nil
+        getModStorage, getMouseX, getMouseY, isMouseButtonDown = savedS, nil, nil, nil
         MDADFSD.cdx[0] = nil
         pinOpt:setValue(true)
     end
@@ -6589,14 +6592,14 @@ do
     local diagSrc = io.open("MOD/MinidoracatAutoDriveFor42/Contents/mods/MinidoracatAutoDriveFor42/42/media/lua/client/MDAD_Diagnostics.lua"):read("*a")
     check(diagSrc:find("D.envStamp = envStamp", 1, true) and diagSrc:find("D.encodeProfile = encodeProfile", 1, true),
         "Diagnostics publishes envStamp/encodeProfile, the telemetry-header sources the export reuses")
-    local saved = { getFileWriter, getFileReader, MDADDiagnostics, MDADVehicleProfile, MDAD.HUD, PZAPI, SandboxVars,
+    local saved = { getModStorage, fileExists, MDADDiagnostics, MDADVehicleProfile, MDAD.HUD, PZAPI, SandboxVars,
         HaloTextHelper, Clipboard, getCore, isClient, getWorld, getLotDirectories, getMyDocumentFolder, getFileSeparator,
         MDAD.Drive.REV, MDAD.Drive.isActive, MDAD.BUILD, vehicle.getScriptName, vehicle.getVehicleTowing, MDADDiagExport }
     local fs, writes, dropPath = {}, {}, nil
     local ALLOWED = { ini = true, cfg = true, txt = true, log = true, json = true }
     local EXPORT = "MinidoracatAutoDrive/Export/diag-export.txt"
     local TEL = "MinidoracatAutoDrive/Telemetry/"
-    getFileWriter = function(path, _, append)
+    local function write(path, append)
         local ext = path:match("%.(%w+)$")
         if path:find("..", 1, true) or not (ext and ALLOWED[ext]) then return nil end
         if not append or fs[path] == nil then fs[path] = "" end
@@ -6605,7 +6608,7 @@ do
             if path ~= dropPath then fs[path] = fs[path] .. s end
         end, close = function() end }
     end
-    getFileReader = function(path)
+    local function read(path)
         local content = fs[path]
         if content == nil then return nil end
         local pos = 1
@@ -6616,6 +6619,12 @@ do
             pos = i + 1
             return line
         end, close = function() end }
+    end
+    getModStorage = function() return { reader = function(_, p) return read(p) end,
+        writer = function(_, p) return write(p, false) end, appender = function(_, p) return write(p, true) end } end
+    fileExists = function(p)
+        local private = "C:/Users/u/Zomboid/mod_storage/minidoracatautodrivefor42/"
+        return p:sub(1, #private) == private and fs[p:sub(#private + 1)] ~= nil
     end
     local toasts, clip = {}, nil
     MDADDiagnostics = {
@@ -6662,7 +6671,7 @@ do
     end
     local function has(text) return (fs[EXPORT] or ""):find(text, 1, true) ~= nil end
     local function toasted(text) for i = 1, #toasts do if toasts[i]:find(text, 1, true) then return true end end return false end
-    local path = "C:/Users/u/Zomboid/Lua/MinidoracatAutoDrive/Export/diag-export.txt"
+    local path = "C:/Users/u/Zomboid/mod_storage/minidoracatautodrivefor42/MinidoracatAutoDrive/Export/diag-export.txt"
 
     -- 1. 紀錄關著、沒有任何紀錄檔：照樣匯出環境段，提示開啟後重現
     check(E.start(0) == true, "export starts with telemetry off")
@@ -6774,7 +6783,7 @@ do
     check(not clip and toasted("ExportDiagFailed"), "same line count and end marker do not validate a stale export")
     dual.close()
 
-    getFileWriter, getFileReader, MDADDiagnostics, MDADVehicleProfile, MDAD.HUD, PZAPI, SandboxVars,
+    getModStorage, fileExists, MDADDiagnostics, MDADVehicleProfile, MDAD.HUD, PZAPI, SandboxVars,
         HaloTextHelper, Clipboard, getCore, isClient, getWorld, getLotDirectories, getMyDocumentFolder, getFileSeparator,
         MDAD.Drive.REV, MDAD.Drive.isActive, MDAD.BUILD, vehicle.getScriptName, vehicle.getVehicleTowing, MDADDiagExport =
         saved[1], saved[2], saved[3], saved[4], saved[5], saved[6], saved[7], saved[8], saved[9], saved[10], saved[11],

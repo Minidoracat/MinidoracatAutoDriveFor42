@@ -8,20 +8,15 @@ function M.line(...)
     return (...)
 end
 
+-- 42.23 起只走 ModStorage：reader 先讀私根、缺檔才回讀 <cache>/Lua/；寫入只落私根。
 function M.reader(path)
-    if getModStorage ~= nil then return getModStorage(MDAD.MOD_ID):reader(path) end
-    -- compat-4222: 穩定後刪 getFileReader；保留 ModStorage 的歷史回讀。
-    return getFileReader(path, false)
+    return getModStorage(MDAD.MOD_ID):reader(path)
 end
 
 function M.writer(path, append)
-    if getModStorage ~= nil then
-        local store = getModStorage(MDAD.MOD_ID)
-        if append then return store:appender(path) end
-        return store:writer(path)
-    end
-    -- compat-4222: 穩定後刪 getFileWriter；保留 writer／appender 分工。
-    return getFileWriter(path, true, append == true)
+    local store = getModStorage(MDAD.MOD_ID)
+    if append then return store:appender(path) end
+    return store:writer(path)
 end
 
 -- 本 MOD 沒有 renamedFromId。exists／list 合併兩根，不能拿來判定舊檔可否直接追加。
@@ -29,8 +24,7 @@ function M.path(rel, legacy)
     local ok, cache = pcall(getMyDocumentFolder)
     local sepOk, sep = pcall(getFileSeparator)
     if not (ok and sepOk and type(cache) == "string" and cache ~= "" and type(sep) == "string") then return nil end
-    local root = "Lua"
-    if getModStorage ~= nil and not legacy then root = "mod_storage/" .. string.lower(MDAD.MOD_ID) end
+    local root = legacy and "Lua" or ("mod_storage/" .. string.lower(MDAD.MOD_ID))
     return cache .. sep .. string.gsub(root .. "/" .. rel, "/", sep)
 end
 

@@ -16454,8 +16454,10 @@ local function scenarioTelemetry()
     local oldFileSeparator = getFileSeparator
     local oldClipboard = Clipboard
     local copiedPath = nil
+    local oldFileExists = fileExists
     getMyDocumentFolder = function() return "C:/Zomboid" end
     getFileSeparator = function() return "/" end
+    fileExists = function() return false end -- 42.23 乾淨安裝：兩根都還沒有 Telemetry
     Clipboard = {
         setClipboard = function(text) copiedPath = text end,
     }
@@ -16695,8 +16697,8 @@ local function scenarioTelemetry()
     end)
     checkTrue(copied, "session 檔路徑複製成功")
     checkEq(type(copiedPath), "string", "剪貼簿收到一個 session 檔路徑")
-    checkTrue(string.find(copiedPath, "Telemetry", 1, true) ~= nil,
-        "路徑落在 Lua/MinidoracatAutoDrive/Telemetry")
+    checkTrue(string.find(copiedPath, "mod_storage/minidoracatautodrivefor42/MinidoracatAutoDrive/Telemetry", 1, true) ~= nil,
+        "路徑落在 mod_storage/minidoracatautodrivefor42/MinidoracatAutoDrive/Telemetry")
     checkTrue(string.find(copiedPath, "Steam", 1, true) == nil, "路徑不含 SteamID")
 
     local stopsBeforeMenu = drive.diag.stop
@@ -16988,6 +16990,7 @@ local function scenarioTelemetry()
     drive.telemOn = false
     getMyDocumentFolder = oldDocumentFolder
     getFileSeparator = oldFileSeparator
+    fileExists = oldFileExists
     Clipboard = oldClipboard
 end
 scenarioTelemetry()

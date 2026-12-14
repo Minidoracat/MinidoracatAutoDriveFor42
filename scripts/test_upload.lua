@@ -37,19 +37,25 @@ function isServer() return false end
 function getText(k) return k end
 function getMyDocumentFolder() return "C:/Zomboid" end
 function getFileSeparator() return "/" end
-function fileExists(path) return files[path:sub(#"C:/Zomboid/Lua/" + 1)] ~= nil end
+-- 42.23 起只走 ModStorage。一般情境＝沒有舊根的乾淨安裝；雙根案例另用 storage_fixture。
+-- 主 chunk 的 local 已滿（Lua 200），假 store 收成一張表。
+function fileExists(path)
+    local private = "C:/Zomboid/mod_storage/minidoracatautodrivefor42/"
+    if path:sub(1, #private) == private then return files[path:sub(#private + 1)] ~= nil end
+    return false
+end
 
--- 引擎只允許這幾種副檔名（LuaManager.java:1034、6729-6765），其餘回 nil。
-local ALLOWED_EXT = { ini = true, cfg = true, txt = true, log = true, json = true }
-function getFileWriter(path, _, append)
-    if not ALLOWED_EXT[string.match(path, "%.(%w+)$") or ""] then return nil end
+-- 測試只接受這幾種副檔名（原 42.22 白名單），其餘回 nil；用來演寫入被拒。
+local store = { ext = { ini = true, cfg = true, txt = true, log = true, json = true } }
+function store.open(path, append)
+    if not store.ext[string.match(path, "%.(%w+)$") or ""] then return nil end
     if not append or files[path] == nil then files[path] = "" end
     return {
         write = function(_, s) files[path] = files[path] .. s end,
         close = function() end,
     }
 end
-function getFileReader(path)
+function store:reader(path)
     local content = files[path]
     if content == nil then return nil end
     local pos, mark = 1
@@ -70,6 +76,12 @@ function getFileReader(path)
     }
 end
 
+function store:writer(path) return store.open(path, false) end
+function store:appender(path) return store.open(path, true) end
+function getModStorage(id)
+    assert(id == "MinidoracatAutoDriveFor42")
+    return store
+end
 local player0 = { getUsername = function() return serverUser end, getOnlineID = function() return 0 end }
 function getSpecificPlayer(pn) if pn == 0 then return player0 end return nil end
 HaloTextHelper = {

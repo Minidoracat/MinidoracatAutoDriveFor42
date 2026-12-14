@@ -1,6 +1,6 @@
 -- MDAD_UploadServer.lua — 伺服器端收診斷上傳（client/MDAD_Upload.lua 送）。
 --
--- 伺服器快取（42.22 的 Lua/ 或 42.23 的 mod_storage/minidoracatautodrivefor42/）：
+-- 伺服器快取的私根 mod_storage/minidoracatautodrivefor42/（42.22 寫在 Lua/，只回讀、不再寫）：
 --   MinidoracatAutoDrive/Uploads/storage-state.txt    搬移、清槽、整理與輪替未完成就停寫
 --   MinidoracatAutoDrive/Uploads/index.txt            全部片段一列一筆（追加；啟動時整理）
 --   MinidoracatAutoDrive/Uploads/<玩家名>/clip-NN.log  每人 32 槽，滿了先覆蓋優先級低、較舊的
@@ -141,11 +141,9 @@ end
 local function source(path, ready)
     local here = FS.exists(path, false)
     if here == nil then return nil end
-    if getModStorage ~= nil then
-        local old = FS.exists(path, true)
-        if old == nil or (here and old and not ready) then return nil end
-        if not here and old then return "legacy" end
-    end
+    local old = FS.exists(path, true)
+    if old == nil or (here and old and not ready) then return nil end
+    if not here and old then return "legacy" end
     return here and "current" or "missing"
 end
 
@@ -309,9 +307,9 @@ end
 
 local function load()
     local marker = FS.exists(STATE, false)
-    -- 42.22 的 pending 也必須擋下；但舊根的 ready 不能證明私根搬完了。
+    -- 舊根留下的 pending（RC 測試版）也必須擋下；但舊根的 ready 不能證明私根搬完了。
     local state = marker
-    if marker == false and getModStorage ~= nil then state = FS.exists(STATE, true) end
+    if marker == false then state = FS.exists(STATE, true) end
     if state == nil or (state and not (readFile(STATE, function(r) return r:readLine() == "ready" end)
             and lengthIs(STATE, 6, true))) then return pause("incomplete-transition") end
     local idx = source(INDEX, marker)

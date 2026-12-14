@@ -5,4 +5,4 @@ poster=poster.png
 require=MinidoracatUIFor42,MinidoracatMiniMapFor42
 incompatible=Navigator
 modversion=42.22.2-0.41.0
-versionMin=42.21.0
+versionMin=42.23.0

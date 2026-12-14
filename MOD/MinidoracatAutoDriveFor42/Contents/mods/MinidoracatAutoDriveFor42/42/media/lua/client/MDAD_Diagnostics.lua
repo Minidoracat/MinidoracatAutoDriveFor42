@@ -1,9 +1,8 @@
 -- MDAD_Diagnostics.lua
 -- Phase 1 opt-in client telemetry ring. Cache and JSONL only; never feeds control.
 --
--- MDAD_Storage resolves the cache root. Legacy file IO (42.20.4, sourced):
---   getFileWriter LuaManager.java:6729-6761; ALLOWED_FILE_EXTENSIONS :1034 (log/txt)
---   getFileReader LuaManager.java:5937-5964 (UTF-8); createIfNull unused here
+-- File IO goes through MDAD_Storage (42.23 getModStorage: private mod_storage root,
+-- reads fall back to <cache>/Lua/; ModStorage.java:64-123,175-239, 42.23.0).
 --   getMyDocumentFolder Core.java:1670-1671 (= ZomboidFileSystem cache dir)
 --   getFileSeparator LuaManager.java:5489-5490
 --   Clipboard.setClipboard vanilla ISVersionWaterMark.lua:72
@@ -431,14 +430,12 @@ end
 if not MDADStorage then require "MDAD_Storage" end
 local FS = MDADStorage
 local function absFolder(name)
-    if getModStorage ~= nil then
-        local rel = name and DIR .. "/" .. name or DIR
-        local here = FS.exists(rel, false)
-        if here == nil then return nil end
-        if not here then
-            if FS.exists(rel, true) then return FS.path(DIR, true) end
-            if name then return nil end
-        end
+    local rel = name and DIR .. "/" .. name or DIR
+    local here = FS.exists(rel, false)
+    if here == nil then return nil end
+    if not here then
+        if FS.exists(rel, true) then return FS.path(DIR, true) end
+        if name then return nil end
     end
     return FS.path(DIR, false)
 end
@@ -642,7 +639,7 @@ local function recoverMeta()
             -- 管理檔和本體可能分屬兩根，不能用舊 manifest 的空槽覆蓋新 session。
             meta[i].unreadable = false
             local drive, part
-            if not manifestValid or meta[i].started > 0 or getModStorage ~= nil then
+            do
                 local path = slotRel(i)
                 local line, read = readLine1(path)
                 local hslot, ts = parseHeader(line)
@@ -655,7 +652,7 @@ local function recoverMeta()
                     part = tonumber(string.match(line, '"part":(%d+)'))
                 elseif line ~= nil then
                     meta[i].unreadable = true
-                elseif not read and getModStorage ~= nil then
+                elseif not read then
                     meta[i].unreadable = FS.exists(path, false) ~= false or FS.exists(path, true) ~= false
                 end
             end
