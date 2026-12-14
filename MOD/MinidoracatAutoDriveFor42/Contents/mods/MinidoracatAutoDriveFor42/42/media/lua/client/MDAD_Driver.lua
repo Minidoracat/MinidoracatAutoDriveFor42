@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1214y"
+Drive.REV = "1214z"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -19937,8 +19937,14 @@ local function onPlayerUpdate(player, viaTick)
             Drive.stop(playerNum, trip and TRIP.lostKey(trip, playerNum) or KEY_API)
             return
         end
-        -- 單站改目標沿用 token：ETA 樣本（sessionGoal）要標新站，E 款航線條才收得到新距離。
-        s.legStopId = stopId
+        if stopId ~= s.legStopId then
+            -- 單站改目標沿用 token：ETA 樣本（sessionGoal）改標新站，E 款航線條才收得到新距離。
+            -- etaTick 在取路之前跑：本幀就取路（座標變了會推進 targetSeq、擋到新剖面建好），
+            -- 這一步不出樣，免得舊剖面的距離被標成新站。
+            s.legStopId = stopId
+            s.nextRouteMs = 0
+            s.etaNextMs = getTimestampMs() + TUNE.ETA_STEP_MS
+        end
     end
 
     local now = getTimestampMs()

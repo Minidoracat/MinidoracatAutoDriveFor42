@@ -666,9 +666,17 @@ do
         local ss = assert(MDAD.Drive.debugSession(0), "single-target drive started")
         local heldToken = assert(ss.legToken, "single-target drive claimed its leg")
         dveh._stopped, dveh._speed = false, 20
+        -- 最糟時序：ETA 這幀到期、取路還沒到期（舊剖面仍在）
+        ss.nextRouteMs, ss.etaNextMs = math.huge, 0
         local okSet, whySet = core.navSetTarget(0, 60, 0, "B")
         assert(okSet, "changing target while auto-driving a single target is allowed: " .. tostring(whySet))
-        for _ = 1, 6 do pump() end
+        local _, stopB = api.getNavLeg(0)
+        for _ = 1, 6 do
+            pump()
+            local _, etaDist, etaTag = MDAD.Drive.etaSeconds(0)
+            assert(etaTag ~= stopB or (etaDist and etaDist <= 60 - dveh._x + 1),
+                "a distance tagged with the new stop comes from the new route, not the old profile")
+        end
         assert(MDAD.Drive.isActive(0) and MDAD.Drive.debugSession(0).legToken == heldToken
             and api.getNavTarget(0) == 60 and api.getNavItinerary(0).claimed,
             "auto-drive keeps driving the same claimed leg toward the new target")
