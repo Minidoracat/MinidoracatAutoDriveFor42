@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD de conduite auto",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Affiché au-dessus du tableau de bord d'origine du véhicule. Les changements de thème et de disposition s'appliquent immédiatement.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Les chars (RKC Abrams, Bradley) passent en conduite auto ; les larges ralentissent avant les virages serrés.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "L'état du HUD s'affiche sur deux lignes et le bouton de démarrage reste en haut à droite ; options réparties en quatre groupes.",
     "UI_MinidoracatAutoDrive_Section": "Conduite auto",
     "UI_MinidoracatAutoDrive_SectionDrive": "Conduite auto : conduite",
     "UI_MinidoracatAutoDrive_SectionVoice": "Conduite auto : voix et pauses",

@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD автопилота",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Отображается над штатной приборной панелью машины. Изменения темы и компоновки применяются сразу.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Моды танков (RKC Abrams, Bradley) теперь работают с автопилотом; широкие машины сбавляют ход перед крутыми поворотами.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Статус в HUD теперь в две строки, кнопка запуска всегда справа сверху; настройки разделены на четыре группы.",
     "UI_MinidoracatAutoDrive_Section": "Автопилот",
     "UI_MinidoracatAutoDrive_SectionDrive": "Автопилот: вождение",
     "UI_MinidoracatAutoDrive_SectionVoice": "Автопилот: голос и паузы",

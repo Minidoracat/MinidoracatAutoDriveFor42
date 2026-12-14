@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "自动驾驶 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "显示在原版车辆仪表上方。主题与布局更改会立即生效。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat 自动驾驶",
-    "UI_MinidoracatAutoDrive_WhatsNew": "坦克 MOD（RKC Abrams、Bradley）现在可以自动驾驶；宽车急转进窄路前会先放慢。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "HUD 状态区改成两行，启动按钮固定在右上角；设置分成驾驶、语音与暂停、显示与外观、诊断与回报四组。",
     "UI_MinidoracatAutoDrive_Section": "自动驾驶",
     "UI_MinidoracatAutoDrive_SectionDrive": "自驾：驾驶",
     "UI_MinidoracatAutoDrive_SectionVoice": "自驾：语音与暂停",

@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "Autopilot-HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Wird über dem normalen Fahrzeug-Armaturenbrett angezeigt. Änderungen an Design und Layout gelten sofort.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Panzer-Mods (RKC Abrams, Bradley) laufen jetzt; breite Fahrzeuge bremsen vor engen Kurven.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Die HUD-Statusanzeige hat jetzt zwei Zeilen, der Startknopf bleibt oben rechts; Optionen sind in vier Gruppen geteilt.",
     "UI_MinidoracatAutoDrive_Section": "Autopilot",
     "UI_MinidoracatAutoDrive_SectionDrive": "Autopilot: Fahren",
     "UI_MinidoracatAutoDrive_SectionVoice": "Autopilot: Sprache & Pausen",

@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "オートドライブ HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "標準の車両ダッシュボード上部に表示します。テーマとレイアウトの変更はすぐに反映されます。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat オートドライブ",
-    "UI_MinidoracatAutoDrive_WhatsNew": "戦車MOD（RKC Abrams、Bradley）がオートドライブに対応しました。車幅の広い車は狭い道への急な曲がり角の手前で減速します。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "HUDの状態表示が2行になり、開始ボタンは右上に固定されました。設定は4つのグループに分かれました。",
     "UI_MinidoracatAutoDrive_Section": "オートドライブ",
     "UI_MinidoracatAutoDrive_SectionDrive": "オートドライブ：運転",
     "UI_MinidoracatAutoDrive_SectionVoice": "オートドライブ：音声と一時停止",

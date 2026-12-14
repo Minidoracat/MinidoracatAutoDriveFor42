@@ -1,22 +1,39 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.22.2-0.41.0[/h1]
-[i]2026-12-09[/i]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.41.1[/h1]
+[i]2026-12-15[/i]
 
 [b]English summary[/b]
 [list]
-[*] RKC's Abrams tank and Bradley IFV can now autodrive. Before, AutoDrive stopped right away with "brake force reading is near zero", or sat still and handed back control as stuck.
-[*] Read the vehicle's driver's manual first (or turn off Trucksmith's "Driving needs the driver's manual" sandbox option); otherwise these vehicles won't move by hand or with AutoDrive.
-[*] Tanks slow to about 12 km/h before a sharp turn into a narrow road. On very narrow roads they may still lightly touch a roadside object at the corner, then back up and carry on.
-[*] Vehicles up to 4 meters wide no longer get the "could not read this vehicle's body or driving data" notice (the limit was 3.5 meters).
+[*] Requires Project Zomboid 42.23.0 or later; older game versions can't load this update.
+[*] In the full HUD panels, the status area now has two lines: a large status on top, with the reason, trip and stop below. The start button stays top-right.
+[*] Options are split into four groups: Driving, Voice & pauses, Display, and Diagnostics. Your existing settings are kept.
+[*] Diagnostic logs are still found after upgrading to 42.23, and turning off diagnostics sharing mid-drive now stops collection at once.
+[*] Finishing a trip now pops just one "Trip complete" notice and shows a green "Trip complete" status instead of a red "can't autodrive" line.
+[/list]
+
+[h3]🔄 主要變更[/h3]
+[list]
+[*] [b]需要 Project Zomboid 42.23.0 以上[/b]：42.22 以前的遊戲無法載入這一版。
+[*] [b]HUD 狀態區改成兩行（「金屬擬物」「簡約半透明」完整面板）[/b]：第一行是大字狀態，第二行寫原因、行程與第幾站。「啟動自動駕駛」固定在右上角：綠色可以啟動、紅色是自駕中、灰色是按不下去。
+[*] [b]被迫停下的原因太長時自動展開[/b]：不必移動滑鼠就能讀完，恢復自駕後面板縮回原高。
+[*] [b]設定分成四組[/b]：ESC 的 MOD 選項與小地圖齒輪都分成駕駛、語音與暫停、顯示與外觀、診斷與回報。原本的設定都會保留。
+[*] [b]FSD 卡片（坐 Tesla Collection 的車時）重新排版[/b]：右半邊由上到下是狀態、說明、預計抵達、按鈕；右下角多了位置鈕，點了直接選卡片放哪裡。
+[*] [b]速度明細先寫答案[/b]：最上面寫目前的目標車速和主要原因。
 [/list]
 
 [h3]🔧 修正[/h3]
 [list]
-[*] [b]RKC 的 Abrams 坦克、Bradley 戰車現在可以自動駕駛[/b]：以前一按自動駕駛就停下，顯示「煞車力讀數接近零」，或原地停十幾秒後以「受困」交還。現在會正常起步。
-[list]
-[*] 原因：它們的前置 Trucksmith 會在車停著時鎖住煞車，只有玩家按方向鍵才放開。現在自動駕駛開著這台車時，Trucksmith 會當作有人在開、放開煞車。
-[*] 這些車要先讀過該車的駕駛手冊（或伺服器在沙盒把 Trucksmith 的「駕駛需要駕駛手冊」關掉），不然手開也開不動。
-[*] 坦克又長又寬，急轉進窄路前會先放慢到約 12 km/h 再轉。路太窄時仍可能輕輕碰到轉角的路邊物，會自己倒退修正再繼續開。
-[*] 讓位給玩家（按方向鍵接手）、停止自動駕駛之後，駐車煞車照 Trucksmith 原本的規則運作。
+[*] [b]升級到 42.23 後仍找得到診斷紀錄[/b]：複製路徑和匯出會指向實際檔案。伺服器無法確認上傳的資料完整時會先暫停收集，不影響自駕。
+[*] [b]中途關掉「分享診斷」會立刻生效[/b]：關掉的當下就停止收集，還沒送出的也一併丟掉。
+[*] [b]整份行程走完只提示一次[/b]：只跳「行程完成」，不再同時跳「已抵達」；狀態也改成綠色的「行程完成」，不再用紅字寫無法自動駕駛。
+[*] [b]側掛雙翼在窄畫面不再壓到儀表板[/b]：放不下時先收起右翼，或改用金屬版面並提示原因。
+[*] [b]Tesla 抵達後直接換車，主按鈕不再失靈[/b]：以前抵達後沒按「完成」就改坐一般車，「啟動自動駕駛」按了沒反應；現在換車後照常啟動。
+[*] [b]「航線指揮條」儀表的航線進度條會跟著前進[/b]：以前一直停在起點。
+[*] [b]FSD 卡片的按鈕不再重疊[/b]：放不下時先縮小間距、把策略鍵收成方鈕；主按鈕放得下就顯示完整文字，不再卡在縮寫。
+[*] [b]MOD 選項的下拉文字不再被截掉[/b]：九種語言改用較短的寫法，原本的設定照舊保留。
 [/list]
-[*] [b]車身比較寬的模組車不再誤報「讀不到車身資料」[/b]：以前車寬超過 3.5 公尺的車，一按自動駕駛就跳「讀不到這台車的車身或行駛資料」，其實是寬度超過上限。現在上限放寬到 4 公尺。
+
+[h3]✨ 其他[/h3]
+[list]
+[*] [b]圖示統一[/b]：屍體按鈕改成躺平的人形，新儀表的殭屍改成側臉，不再用骷髏。
+[*] [b]提示更清楚[/b]：策略按鈕的提示第一行寫「名稱：開／關」；語音音量拉桿滑過時會顯示目前音量。
 [/list]

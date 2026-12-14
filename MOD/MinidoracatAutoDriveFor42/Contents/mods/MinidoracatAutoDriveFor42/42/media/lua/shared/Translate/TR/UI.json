@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "Otomatik Sürüş HUD'u",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Orijinal araç gösterge panelinin üstünde görünür. Tema ve düzen değişiklikleri hemen uygulanır.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Tank modları (RKC Abrams, Bradley) artık Otomatik Sürüş ile çalışır; geniş araçlar keskin dönüşlerden önce yavaşlar.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "HUD durum alanı artık iki satır, başlatma düğmesi sağ üstte sabit; ayarlar dört gruba ayrıldı.",
     "UI_MinidoracatAutoDrive_Section": "Otomatik Sürüş",
     "UI_MinidoracatAutoDrive_SectionDrive": "Otomatik Sürüş: Sürüş",
     "UI_MinidoracatAutoDrive_SectionVoice": "Otomatik Sürüş: Ses ve duraklatma",

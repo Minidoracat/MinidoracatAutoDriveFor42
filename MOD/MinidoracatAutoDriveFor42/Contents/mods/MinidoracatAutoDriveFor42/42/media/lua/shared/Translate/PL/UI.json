@@ -41,7 +41,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD autopilota",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Wyświetlany nad oryginalną deską rozdzielczą pojazdu. Zmiany motywu i układu działają od razu.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Mody czołgów (RKC Abrams, Bradley) działają z autopilotem; szerokie pojazdy zwalniają przed ostrymi skrętami.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Status w HUD ma teraz dwie linie, a przycisk startu jest stale w prawym górnym rogu; opcje podzielono na cztery grupy.",
     "UI_MinidoracatAutoDrive_Section": "Autopilot",
     "UI_MinidoracatAutoDrive_SectionDrive": "Autopilot: jazda",
     "UI_MinidoracatAutoDrive_SectionVoice": "Autopilot: głos i pauzy",
