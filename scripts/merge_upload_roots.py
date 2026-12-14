@@ -76,20 +76,21 @@ def read_summary(path):
 
 
 def merge_summary(old, new):
-    """依 (srv, u) 聯集：同鍵同內容只留一列（重放）、同鍵異內容回衝突。回 (列, 去重數, 衝突)。"""
-    seen, merged, dups, conflicts = {}, [], 0, []
-    for srv, user, line in old + new:
-        key = (srv, user)
-        if key in seen:
-            if seen[key] == line:
-                dups += 1
-            else:
-                conflicts.append(f"srv={srv} u={user}：舊根 {seen[key][:120]!r} ≠ 私根 {line[:120]!r}")
-            continue
-        seen[key] = line
-        merged.append((srv, line))
-    merged.sort(key=lambda r: r[0])  # 穩定排序：同 srv 不同玩家保持原順序
-    return [line for _, line in merged], dups, conflicts
+    """舊根全文接私根（舊根都在 42.23 第一次開機前，串接就是時間順序；同一根內原樣保留，同毫秒多列是正常的）。
+    私根某列與舊根同 (srv, u)：內容相同＝重放，只留舊根那列；不同＝衝突。回 (列, 去重數, 衝突)。"""
+    by_key = {}
+    for srv, user, line in old:
+        by_key.setdefault((srv, user), set()).add(line)
+    merged, dups, conflicts = [line for _, _, line in old], 0, []
+    for srv, user, line in new:
+        seen = by_key.get((srv, user))
+        if seen is None:
+            merged.append(line)
+        elif line in seen:
+            dups += 1
+        else:
+            conflicts.append(f"srv={srv} u={user}：舊根 {sorted(seen)[0][:120]!r} ≠ 私根 {line[:120]!r}")
+    return merged, dups, conflicts
 
 
 def plan(old_root, new_root):
@@ -221,6 +222,10 @@ def self_test():
     assert [int(x) for x in re.findall(r'"drive":(\d+)', got["summary-2.log"])] == [1, 2, 3, 4], got["summary-2.log"]
     assert "summary-1.log" not in got, "non-current legacy-only summary stays in Lua/"
 
+    same_ms = dict(old, **{"summary-2.log": s(100, 1) + "\n" + s(100, 2) + "\n"})  # 同一毫秒兩則摘要：同根內不算衝突
+    rc, got = case(same_ms, new)
+    assert rc == 0 and [int(x) for x in re.findall(r'"drive":(\d+)', got["summary-2.log"])] == [1, 2, 3, 4], got
+
     rc, got = case(old, dict(new, **{"summary-2.log": s(200, 2) + "\n" + s(300, 3) + "\n"}))  # 同 srv 同內容重放
     assert rc == 0 and got["summary-2.log"].count('"srv":200,') == 1, got["summary-2.log"]
     assert "重放去重 1 列" in got["MERGE.txt"], got["MERGE.txt"]
@@ -251,7 +256,7 @@ def self_test():
     big = "".join(s(1000 + i, 9, ',"pad":"' + "x" * 1000 + '"') + "\n" for i in range(1100))
     rc, got = case(old, dict(new, **{"summary-2.log": big}))
     assert rc == 2 and "超過" in got["MERGE.txt"], got["MERGE.txt"]
-    print("merge_upload_roots self-test: 10 cases OK")
+    print("merge_upload_roots self-test: 11 cases OK")
     return 0
 
 
