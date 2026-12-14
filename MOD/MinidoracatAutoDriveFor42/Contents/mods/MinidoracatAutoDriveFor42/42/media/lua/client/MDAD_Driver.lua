@@ -19940,7 +19940,7 @@ local function onPlayerUpdate(player, viaTick)
         if stopId ~= s.legStopId then
             -- 單站改目標沿用 token：ETA 樣本（sessionGoal）改標新站，E 款航線條才收得到新距離。
             -- 舊剖面的距離不屬新站：下一次取到路線（座標變了會推進 targetSeq、擋到新剖面）之前不出樣。
-            -- 不提前取路：大路網新目標第一幀必回 building，有 claim 時會被當成路線遺失。arrive 不取路，整段不出樣。
+            -- 不提前取路：大路網新目標剛設定時可能還在背景算（building），有 claim 時會被當成路線遺失。arrive 不取路，整段不出樣。
             s.legStopId = stopId
             s.etaHold = true
         end

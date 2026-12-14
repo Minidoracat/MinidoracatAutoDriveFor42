@@ -231,7 +231,7 @@ def inside(path, root):
 def run(old_root, new_root, out):
     # 原值（含懸空連結）與解析後都不得已存在；之後檢查、建目錄、寫檔都用解析後的路徑（`x/../y` 不能先建出 x）
     resolved = os.path.realpath(out)
-    bare = out.rstrip("/\\") or out  # `link/` 會讓 lexists 跟隨懸空連結而回假
+    bare = out.rstrip(os.sep + (os.altsep or "")) or out  # `link/` 會讓 lexists 跟隨懸空連結而回假；只剝本平台的分隔符
     if os.path.lexists(bare) or os.path.lexists(resolved):
         print(f"{out} 已存在：換一個新目錄，避免混到上一次的輸出", file=sys.stderr)
         return 1
