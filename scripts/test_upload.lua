@@ -319,6 +319,16 @@ D.stop(0, "button")
 pump(60000)
 checkEq(#indexRows("C"), before, "takeover resume after blocked: no takeover clip")
 
+scenario("slow retarget braking is not an incident")
+nowMs = nowMs + 3600000
+before = #indexRows("C")
+start()
+drive(3000, { speed = 6, target = 0, phys = { forceBrakeLeft = 900, forceBrakeWhy = "retarget" } })
+D.event(0, "takeover", { phase = "yield", key = "steer" })
+D.stop(0, "button")
+pump(60000)
+checkEq(#indexRows("C"), before, "retarget must not spend a brake clip")
+
 scenario("stuck handback and expected braking")
 before = #indexRows("C")
 start()
@@ -1250,11 +1260,12 @@ do
     checkEq(t["contact@1110e"], 1, "(keep-tie) it replaced the older clip of the same priority")
     checkEq(t["stuck@1110e"], 31, "(keep-tie) pri-1 clips untouched")
     -- 被拒的 22 段各宣告 1,000,000 字元（每小時額度 21,000,000）：有扣額度的話，下面那段同樣大小的 contact 就收不下
+    local firstChunk = string.rep("x", S.CHUNK_MAX)
     local function big(kind, pri)
         rid = rid + 1
         nowMs = nowMs + 1000
         return S.receive(player0, { id = rid, q = 1, n = 100, k = "clip", len = 1000000, kind = kind, pri = pri,
-            rev = "1110e", data = "x" })
+            rev = "1110e", data = firstChunk })
     end
     for _ = 1, 22 do big("brake", 4) end
     check(big("contact", 2), "(keep-budget) refused clips do not use up the hourly budget")
@@ -1269,6 +1280,114 @@ do
     end
     checkEq(fit, want, "(budget) an hour of the client's maximum clip count plus a full outbox fits the server's hourly budget")
     check(not big("stuck", 1), "(budget-cap) the hourly budget still refuses what goes past it")
+end
+
+-- 1214 交錯上傳：進行中的片段完成前不算進 total。兩位玩家先後 begin 時各自都放得下，完成後合計卻超過總量上限，重啟後
+-- 從 index 重建的 total 照樣超過。進行中的宣告長度要先預留；失敗、逾時（撤回分享或斷線後不再送）要放掉預留，否則容量一直
+-- 被佔住。預留加新片段超過上限＝在清槽、扣額度之前拒收，已存的片段不為它白清。
+--   違規證明：beginClip 不算別人的預留＝(interleave)(restart) 紅；預留不看逾時＝(stale) 紅；失敗不放掉預留＝(fail) 紅；
+--   放不下仍照清＝(keep-stored) 紅。
+scenario("server: interleaved uploads from two players stay within the global cap")
+do
+    S._reset()
+    for k in pairs(files) do if string.find(k, ROOT, 1, true) == 1 then files[k] = nil end end
+    nowMs = nowMs + 3600000
+    S.capOverride = 100
+    local A, B = "玩家/One:?", "Second"
+    local function rx2(user, id, q, n, len, size)
+        serverUser = user
+        nowMs = nowMs + 1000
+        return S.receive(player0, { id = id, q = q, n = n, k = "clip", len = len, kind = "contact", pri = 2,
+            rev = "1214", data = string.rep("x", size) })
+    end
+    local function stored(folder, slot)
+        local fo = S._stats().folders[folder]
+        return fo ~= nil and fo.slots[slot] ~= nil
+    end
+    local function restart()
+        S._reset()
+        serverUser = A
+        S.receive(player0, { id = 9999, q = 1, n = 1, k = "sum", data = '{"t":"sum"}' })
+        return S._stats()
+    end
+    check(rx2("Third", 9100, 1, 1, 40, 40), "(interleave) an older clip from a third player is stored")
+    check(not rx2(A, 9109, 1, 2, 40, 40), "(invalid) no space left for next chunk at begin")
+    check(rx2(A, 9110, 1, 3, 40, 20) and not rx2(A, 9110, 2, 3, 40, 20), "(invalid) no space left for final chunk")
+    check(rx2(B, 9111, 1, 2, 30, 29) and stored("Third", 1), "(invalid) impossible continuation releases its reservation")
+    check(not rx2(B, 9111, 2, 2, 30, 2), "(invalid) too long final chunk")
+    check(rx2(A, 9104, 1, 2, 40, 20), "(invalid) A reserves 40")
+    check(not rx2(B, 9105, 1, 1, 30, 31), "(invalid) first chunk already exceeds its declaration")
+    checkEq(files[ROOT .. "Third/clip-01.log"], string.rep("x", 40), "(invalid) refused first chunk preserves the existing file")
+    check(not rx2(A, 9106, 2, 2, 40, 0), "(invalid) unrelated malformed continuation")
+    check(not rx2(B, 9107, 1, 1, 70, 70), "(invalid) unrelated id cannot release A's reservation")
+    check(not rx2(A, 9104, 2, 2, 40, 0), "(invalid) empty continuation cancels its own message")
+    check(rx2(B, 9108, 1, 2, 30, 15), "(invalid) B can now reserve 30")
+    check(not rx2(B, 9108, 2, 3, 30, 15), "(invalid) inconsistent chunk count aborts")
+    check(not rx2(B, 9108, 2, 2, 30, 15), "(invalid) aborted reservation cannot resume with the original count")
+    check(stored("Third", 1) and restart().total == 40, "(invalid) original slot and index survive restart")
+    check(rx2(A, 9101, 1, 2, 50, 25), "(interleave) player A begins a 50-char clip")
+    check(rx2(B, 9102, 1, 2, 50, 25), "(interleave) player B begins a 50-char clip while A is still sending")
+    check(rx2(A, 9101, 2, 2, 50, 25), "(interleave) A completes")
+    check(rx2(B, 9102, 2, 2, 50, 25), "(interleave) B completes")
+    local st = S._stats()
+    check(st.total <= 100, "(interleave) both completed clips fit the cap (total " .. st.total .. ")")
+    check(stored("玩家_One__", 1) and stored("Second", 1), "(interleave) both new clips are kept")
+    check(not stored("Third", 1), "(interleave) the oldest clip made room for the reservation")
+    st = restart()
+    check(st.total <= 100, "(restart) the total rebuilt from the index is still within the cap (total " .. st.total .. ")")
+    checkEq(st.live, 2, "(restart) both clips survive the restart")
+    -- 失敗：A 的第 3 塊跳號被拒，預留放掉；B 接著要 50，原本存的 B 那段不必讓位
+    check(rx2(A, 9201, 1, 3, 30, 10), "(fail) A begins a 30-char clip")
+    check(not rx2(A, 9201, 3, 3, 30, 10), "(fail) A's out-of-order chunk is refused")
+    check(rx2(B, 9202, 1, 1, 50, 50), "(fail) B's 50-char clip is accepted")
+    check(stored("Second", 1) and stored("Second", 2), "(fail) A's dead upload no longer holds room: B's earlier clip is kept")
+    checkEq(S._stats().total, 100, "(fail) total")
+    -- 撤回分享（或斷線）：A 開了一段之後就不再送。逾時前放不下＝拒收且不動已存的；逾時後預留不再算
+    check(rx2(A, 9301, 1, 2, 40, 20), "(stale) A begins a 40-char clip and then stops sending")
+    st = S._stats()
+    local live0, total0 = st.live, st.total
+    check(live0 == 1 and stored("Second", 2), "(keep-stored) B's newer clip is still stored")
+    local used = st.budget[B].used
+    check(not rx2(B, 9302, 1, 1, 70, 70), "(keep-stored) B's 70-char clip cannot fit next to A's live reservation: refused")
+    st = S._stats()
+    check(st.live == live0 and st.total == total0, "(keep-stored) nothing stored was cleared for the refused clip")
+    checkEq(st.budget[B].used, used, "(keep-stored) reservation rejection did not spend B's hourly allowance")
+    nowMs = nowMs + 300001
+    check(rx2(B, 9303, 1, 1, 70, 70), "(stale) after A's upload went stale its reservation no longer counts")
+    nowMs = nowMs - 5000
+    check(not rx2(A, 9301, 2, 2, 40, 20), "(stale) a clock rollback cannot resurrect the expired message")
+    check(S._stats().total <= 100, "(stale) total within cap")
+    st = restart()
+    check(st.total <= 100, "(restart) still within the cap after failures and a withdrawal (total " .. st.total .. ")")
+    -- 前例有一段 70 字元的片段，時間戳還在回撥後的未來；先重建空庫才能填滿 32 槽。
+    S._reset()
+    for k in pairs(files) do if string.find(k, ROOT, 1, true) == 1 then files[k] = nil end end
+    for i = 1, S.SLOTS do
+        check(rx2(B, 9400 + i, 1, 1, 1, 1), "(full) fill each of B's slots")
+    end
+    checkEq(S._stats().live, S.SLOTS, "(full) B owns every slot before A begins")
+    used = S._stats().budget[B].used
+    check(not rx2(B, 9498, 1, 1, 46, 45) and S._stats().live == S.SLOTS and S._stats().budget[B].used == used,
+        "(full) short single chunk cannot evict any stored clip or spend budget")
+    S.capOverride = 30000
+    check(not rx2(B, 9499, 1, 2, S.CHUNK_MAX + 2, 1) and S._stats().live == S.SLOTS,
+        "(full) even a maximum-sized continuation could not finish the clip")
+    check(rx2(A, 9497, 1, 3, S.CHUNK_MAX + 3, 1) and not rx2(A, 9497, 2, 3, S.CHUNK_MAX + 3, 1),
+        "(full) impossible remaining length releases reservation before final chunk")
+    S.capOverride = 100
+    check(rx2(A, 9500, 1, 2, 60, 25) and rx2(A, 9501, 1, 2, 55, 25), "(full) A replaces its own reservation")
+    check(not rx2(A, 9500, 2, 2, 60, 25), "(full) a late chunk from A's earlier message is refused")
+    nowMs = nowMs + 298000
+    used = S._stats().budget[B].used
+    check(not rx2(B, 9502, 1, 1, 46, 46), "(full) at exactly 300000ms A still holds its reservation")
+    checkEq(S._stats().budget[B].used, used, "(full) refused upload costs no quota")
+    for i = 1, S.SLOTS do
+        check(stored("Second", i), "(full) refused upload does not displace B's slot " .. i)
+    end
+    nowMs = nowMs - 999
+    check(rx2(B, 9503, 1, 1, 46, 46), "(full) reservation released at 300001ms")
+    S.capOverride = nil
+    serverUser = A
 end
 
 -- 1004e 越野推力 KPI：推力夠不夠要看自己的紀錄。想加速＝目標−實速 ≥6、前進、沒強制煞車；相鄰兩筆都想加速且同地表才算一對。
@@ -3041,6 +3160,15 @@ scenario("RC4: migration, restart, conflicting roots, partial writes and rotatio
             S.capOverride = 12
             check(part(1, "abc") and part(2, "def") and S._stats().total == 12,
                 "exactly enough writable quota still allows replacement")
+            S.capOverride = 18
+            check(part(1, "abc"), "reserve six units alongside read-only and writable history")
+            local pending = fs.new[idx]
+            serverUser = "Other"
+            local other = { k = "clip", id = 2, q = 1, n = 2, len = 7, kind = "stuck", pri = 1, data = "abc" }
+            check(not S.receive(player0, other) and fs.new[idx] == pending and S._stats().total == 12,
+                "read-only bytes and another upload's reservation must both fit before eviction")
+            serverUser = user
+            check(part(2, "def") and S._stats().total == 18, "original reservation survives rejected upload")
             S.capOverride = nil
         end
     end

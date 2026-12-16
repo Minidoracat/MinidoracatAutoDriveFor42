@@ -31,7 +31,7 @@ Keep every Minidoracat MiniMap series mod up to date and restart the game after 
 [*] [b]Dashboard and voice[/b]: choose a modern or retro dashboard, with voice prompts in 11 languages and three voices
 [*] [b]Speed gears[/b]: regular gears drive comfortably; MAX takes corners and dodges more briskly
 [*] [b]Take over anytime[/b]: steering, throttle or braking hands control back and keeps the trip
-[*] [b]Smart driving[/b]: keeps right, steers around parked vehicles and obstacles, avoids zombies, corpses and animals, and slows for bends and traffic
+[*] [b]Smart driving[/b]: keeps right, avoids obstacles, slows for bends and can enter short, straight driveways after stopping at the entrance
 [*] [b]Blocked-road recovery and rerouting[/b]: reverses out when stuck; on a fully blocked road it goes around off-road or asks navigation for an alternative route
 [*] [b]Server tuning[/b]: power, fuel, crafting and loot are sandbox options; server owners can opt in to diagnostics that help improve autodrive
 [/list]
@@ -40,6 +40,7 @@ Keep every Minidoracat MiniMap series mod up to date and restart the game after 
 
 [h2]🔗 More Minidoracat mods[/h2]
 All my mods are in the [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat Mods for B42 collection[/url] — pick what you need.
+Author's server: [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]Minidoracat B42 PVE Server mod collection[/url] (hosted in Taiwan, pure PVE).
 
 [h2]💬 Feedback & community[/h2]
 [list]

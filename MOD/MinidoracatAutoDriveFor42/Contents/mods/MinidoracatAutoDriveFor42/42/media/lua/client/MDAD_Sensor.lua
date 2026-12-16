@@ -179,6 +179,8 @@ local COST_WALL_N, COST_WALL_W, COST_WALL_NW = 6, 7, 8 -- 帶 collideN／collide
 -- semi-long-mp：W900＋貨櫃 230 FPS 路外繞進樹叢地 1 km/h 動不了）。一般帶照舊忽略；寬帶只在 state.bushPassable 不為
 -- true 時當 0.3 圓避開——非拖車由 Driver 每幀抵消樹叢阻力（Drive.bushCancel，1004d），拖車或抵消不可用時照舊避開。
 local COST_BUSH = 9
+local COST_SLOW_TILE = 10 -- 無硬碰撞、引擎卻會持續把車速壓到 1 m/s 的物件
+local COST_RAMP = 11 -- 實體坡面是可通行地板，不是需要繞行的障礙
 local BUSH_R = 0.3             -- 引擎測植物碰撞的半徑（testCollisionWithObject(object, 0.3F)）
 local SLOW_BAND_HALF = 3       -- 減速計數帶半寬（±3＝路面帶；hard 仍收全走廊 ±6.5）
 -- 硬障礙的點雲幾何對齊引擎的車輛靜態碰撞形狀（0929j；IsoChunk.calcPhysics:1987-2129 決定形狀，尺寸在
@@ -475,6 +477,10 @@ local function classifySprite(obj, name)
         if find(name, "street_decoration", 1, true) == 1 then return COST_NONE end
         if find(name, "trashcontainers", 1, true) == 1 then return COST_NONE end
         return COST_SOFT
+    end
+    if props:has("CarSlowFactor") and tonumber(props:get("CarSlowFactor")) == 10 then return COST_SLOW_TILE end
+    if props:has(F_solidfloor) and props:has("PhysicsMesh") and props:has("SlopedSurfaceDirection") then
+        return COST_RAMP
     end
     return COST_NONE
 end
@@ -1061,6 +1067,16 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
                 elseif cost == COST_HARD_THIN then thin = true
                 elseif cost == COST_SOFT then soft = true
                 elseif cost == COST_BUSH then bush = state.wideRound == true and state.bushPassable ~= true -- 見 COST_BUSH
+                elseif cost == COST_RAMP then
+                    if inBand and state.wRampNearS == nil then state.wRampNearS = state.curS end
+                elseif cost == COST_SLOW_TILE and inBand and l > 0 then
+                    -- 掃描有取樣順序：同格疊物只算一次，只有相鄰格才算成排。對向遠處的另一格不撤掉眼前提示。
+                    if state.wSlowX == nil then
+                        state.wSlowX, state.wSlowY = wx + 0.5, wy + 0.5
+                    elseif state.wSlowX and (state.wSlowX ~= wx + 0.5 or state.wSlowY ~= wy + 0.5)
+                            and math.abs(state.wSlowX - wx - 0.5) <= 1 and math.abs(state.wSlowY - wy - 0.5) <= 1 then
+                        state.wSlowX = false
+                    end
                 end
             end
         end
@@ -1156,6 +1172,10 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
             state.vehPosT[vid] = state.nowMs
             state.vehPosGen[vid] = state.gen
             state.vehStill[vid] = still
+            if still then
+                -- 只和本輪繞行群比，不能拿車上輪移動時的弧長套進新剖面。
+                state.vehStillS[vid] = state.curS + (vwx - state.cx) * state.ny - (vwy - state.cy) * state.nx
+            end
             MDADSensor.pushSceneVeh(state, cv, vwx, vwy, still)
             -- 1013a 遙測：這趟第一次掃到這台車（自己與掛車已在上面排除）＝排進首見佇列（車心距離、停著與否），
             -- Driver collectPhys 每筆取樣取走（樣本 vfs）。最多 8 筆，取樣跟不上就丟（首見很少見，不配置）。
@@ -1407,8 +1427,10 @@ local function beginRound(state, p, sNow, vehicle, now, len, cell)
     state.wAnimalN, state.wSmallN, state.wPlayerN = 0, 0, 0
     state.wStopN, state.wStopOverflow, state.wStopOverS, state.wStopOverKind = 0, false, nil, nil
     state.wAnimalNearS, state.wSmallNearS, state.wPlayerNearS = nil, nil, nil
+    state.wSlowX, state.wSlowY = nil, nil
     state.wSoftN = 0
     state.wCorpseNearS, state.wSoftNearS = nil, nil
+    state.wRampNearS = nil
     state.wMovingVeh = false
     state.wVehAheadS = nil
     state.wVehN, state.wVehNearS = 0, nil
@@ -1547,7 +1569,10 @@ local function finishRound(state, now)
     state.animalN, state.smallN, state.playerN = state.wAnimalN, state.wSmallN, state.wPlayerN
     state.animalNearS, state.smallNearS, state.playerNearS = state.wAnimalNearS, state.wSmallNearS, state.wPlayerNearS
     state.softN = state.wSoftN
+    state.slowX = state.wSlowX or nil
+    state.slowY = state.slowX and state.wSlowY
     state.corpseNearS, state.softNearS = state.wCorpseNearS, state.wSoftNearS
+    state.rampNearS = state.wRampNearS
     state.softEndS = state.wSoftEndS
     state.movingVeh = state.wMovingVeh
     state.vehAheadS = state.wVehAheadS
@@ -1681,6 +1706,7 @@ function MDADSensor.newState()
         wAnimalNearS = nil, wSmallNearS = nil, wPlayerNearS = nil,
         wSoftN = 0,
         wCorpseNearS = nil, wSoftNearS = nil, wSoftEndS = 0,
+        wRampNearS = nil, rampNearS = nil,
         wMovingVeh = false,
         wVehAheadS = nil,  -- 最近「行進中」前車弧長（本輪 working）
         wTrfN = 0, wTrfOverflow = false, -- 行進中車輛（working；每台一筆，見 pushTraffic）
@@ -1751,7 +1777,7 @@ function MDADSensor.newState()
         vehNearS = nil, wVehNearS = nil, -- 1026g：上輪命中車輛格的最近弧長（遙測 sen.vehNearS）
         -- 跨輪車輛位置快照（vehicleId 鍵、gen 過期標記——假動判定用；常駐
         -- 不清，鍵數＝見過的車輛數量級，值全為數字）
-        vehPosX = {}, vehPosY = {}, vehPosGen = {}, vehStill = {},
+        vehPosX = {}, vehPosY = {}, vehPosGen = {}, vehStill = {}, vehStillS = {},
         vehPosT = {},       -- vehicleId → 最後一次首輪命中的時戳（車速＝兩輪位移／時差）
         vehFirstMs = {},    -- vehicleId → 這一次連續目擊的首見時戳（有人駕駛車的插值暖機窗）
         vehSeen = {},       -- 1013a：vehicleId → true＝這趟已掃到過（reset 不清：首見只算一次）
@@ -1801,6 +1827,7 @@ function MDADSensor.reset(state)
     state.wAnimalNearS, state.wSmallNearS, state.wPlayerNearS = nil, nil, nil
     state.wSoftN = 0
     state.wCorpseNearS, state.wSoftNearS, state.wSoftEndS = nil, nil, 0
+    state.wRampNearS, state.rampNearS = nil, nil
     state.wMovingVeh = false
     state.wVehAheadS = nil
     state.wUnloaded = false
@@ -1837,6 +1864,7 @@ function MDADSensor.reset(state)
     state.stopN, state.stopOverflow, state.stopOverS, state.stopOverKind = 0, false, nil, nil
     state.animalNearS, state.smallNearS, state.playerNearS = nil, nil, nil
     state.softN = 0
+    state.slowX, state.slowY = nil, nil
     state.corpseNearS, state.softNearS, state.softEndS = nil, nil, 0
     state.movingVeh = false
     state.vehAheadS = nil
@@ -1954,22 +1982,39 @@ function MDADSensor.step(state, profile, sNow, vehicle, now, cell)
     return false
 end
 
+-- 冷路徑命中硬物時的細分診斷（只在 driveway 探測失敗才往外傳，不進 clear 熱路徑）
+local function probeHardDetail(cost, obj)
+    if cost == COST_DOOR then return "door" end
+    if cost == COST_WALL_N or cost == COST_WALL_W or cost == COST_WALL_NW then return "wall" end
+    local sp = obj and obj:getSprite()
+    local pr = sp and sp:getProperties()
+    if pr ~= nil and not pr:has(F_solid) and not pr:has(F_solidtrans) then
+        if pr:has(F_collideN) or pr:has(F_collideW)
+                or (IsoFlagType.WallN ~= nil and pr:has(IsoFlagType.WallN))
+                or (IsoFlagType.WallW ~= nil and pr:has(IsoFlagType.WallW))
+                or (IsoFlagType.WallNW ~= nil and pr:has(IsoFlagType.WallNW)) then
+            return "wall"
+        end
+    end
+    return "solid"
+end
+
 -- 冷路徑探測共用的單格硬分類；只讀 square、只更新既有 sprite 快取，
 -- 不碰 wHardN／wUnloaded 等掃描 working buffer，也不配置 table。
--- 回 true,kind＝水／硬物；false＝淨空；nil,kind＝getter 無法提供分類，呼叫端 fail-closed。
+-- 回 true,kind,detail＝水／硬物；false＝淨空；nil,kind＝getter 無法提供分類，呼叫端 fail-closed。
 -- 關著的門一律硬物，不問 Knox Pass（gateCell）：探測只看車身周圍幾公尺，遠在 gateNearM（≥ 停止線＋halfL）之內，
 -- 走廊掃描在這個距離同樣已把會開的門當硬物——倒車、調頭、起步探測不能因為「門等一下會開」就判淨空。
 local function probeSquareHard(state, square)
     if waterUnderfoot(square) then
-        return true, "water"
+        return true, "water", "water"
     end
 
     local cache = state.spriteCost
     if type(cache) ~= "table" or type(state.spriteN) ~= "number" then
-        return nil, "cache"
+        return nil, "cache", nil
     end
     local objs = square:getObjects()
-    if objs == nil then return nil, "objects" end
+    if objs == nil then return nil, "objects", nil end
     local nObj = objs:size()
     for i = 1, nObj do
         local obj = objs:get(i - 1)
@@ -1977,12 +2022,16 @@ local function probeSquareHard(state, square)
         if name ~= nil then
             local cost = spriteCostOf(state, obj, name)
             if cost == COST_HARD or cost == COST_WALL_N or cost == COST_WALL_W or cost == COST_WALL_NW
-                    or (cost == COST_DOOR and closedDoor(square)) then return true, "hard" end
-            if cost == COST_HARD_THIN or cost == COST_TREE then return true, "hardThin" end
+                    or (cost == COST_DOOR and closedDoor(square)) then
+                return true, "hard", probeHardDetail(cost, obj)
+            end
+            if cost == COST_HARD_THIN or cost == COST_TREE then
+                return true, "hardThin", cost == COST_TREE and "tree" or "thin"
+            end
         end
     end
-    if solidThumpable(square) ~= nil then return true, "hard" end
-    return false, nil
+    if solidThumpable(square) ~= nil then return true, "hard", "thumpable" end
+    return false, nil, nil
 end
 
 -- OBB（F/N 軸）對 1×1 世界格的完整 SAT：兩個 OBB 軸＋世界 X/Y 軸。
@@ -2366,7 +2415,7 @@ end
 -- （格未載入、分類不明＝unloaded）；車輛改用真車體多邊形（stripHitsVehicle）：格級 isIntersectingSquare 整格算命中，
 -- 車頭前 0.3m 的前車與側帶共用一排格就被當成側邊有車（E2E 1006 sideescape A／A3 兩側都判 vehicle）。格級
 -- container 找到的車與 IsoCell 全域 Set 的車都驗多邊形；讀不到幾何＝unloaded（kind vehicleGeom）。
-function MDADSensor.sideScan(state, vehicle, cell, out, rx, ry, fx, fy, nx, ny, halfF, halfN)
+function MDADSensor.sideScan(state, vehicle, cell, out, rx, ry, fx, fy, nx, ny, halfF, halfN, driveway)
     if type(state) ~= "table" or vehicle == nil or cell == nil or out == nil
             or not finite(rx) or not finite(ry) or not finite(fx) or not finite(fy)
             or not finite(nx) or not finite(ny) or not finite(halfF) or halfF <= 0
@@ -2388,51 +2437,74 @@ function MDADSensor.sideScan(state, vehicle, cell, out, rx, ry, fx, fy, nx, ny, 
         for gy = gy0, gy1 do
             if orientedRectHitsSquare(rx, ry, fx, fy, nx, ny, halfF, halfN, gx, gy) then
                 local square = cell:getGridSquare(gx, gy, z)
-                if square == nil then return "unloaded", gx + 0.5, gy + 0.5, "gridSquare" end
-                local hard, kind = probeSquareHard(state, square)
-                if hard == nil then return "unloaded", gx + 0.5, gy + 0.5, kind end
-                if hard then return "hard", gx + 0.5, gy + 0.5, kind end
+                if square == nil then
+                    return "unloaded", gx + 0.5, gy + 0.5, "gridSquare", driveway and "unloaded" or nil
+                end
+                local hard, kind, detail = probeSquareHard(state, square)
+                if hard == nil then return "unloaded", gx + 0.5, gy + 0.5, kind, nil end
+                if hard then return "hard", gx + 0.5, gy + 0.5, kind, driveway and detail or nil end
+                -- 路網外沒有可依循的車道寬：整個掃掠帶每一格都要有室外鋪面。
+                if driveway then
+                    if square:isOutside() ~= true or square:getRoom() ~= nil then
+                        return "hard", gx + 0.5, gy + 0.5, "indoor", square:getRoom() ~= nil and "room" or "indoor"
+                    end
+                    local floor = square:getFloor()
+                    local floorName = floor and floor:getSpriteName() or nil
+                    local surface = floorName and floorSurfaceId(floorName)
+                    if isClient() and not SafeHouse.isSafehouseAllowTrepass(square, driveway) then
+                        return "hard", gx + 0.5, gy + 0.5, "safehouse", "safehouse"
+                    end
+                    if surface ~= SURFACE_PAVED then
+                        return "hard", gx + 0.5, gy + 0.5, "surface", floorName or "none"
+                    end
+                    local moving = square:getMovingObjects()
+                    for i = 1, moving:size() do
+                        if MDADSensor.softKindOf(moving:get(i - 1)) == "player" then
+                            return "hard", gx + 0.5, gy + 0.5, "player", "player"
+                        end
+                    end
+                end
                 local cv = square:getVehicleContainer()
                 if cv ~= nil and cv ~= vehicle and cv ~= state.selfTrailer then
                     local hit = MDADSensor.stripHitsVehicle(cv, out, rx, ry, fx, fy, nx, ny, halfF, halfN)
-                    if hit == nil then return "unloaded", gx + 0.5, gy + 0.5, "vehicleGeom" end
-                    if hit then return "vehicle", cv:getX(), cv:getY(), "vehicle" end
+                    if hit == nil then return "unloaded", gx + 0.5, gy + 0.5, "vehicleGeom", nil end
+                    if hit then return "vehicle", cv:getX(), cv:getY(), "vehicle", driveway and "vehicle" or nil end
                 end
             end
         end
     end
     -- 格級 container 可能先回自己、遮住同格第二台車（同 probeDirectional）：全域 Set 逐台驗多邊形
     local vehicles = cell:getVehicles()
-    if vehicles == nil then return "unloaded", rx, ry, "vehiclePool" end
+    if vehicles == nil then return "unloaded", rx, ry, "vehiclePool", nil end
     local it = vehicles:iterator()
-    if it == nil then return "unloaded", rx, ry, "vehiclePool" end
+    if it == nil then return "unloaded", rx, ry, "vehiclePool", nil end
     local near = halfF + halfN + 8
     while it:hasNext() do
         local other = it:next()
         if other ~= nil and other ~= vehicle and other ~= state.selfTrailer then
             local ox, oy = other:getX(), other:getY()
-            if not finite(ox) or not finite(oy) then return "unloaded", rx, ry, "vehicleGeom" end
+            if not finite(ox) or not finite(oy) then return "unloaded", rx, ry, "vehicleGeom", nil end
             if (ox - rx) * (ox - rx) + (oy - ry) * (oy - ry) <= near * near then
                 local hit = MDADSensor.stripHitsVehicle(other, out, rx, ry, fx, fy, nx, ny, halfF, halfN)
-                if hit == nil then return "unloaded", ox, oy, "vehicleGeom" end
-                if hit then return "vehicle", ox, oy, "vehicle" end
+                if hit == nil then return "unloaded", ox, oy, "vehicleGeom", nil end
+                if hit then return "vehicle", ox, oy, "vehicle", driveway and "vehicle" or nil end
             end
         end
     end
-    return "clear", nil, nil, nil
+    return "clear", nil, nil, nil, nil
 end
 
 -- 側向脫困的側帶探測（Driver Drive.sideProbe）：矩形由呼叫端給（車身側面往外要移入的那條帶）。回
 -- status,hitX,hitY,kind,detail（clear|hard|vehicle|unloaded，同 probeRear）；任何 getter／池向量失敗＝unloaded。
-function MDADSensor.probeSide(state, vehicle, cell, rx, ry, fx, fy, nx, ny, halfF, halfN)
+function MDADSensor.probeSide(state, vehicle, cell, rx, ry, fx, fy, nx, ny, halfF, halfN, driveway)
     if type(BaseVehicle) ~= "table" or type(BaseVehicle.allocVector3f) ~= "function" then
         return "unloaded", rx, ry, "vectorPool", nil
     end
     local out = BaseVehicle.allocVector3f()
     if out == nil then return "unloaded", rx, ry, "vectorPool", nil end
-    local ok, status, hitX, hitY, kind = pcall(MDADSensor.sideScan, state, vehicle, cell, out,
-        rx, ry, fx, fy, nx, ny, halfF, halfN)
+    local ok, status, hitX, hitY, kind, detail = pcall(MDADSensor.sideScan, state, vehicle, cell, out,
+        rx, ry, fx, fy, nx, ny, halfF, halfN, driveway)
     BaseVehicle.releaseVector3f(out)
     if not ok then return "unloaded", rx, ry, "getter", tostring(status) end
-    return status, hitX, hitY, kind, nil
+    return status, hitX, hitY, kind, detail
 end

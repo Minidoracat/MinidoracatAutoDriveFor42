@@ -3398,7 +3398,7 @@ do
             case[1] .. " factor is categorised as " .. case[2])
     end
     -- (speed-cat-unmapped) 1212 M3 + 1212b K：Driver 實際會送的理由碼各歸到它真正的類別，不落到 other（安全減速）
-    for _, case in ipairs({ { "start-near", "dodge" }, { "lag", "dodge" }, { "proof-tight", "dodge" }, { "cut", "dodge" },
+    for _, case in ipairs({ { "start-near", "dodge" }, { "ramp", "road" }, { "lag", "dodge" }, { "proof-tight", "dodge" }, { "cut", "dodge" },
             { "blocked-approach", "dodge" }, { "curve", "curve" }, { "summon-zombie", "zombie" },
             { "dodge-next", "dodge" }, { "dodge-entry", "dodge" }, { "arrive", "plan" }, { "summon-approach", "plan" } }) do
         info[8], info[9] = 25, case[1]

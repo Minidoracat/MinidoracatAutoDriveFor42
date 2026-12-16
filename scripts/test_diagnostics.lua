@@ -1852,10 +1852,18 @@ do
         getCurrentSpeedKmHour = function() return 12 end, getId = function() return 7 end, getDriver = function() return {} end }
     local square = { getMovingObjects = function() return { size = function() return 1 end, get = function() return deer end } end,
         getStaticMovingObjects = function() return { size = function() return 0 end } end }
+    local ground = { getMovingObjects = square.getStaticMovingObjects, getStaticMovingObjects = square.getStaticMovingObjects,
+        getFloor = function() return { getSpriteName = function() return "gravel" end } end,
+        getObjects = function() return { size = function() return 1 end, get = function()
+            return { getSpriteName = function() return "slow_tile" end, getSprite = function() return {
+                getProperties = function() return { has = function(_, k) return k == "CarSlowFactor" end,
+                    get = function() return "10" end } end } end }
+        end } end }
     local vehicles = { own, other }
     getCell = function()
         return {
-            getGridSquare = function(_, x, y) if x == 104 and y == 503 then return square end end,
+            getGridSquare = function(_, x, y) if x == 104 and y == 503 then return square end
+                if x == 104 and y == 500 then return ground end end,
             getVehicles = function()
                 local i = 0
                 return { iterator = function() return {
@@ -1901,6 +1909,10 @@ do
     for line in string.gmatch(body, '{"t":"e","ts":[%d%.]+,"n":"impact"[^\n]*') do evs[#evs + 1] = line end
     checkEq(#evs, 2, "two impact rising edges")
     local e1, e2 = evs[1] or "", evs[2] or ""
+    check(e1:find('"floor":"gravel"', 1, true) and e1:find('"slowSprite":"slow_tile"', 1, true)
+        and e1:find('"slowFactor":10', 1, true) and e1:find('"moved":0.7', 1, true),
+        "(impact-ground) 地板、極慢格與位移獨立於車頭硬物")
+    check(not e2:find('"slowSprite"', 1, true) and not e2:find('"floor"', 1, true), "(impact-ground) 未載入的格不沿用前次結果")
     check(string.find(e1, '"awt":true', 1, true) ~= nil, "(awt) impact during an area wait carries awt=true")
     checkEq(countNeedle(e2, '"awt"'), 0, "(awt-omit) awt is only written when true")
     checkEq(#probes, 2, "(once) the hard-sprite probe runs once per rising edge")
@@ -2132,8 +2144,8 @@ do
     nowMs = t0
     MDADDiagnostics.start(0, nil, profile)
     local ph = { startedMs = t0 - 5000, towing = false }
-    s(t0, 100, 40, ph, { vehN = 1, vehNearS = 55.5, stamp = 1, ready = true })
-    s(t0 + 300, 102, 40, ph)
+    s(t0, 100, 40, ph, { vehN = 1, vehNearS = 55.5, rampNearS = 109.5, slowX = 2, stamp = 1, ready = true })
+    s(t0 + 300, 102, 40, ph, { slowX = 4, slowY = 5, stamp = 2, ready = true })
     conds[2] = 73 -- 撞擊（SP：物理幀直接扣車損，比上升緣那筆樣本早）
     s(t0 + 500, 103, 10, ph) -- 40→10／200ms＝撞擊上升緣
     conds[3] = 78 -- 等待中再掉一點（MP 同步晚到也算進同一筆）
@@ -2167,6 +2179,9 @@ do
     local smp1 = string.match(body, '{"t":"s"[^\n]*') or ""
     check(string.find(smp1, '"vehNearS":55.5', 1, true) ~= nil, "(vehNearS) sensor block writes vehNearS when present")
     checkEq(countNeedle(body, '"vehNearS"'), 1, "(vehNearS) absent vehNearS is not written")
+    check(string.find(smp1, '"rampNearS":109.5', 1, true) ~= nil, "(ramp) nearest ramp is recorded")
+    check(countNeedle(body, '"slowX"') == 1 and string.find(body, '"slowX":4,"slowY":5', 1, true) ~= nil,
+        "(slow) slow tile needs a complete coordinate pair")
     for _, kv in ipairs({ '"why":"engine","est":"ShuttingDown","kso":420,"erm":65000', '"alive":true,"tj":0.912,"tps":3200',
             '"dbl":0,"dbs":"tow"', '"gsl":12.5,"gcs":9', '"tier":"crawl-stretch"', '"why":"noroad"', '"tx":10,"ty":20' }) do
         check(string.find(body, kv, 1, true) ~= nil, "(ek) 1026g event key passes EK: " .. kv)

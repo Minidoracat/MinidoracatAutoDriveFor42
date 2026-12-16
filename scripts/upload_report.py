@@ -16,11 +16,16 @@ clips-anon.tsv（anon path overview，本機仍在索引中的片段；無索引
 --with（可重複）＝較早的 pull 目錄：A 節併入它們的摘要（8 檔輪寫，舊 build 的趟會被輪掉；同 (u, drive) 以本批為準）與全部片段。
   A 摘要：(u, drive) 去重、依 build 分組：趟數／玩家／km、impact／impZ／contact 每千 km＋Poisson 95%、
     impact 另列「不含小動物／拖車拉緊」（1021 前的 rev：扣掉本批與 --with 全部片段裡推成 small-animal／tow-slack、同 (u, drive)
-    的撞擊，不限窗口；片段有配額，扣的是下限，另印片段涵蓋 n/k 件；1021 起客戶端自己排除、摘要另計 sma／tsl）、結束原因（全部）、loss 佔比、nm/fm、offset（offN／offMax）；
+    的撞擊，不限窗口；片段有配額，扣的是下限，另印片段涵蓋 n/k 件＝各趟 min(摘要 impact, (上傳者, drive) 同版片段找得到的件數)；
+    1021 起客戶端自己排除、摘要另計 sma／tsl）、結束原因（全部）、loss 佔比、nm/fm、offset（offN／offMax）；impact＝急減速上升緣，含無損的；
     相鄰 build 與「同碼 A/A」（--current 內兩個以上 build 時，最早一個對其餘合併）的率比＋玩家叢集 bootstrap 95%（boot_ratio）
     ＋Poisson 條件二項 p——同一玩家連撞時 p 偏小（2026-10-20 同碼 A/A impact p 0.004、玩家叢集區間 0.94–3.84），判版本差看區間並對照 A/A
+  A2 片段對帳（clip_ledger，本批＋--with 全部片段，跨批以 (上傳者, drive, 開始 trig) 去重）：同版對上摘要、孤片（沒有摘要）、
+    版本混用（rev／build 和摘要不同）、殘缺（最後一行斷掉或沒有換行）、缺件（取回窗口內索引列為現存、各批都沒有本機檔）、
+    有摘要缺片段（摘要 clips 多於同版找到的）、各 build 有 impact 的趟與片段涵蓋
   B 窗口片段：rev×kind、玩家數、現行 rev 可用性（事前 ≥3s、樣本 ≥10、有 route 點列）
-  C 撞擊歸因（現行 rev；事件 (u, drive, ts) 去重）：先排除不算撞擊的上升緣（事件 cls≠hit；1017 前片段：上升緣樣本 m=rehitch、
+  C 急減速（impact）歸因（現行 rev；事件 (u, drive, ts) 去重）：同段車損（damage_of：撞擊後 DMG_LINK_MS 內第一筆 damage）
+    dmg >0＝同段有車損（不推定肇因）、0＝無損急減速、沒記到＝未知；先排除不算撞擊的上升緣（事件 cls≠hit；1017 前片段：上升緣樣本 m=rehitch、
     rh-attach 後 REHITCH_SETTLE_MS 內＝rehitch，摘要 reason=exit 且撞擊在結束前 EXIT_BRAKE_MS 內、tn 0、fbl 0＝exit；舊客戶端
     （事件沒 icv、同趟摘要沒 sma）：impact_soft 照客戶端規則推 tow-slack 與 small-animal，證據不齊（上升緣樣本、nb、相鄰原始樣本）不推），同 (u, drive)
     IMPACT_REARM_MS 內只留第一件；上升緣樣本（ts ≤ 事件+5ms、帶 nb 的最後一筆）nb {kind: [d, s, l]}，
@@ -50,7 +55,7 @@ clips-anon.tsv（anon path overview，本機仍在索引中的片段；無索引
     lotheader 的 cell；Riverside 原版格算舊區）
   分析用 helper（`import upload_report as UR`）：Anon(root)、hm、q、ci、binom_p、boot_ratio、boot_players、fuel_intervals、fuel_alpha、
     opts_of、is_tow、per_em、load_summaries、load_clips（since 省略＝pull.json）、dedupe、trips、events、window、edge_row、classify_impact、
-    real_impacts、region、trip_region、ev_region、eng_class、vf_dedupe、seg_flag
+    real_impacts、damage_of、clip_ledger、region、trip_region、ev_region、eng_class、vf_dedupe、seg_flag
 """
 import argparse
 import collections
@@ -82,6 +87,7 @@ IMPACT_REARM_MS = 2000  # 同 MDAD_Upload IMPACT_REARM_MS：同一趟 2 秒內�
 IMPACT_MIN_KMH = 5     # 同 MDAD_Upload IMPACT_MIN_KMH：tow-slack 掛車 |km/h| 增加的門檻
 REHITCH_SETTLE_MS = 2500  # 同 Driver TUNE.REHITCH_SETTLE_MS：rh-attach 後這麼久內的掉速是掛回拉攏
 EXIT_BRAKE_MS = 2000   # 同 MDAD_Upload EXIT_BRAKE_MS：撞擊後這麼久內以 exit 結束、tn 0、fbl 0＝下車煞車
+DMG_POST_MS, DMG_LINK_MS = 1500, 4000  # damageTick 最早 1.5 秒後取樣；再晚只算未知，不能把其他事件的車損算進來
 OTHER_HALF_L = 2.5     # 車對車貼車：對方半車長（nb v 不帶對方幾何）
 ANON_USERS, CLIPS_ANON = "anon-users.tsv", "clips-anon.tsv"
 KSO_PLAYER_MS = 2000  # 1026g engine off kso（距本機 onShutOff）< 這個值＝玩家關引擎（N 鍵／儀表鑰匙／radial）
@@ -101,7 +107,7 @@ NEW_CELLS = (("Dirkerdam", 7, 12, ((5, 40),)), ("Dirkerdam", 13, 17, ((5, 8), (1
 
 class Anon:
     """玩家 → P##。給 root 時沿用 <root>/anon-users.tsv（每列「代碼<TAB>玩家名」），沒列到的從最大號往後編；
-    輸入是玩家名，不再當成資料夾名查一次，兩者可能剛好撞名。"""
+    只接收已歸戶的身分。資料夾可能正好是另一人的原名，不能在此再轉一次。"""
 
     def __init__(self, root=None):
         self.ids, self.n = {}, 0
@@ -121,6 +127,8 @@ class Anon:
                         self.n = max(self.n, int(code[1:]))
 
     def __call__(self, u):
+        if not isinstance(u, str):
+            return "未歸戶"
         if u not in self.ids:
             self.n += 1
             self.ids[u] = f"P{self.n:02d}"
@@ -201,13 +209,15 @@ def fuel_intervals(C):
     只收「上一次變動是下降、這次下降 0–1%」的區間（第一段起點不明、加油後那段不算）；樣本間隔 ≤0 或 >2 s 切開重來。"""
     gears, mx = collections.Counter(), {}
     for c in C:
+        if c.get("unowned"):
+            continue
         sc, m = c["prof"].get("scriptName"), c["prof"].get("maxSpeed")
         mx[sc] = m
         for r in c["rows"]:
             if isinstance(r.get("tn"), int) and m and abs(r.get("spd") or 0) >= 0.4 * m:
                 gears[sc] = max(gears[sc], r["tn"])
     iv, steps = [], []
-    for key, t in trips(C).items():
+    for key, t in trips(r for r in C if not r.get("unowned")).items():
         rec = t["clips"][0]
         sc = rec["prof"].get("scriptName")
         n, m = gears.get(sc), mx.get(sc)
@@ -395,40 +405,43 @@ def load_summaries(root):
                     sys.exit(f"{f}:{n}：摘要損毀或不完整，請先核對原檔")
                 if not isinstance(o, dict) or o.get("t") != "sum" or not ln.endswith("\n"):
                     sys.exit(f"{f}:{n}：不是完整的摘要列，請先核對原檔")
+                if any(type(o.get(k, 0)) is not int or o.get(k, 0) < 0 for k in ("impact", "clips")):
+                    sys.exit(f"{f}:{n}：摘要計數不正確，請先核對原檔")
                 S[(o.get("u"), o.get("drive"))] = o
     return S
 
 
-def clip_files(root):
-    """各批次用自己的有效槽歸戶。只讀實際找到的本機路徑，不用索引指定檔案。"""
-    files = sorted(glob.glob(os.path.join(root, "*", "clip-*.log")))
-    if not os.path.exists(os.path.join(root, "index.txt")):
-        return {f: os.path.basename(os.path.dirname(f)) for f in files}
-    live = {UI.clip_path(root, c): c for c in UI.live_clips(root)}
+def clip_index(roots):
+    """同槽會重用；只有檔名、行程、開始時間三者一致才可把別批的索引拿來歸戶。"""
     owners = {}
-    for f in files:
-        c = live.get(f)
-        if c is None:
+    for root in roots:
+        if not os.path.exists(os.path.join(root, "index.txt")):
             continue
-        why = UI.local_state(root, c)
-        if why:
-            sys.exit(f"{root}：片段與索引不符（{why}），請重新取回")
-        owners[f] = c["user"] or c["folder"]
+        for c in UI.live_clips(root):
+            key = (UI.clip_path("", c).replace(os.sep, "/"), clip_key(c["drive"]), clip_key(c["trig"]))
+            if c["user"] and None not in key and owners.setdefault(key, c["user"]) != c["user"]:
+                owners[key] = None
     return owners
 
 
-def load_clips(root, since_ms=None):
-    """since_ms 省略＝pull.json 的 since（pull_uploads 寫的窗口）。"""
+def load_clips(root, since_ms=None, owners=None):
+    """有索引只認該批有效槽；無索引的舊批次才可用其他批的唯一歸戶。"""
     UI.require_complete(root)
     if since_ms is None:
         with open(os.path.join(root, "pull.json"), encoding="utf-8") as fh:
             since_ms = json.load(fh)["since"] * 1000
-    return read_clips(root, clip_files(root), since_ms)
-
-
-def read_clips(root, files, since_ms):
+    live = None
+    if os.path.exists(os.path.join(root, "index.txt")):
+        live = {os.path.normcase(UI.clip_path(root, c)): c for c in UI.live_clips(root)}
     C = []
-    for f, user in files.items():
+    for f in sorted(glob.glob(os.path.join(root, "*", "clip-*.log"))):
+        if live is not None:
+            current = live.get(os.path.normcase(f))
+            if current is None:
+                continue
+            why = UI.local_state(root, current)
+            if why:
+                sys.exit(f"{root}：片段與索引不符（{why}），請重新取回")
         clip, hdr, recs = AT.load_file(f)
         if not clip or (clip.get("trig") or 0) < since_ms:
             continue
@@ -437,8 +450,13 @@ def read_clips(root, files, since_ms):
         prof = hdr.get("profile") or {}
         # trig＝事故時間：片段被更重要的事故升級過（首行 trig2，1110d）時 kind／at 是升級那次的，各節的事故窗口跟著它算；
         # 窗口過濾（上面）仍看片段開始的 trig
-        C.append(dict(f=os.path.relpath(f, root).replace(os.sep, "/"), u=user, start=clip.get("trig") or 0,
-                      kind=clip.get("kind"), trig=clip.get("trig2") or clip.get("trig"), drive=clip.get("drive"),
+        path = os.path.relpath(f, root).replace(os.sep, "/")
+        u = current["user"] if live is not None else None
+        if live is None and owners:
+            u = owners.get((path, clip_key(clip.get("drive")), clip_key(clip.get("trig"))))
+        # 未歸戶的隔離鍵不是玩家名。同一路徑在不同批可能已輪寫，也不能和真名相撞。
+        C.append(dict(f=path, u=u or (root, path), unowned=not u, start=clip.get("trig") or 0,
+                      cut=clip["_cut"], kind=clip.get("kind"), trig=clip.get("trig2") or clip.get("trig"), drive=clip.get("drive"),
                       at=clip.get("at") or {},
                       rev=hdr.get("rev"), build=hdr.get("build"), veh=str(prof.get("scriptName"))[5:], prof=prof,
                       opts=opts_of(hdr.get("opts")), rows=rows, evs=evs,
@@ -446,12 +464,16 @@ def read_clips(root, files, since_ms):
     return C
 
 
+def event_key(e, rec):
+    return rec["u"], rec["drive"], e.get("ts"), e.get("n"), e.get("phase"), rec.get("rev"), rec.get("build")
+
+
 def dedupe(C):
-    """事件 (u, drive, ts, n, phase) → [(e, rec)…]（同一事件可能出現在同趟多個片段）。"""
+    """同一事件可能出現在同趟多個片段；先分版本再選最完整的事前窗口。"""
     E = collections.defaultdict(list)
     for rec in C:
         for e in rec["evs"]:
-            E[(rec["u"], rec["drive"], e.get("ts"), e.get("n"), e.get("phase"))].append((e, rec))
+            E[event_key(e, rec)].append((e, rec))
     return E
 
 
@@ -477,7 +499,7 @@ def window(rows, ts, ms=PRE_MS):
 
 def pick(occ):
     """同一事件多個片段時，取事件前窗口樣本最多的那段。"""
-    return max(occ, key=lambda er: len(window(er[1]["rows"], er[0]["ts"])))
+    return max(occ, key=lambda er: (len(window(er[1]["rows"], er[0]["ts"])), not er[1].get("cut")))
 
 
 def events(E, n, phase=None):
@@ -548,6 +570,13 @@ def impact_soft(e, rec):
     return None
 
 
+def matching_summary(S, rec):
+    o = S.get((rec["u"], rec["drive"])) if S and not rec.get("unowned") else None
+    if o and rec.get("rev") == o.get("rev") and rec.get("build") == o.get("build"):
+        return o
+    return None
+
+
 def impact_false(e, rec, S=None):
     """不算撞擊的上升緣 → 類別或 None：事件 cls≠hit（frozen／tow-sync／rehitch，1008／1017；tow-slack／small-animal，1021）；
     1017 前的片段用樣本推：上升緣樣本 m=rehitch、或 rh-attach 後 REHITCH_SETTLE_MS 內＝rehitch；舊客戶端用 impact_soft 推
@@ -563,7 +592,7 @@ def impact_false(e, rec, S=None):
             or any(x.get("n") == "tow" and x.get("phase") == "rh-attach" and 0 <= ts - (x.get("ts") or 0) <= REHITCH_SETTLE_MS
                    for x in rec["evs"]):
         return "rehitch"
-    o = (S or {}).get((rec["u"], rec["drive"])) or (S or {}).get(("*", rec["drive"])) or {}
+    o = matching_summary(S, rec) or {}
     soft = None if "icv" in e or "sma" in o else impact_soft(e, rec)
     if soft:
         return soft
@@ -606,12 +635,12 @@ def classify_impact(e, rec):
 
 
 def real_impacts(E, S=None):
-    """→ ([(e, rec)…] 真撞擊, Counter 不算的類別, [(e, rec)…] 客戶端摘要算進 impact、這裡推成 tow-slack／small-animal 的)：
-    排除 impact_false；同 (u, drive) IMPACT_REARM_MS 內只留第一件（摘要算進 impact 的才佔 rearm，同客戶端 impactAt）。"""
+    """→ ([(e, rec)…] 急減速候選, Counter 不算的類別, [(e, rec)…] 客戶端摘要算進 impact、這裡推成 tow-slack／small-animal 的)：
+    排除 impact_false；同版同趟 IMPACT_REARM_MS 內只留第一件（摘要算進 impact 的才佔 rearm，同客戶端 impactAt）。"""
     out, skip, last, soft = [], collections.Counter(), {}, []
     for e, rec in events(E, "impact"):
         f = impact_false(e, rec, S)
-        k = (rec["u"], rec["drive"])
+        k = (rec["u"], rec["drive"], rec.get("rev"), rec.get("build"))
         counted = f is None or (f in ("small-animal", "tow-slack") and (e.get("cls") or "hit") == "hit")
         if counted and k in last and e["ts"] - last[k] < IMPACT_REARM_MS:
             skip["rearm"] += 1
@@ -627,16 +656,123 @@ def real_impacts(E, S=None):
     return out, skip, soft
 
 
+def damage_of(e, recs):
+    """同版同一事件所在各片段中，符合量測時間的第一筆車損。不代表已確認碰撞。"""
+    t = e["ts"]
+    ds = (x for rec in recs for x in rec["evs"]
+          if x.get("n") == "damage" and isinstance(x.get("ts"), (int, float))
+          and DMG_POST_MS <= x["ts"] - t <= DMG_LINK_MS
+          and (not isinstance(x.get("ms"), (int, float)) or x["ts"] - x["ms"] <= t)
+          and x.get("cls", "hit") == e.get("cls", "hit"))
+    d = min(ds, key=lambda x: x["ts"], default={}).get("dmg")
+    if not isinstance(d, (int, float)) or isinstance(d, bool) or not math.isfinite(d) or d < 0:
+        return "unknown"
+    return "pos" if d > 0 else "zero"
+
+
+def clip_key(v):
+    """drive／trig（ms）→ int；index 的欄位是字串，片段首行是數字。"""
+    try:
+        return int(float(v))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def clip_ledger(S, batches, imps):
+    """片段對帳。batches＝[(pull 目錄, load_clips(目錄, 0))…]（較早的批在前）；imps＝摘要算進 impact 的片段撞擊 [(e, rec)…]（已跨批
+    (u, drive, ts) 去重）。同一段片段在多批重複取回時以 (上傳者, drive, 開始 trig) 去重，有完整的就不用殘缺那份（最後一行斷掉＝殘缺）。
+    片段以 (上傳者, drive) 對摘要；不同玩家可能同時出發，不按 drive 猜人。rev、build 都相同才算同版。
+    impact 片段涵蓋＝各趟 min(摘要 impact, 同版片段找得到的撞擊件數) 依摘要 build 加總，不是數片段：片段有配額、會被覆蓋，同一趟可能有
+    多段，孤片（沒有摘要：還在路上、摘要被 8 檔輪寫掉）與版本混用的不算。缺件＝任一批索引列為現存、所有批都沒有本機檔的片段。"""
+    def rank(rec):
+        return bool(matching_summary(S, rec)), not rec["cut"]
+
+    def index_key(root, c):
+        owner = c["user"] or (root, UI.clip_path("", c).replace(os.sep, "/"))
+        return owner, clip_key(c["drive"]), clip_key(c["trig"])
+
+    def record_key(rec):
+        return rec["u"], clip_key(rec["drive"]), clip_key(rec["start"])
+
+    clips, raw, listed = {}, 0, set()
+    windows = []
+    for d, L in batches:
+        rows = UI.live_clips(d) if os.path.exists(os.path.join(d, "index.txt")) else []
+        # 摘要整批取回，片段只取窗口；兩批之間可能隔了幾天。
+        meta = os.path.join(d, "pull.json")
+        if os.path.isfile(meta):
+            with open(meta, encoding="utf-8") as fh:
+                pull = json.load(fh)
+            if pull.get("since") is None:
+                if rows or L:
+                    sys.exit(f"{d}：片段缺取回窗口，請核對 pull.json")
+                continue
+            since = float(pull["since"]) * 1000
+            until = (float(pull["pulledAt"]) + 1) * 1000 if pull.get("pulledAt") is not None else math.inf
+        elif rows:
+            local = {record_key(r) for r in L}
+            state = {c["id"]: None if index_key(d, c) in local else "missing" for c in rows}
+            since, until = UI.window_since(d, rows, None, state)[0], math.inf
+        elif L:
+            since, until = 0, math.inf
+        else:
+            continue
+        windows.append((since, until))
+        listed.update(index_key(d, c) for c in rows if since <= float(c["serverTs"] or 0) < until)
+        for rec in L:
+            raw += 1
+            dk = record_key(rec)
+            if dk not in clips or rank(rec) > rank(clips[dk]):
+                clips[dk] = rec
+    found, orphan, mixed = collections.defaultdict(list), [], []
+    for rec in clips.values():
+        k = (rec["u"], rec["drive"])
+        if k not in S:
+            orphan.append(rec)
+        elif not matching_summary(S, rec):
+            mixed.append(rec)
+        else:
+            found[k].append(rec)
+    hits, orphan_hits = collections.Counter(), collections.Counter()
+    for _, rec in imps:
+        k = (rec["u"], rec["drive"])
+        if k not in S:
+            orphan_hits[rec["build"] or "?"] += 1
+        elif matching_summary(S, rec):
+            hits[k] += 1
+    cover, imp, trips_ = collections.Counter(), collections.Counter(), collections.defaultdict(lambda: [0, 0])
+    short, outside = [], 0
+    for k, o in S.items():
+        if windows and isinstance(o.get("srv"), (int, float)) and not any(lo <= o["srv"] < hi for lo, hi in windows):
+            outside += 1
+            continue
+        expected = o.get("clips") or 0
+        got = len(found.get(k, ()))
+        if expected > got:
+            short.append((expected, got))
+        n = o.get("impact") or 0
+        if n:
+            b = o.get("build") or "?"
+            imp[b] += n
+            cover[b] += min(n, hits[k])
+            trips_[b][0] += 1
+            trips_[b][1] += bool(found.get(k))
+    return dict(n=len(clips), raw=raw, ok=sum(map(len, found.values())), orphan=orphan, mixed=mixed, outside=outside,
+                cut=[r for r in clips.values() if r["cut"]], gone=len(listed - clips.keys()), short=short, orphanHits=orphan_hits,
+                cover=cover, impact=imp, impTrips={b: tuple(v) for b, v in trips_.items()})
+
+
 def small_impacts(E, S=None):
     """(u, drive) → 摘要算進 impact、其實是 tow-slack／small-animal 的撞擊件數（1021 前的 rev；A 節扣除用；E 不限 rev）。
     1021 起客戶端自己排除（事件 cls tow-slack／small-animal、摘要 tsl／sma），不再扣。"""
-    return collections.Counter((rec["u"], rec["drive"]) for _, rec in real_impacts(E, S)[2])
+    return collections.Counter((rec["u"], rec["drive"]) for _, rec in real_impacts(E, S)[2]
+                               if S is None or matching_summary(S, rec))
 
 
 # ---------- 各節 ----------
 
-def sec_a(S, small=None, cur=(), cover=None):
-    print("== A 摘要（(u, drive) 去重、依 build）")
+def sec_a(S, small=None, cur=()):
+    print("== A 摘要（(u, drive) 去重、依 build；impact＝急減速上升緣，含無損的，車損看 C 節）")
     by = collections.defaultdict(list)
     for o in S.values():
         by[o.get("build") or "?"].append(o)
@@ -647,7 +783,7 @@ def sec_a(S, small=None, cur=(), cover=None):
         n = len(L)
         km = sum(o.get("dist") or 0 for o in L) / 1000
         k = {f: sum(o.get(f) or 0 for o in L) for f in ("impact", "impZ", "contact")}
-        sm = sum((small or {}).get((o.get("u"), o.get("drive")), 0) for o in L)
+        sm = sum(min(o.get("impact") or 0, (small or {}).get((o.get("u"), o.get("drive")), 0)) for o in L)
         ns = max(0, k["impact"] - sm)
         revs = dict(collections.Counter(o.get("rev") for o in L))
         print(f"{b} rev={revs} trips={n} users={len({o.get('u') for o in L})} km={km:.0f}")
@@ -655,7 +791,7 @@ def sec_a(S, small=None, cur=(), cover=None):
             print("  " + "  ".join(f"{f} {v}={v / km * 1000:.1f}/千km (95% {ci(v)[0] / km * 1000:.1f}-{ci(v)[1] / km * 1000:.1f})"
                                    for f, v in k.items()))
             print(f"  impact 不含小動物／拖車拉緊 {ns}={ns / km * 1000:.1f}/千km (95% {ci(ns)[0] / km * 1000:.1f}-{ci(ns)[1] / km * 1000:.1f})"
-                  f"（扣 small-animal／tow-slack {sm}；片段涵蓋 {(cover or {}).get(b, 0)}/{k['impact']} 件）")
+                  f"（扣 small-animal／tow-slack {sm}；取回窗口內的片段涵蓋見 A2）")
         K[b] = (km, k, ns, collections.Counter(o.get("rpt") or "unknown" for o in L))
         if set(K[b][3]) != {"unknown"}:      # 1018a 起摘要 rpt＝最後一次 route cutover 的主 MOD RoadPatch 狀態；缺＝舊 rev／舊主 MOD
             print("  RoadPatch rpt " + ", ".join(f"{r}:{v}" for r, v in K[b][3].most_common()))
@@ -700,8 +836,33 @@ def sec_a(S, small=None, cur=(), cover=None):
     return {b: dict(trips=len(by[b]), km=K[b][0], impactNoSmall=K[b][2], rpt=dict(K[b][3]), **K[b][1]) for b in order}
 
 
+def sec_a2(led):
+    """印 clip_ledger 的結果（不印玩家名）→ 計數 dict。"""
+    print("\n== A2 片段對帳（(上傳者, drive) 對摘要、同版、跨批去重）")
+    by = {k: collections.Counter(r["rev"] for r in led[k]) for k in ("orphan", "mixed", "cut")}
+    print(f"  片段 {led['n']} 段（各批合計 {led['raw']}）：同版對上摘要 {led['ok']}、孤片（沒有摘要）{len(led['orphan'])}、"
+          f"版本混用（rev／build 和摘要不同）{len(led['mixed'])}；殘缺 {len(led['cut'])}、缺件（取回窗口內索引有、本機沒有）{led['gone']}")
+    for k, name in (("orphan", "孤片"), ("mixed", "版本混用"), ("cut", "殘缺")):
+        if by[k]:
+            print(f"  {name} rev " + ", ".join(f"{r}:{v}" for r, v in sorted(by[k].items(), key=lambda x: str(x[0]))))
+    sc = led["short"]
+    print(f"  取回窗口外的摘要 {led['outside']} 趟，不列入以下缺片段與涵蓋率；舊摘要沒有收件時間的仍列入")
+    print(f"  有摘要缺片段 {len(sc)} 趟（摘要 clips 合計 {sum(a for a, _ in sc)}，同版找到 {sum(b for _, b in sc)}；"
+          f"客戶端開過的片段：配額、撤回、伺服器拒收或覆蓋都會少）")
+    for b, count in sorted(led["orphanHits"].items()):
+        print(f"  {b} 有片段但無摘要的 impact {count} 件（不列入涵蓋率）")
+    for b in sorted(led["impact"]):
+        n, m = led["impTrips"][b]
+        covered, total = led["cover"][b], led["impact"][b]
+        print(f"  {b} 有 impact {n} 趟、有同版片段 {m} 趟；impact 片段涵蓋 {covered}/{total} 件"
+              f"（{covered/total:.1%}），缺事件片段 {total-covered} 件")
+    return dict(n=led["n"], raw=led["raw"], ok=led["ok"], orphan=len(led["orphan"]), mixed=len(led["mixed"]),
+                cut=len(led["cut"]), gone=led["gone"], short=len(sc), cover=dict(led["cover"]))
+
+
 def sec_b(C, cur, A):
-    print(f"\n== B 窗口片段 {len(C)} 段，玩家 {len({r['u'] for r in C})}")
+    print(f"\n== B 窗口片段 {len(C)} 段，玩家 {len({r['u'] for r in C if not r.get('unowned')})}，"
+          f"未歸戶 {sum(bool(r.get('unowned')) for r in C)} 段（不列入玩家數與油量判準）")
     byrk = collections.defaultdict(collections.Counter)
     for r in C:
         byrk[r["rev"]][r["kind"]] += 1
@@ -716,26 +877,32 @@ def sec_b(C, cur, A):
 
 
 def sec_c(E, A, picks, S=None):
-    print("\n== C 撞擊歸因（現行 rev，(u, drive, ts) 去重；排除 cls≠hit／掛回／下車煞車／拖車拉緊／小動物，同趟 2s 內只算一件）")
+    print("\n== C 急減速（impact）歸因（現行 rev，(u, drive, ts) 去重；排除 cls≠hit／掛回／下車煞車／拖車拉緊／小動物，同趟 2s 內只算一件；"
+          "同段耐久下降不代表已確認碰撞）")
     rows = []
     real, skip, _ = real_impacts(E, S)
     for e, rec in real:
         cls, awt, man, nb, sprite, scost = classify_impact(e, rec)
-        rows.append((rec["rev"], cls, awt, man, rec))
+        dmg = damage_of(e, (r for _, r in E[event_key(e, rec)]))
+        rows.append((rec["rev"], cls, awt, man, rec, dmg))
         tag = "awt-" if awt else "maneuver-" if man else ""
-        picks.append((f"impact-{tag}{cls}", e["ts"], rec, f"v={e.get('speed')} dv={e.get('dv')} scost={scost} "
+        picks.append((f"impact-{tag}{cls}", e["ts"], rec, f"v={e.get('speed')} dv={e.get('dv')} dmg={dmg} scost={scost} "
                       f"sprite={sprite} tlg={e.get('tlg')} nb={[(k, round(d, 2), t) for k, d, t in nb]}"))
     cnt = collections.Counter((r[0], r[1]) for r in rows)
     revs = sorted({r[0] for r in rows})
+    dm = collections.Counter(r[5] for r in rows)
     print(f"  共 {len(rows)} 件；awt {sum(1 for r in rows if r[2])}、maneuver {sum(1 for r in rows if r[3])}；"
           f"排除 " + ", ".join(f"{k}:{v}" for k, v in sorted(skip.items())))
+    print(f"  同段車損：耐久下降 {dm['pos']}、無損急減速 {dm['zero']}、未知 {dm['unknown']}")
     for cls in ("zombie", "small-animal", "animal", "vehicle", "static", "corpse", "far", "empty"):
         print(f"  {cls:12s} " + "  ".join(f"{rev}:{cnt[(rev, cls)]}" for rev in revs) + f"  計 {sum(cnt[(rev, cls)] for rev in revs)}"
-              + ("（maneuver %d）" % sum(1 for r in rows if r[1] == cls and r[3])))
+              + ("（maneuver %d；車損 >0／0／未知 %d／%d／%d）" % (sum(1 for r in rows if r[1] == cls and r[3]),
+                 *(sum(1 for r in rows if r[1] == cls and r[5] == d) for d in ("pos", "zero", "unknown")))))
     zo = collections.Counter(f"zdodge={r[4]['opts'].get('zdodge')} zslow={r[4]['opts'].get('zslow')}" for r in rows if r[1] == "zombie")
     print("  zombie 依 opts " + ", ".join(f"{k}:{v}" for k, v in zo.most_common()))
     out = collections.Counter(r[1] for r in rows)
     out.update({"skip-" + k: v for k, v in skip.items()})
+    out.update({"dmg-" + k: v for k, v in dm.items()})
     return out
 
 
@@ -884,12 +1051,12 @@ def sec_d(E, A, picks):
         ldm = max((abs(r.get("ld") or 0) for r in pre), default=0)
         d = dict(scost=e.get("scost"), arc=any(r.get("curveHardActive") for r in pre), ld=ldm > 0.5,
                  lag=any(r.get("capReason") == "lag" for r in pre), ctl=dominant_ctl(pre), fam=fam(e.get("sprite")),
-                 u=rec["u"])
+                 u=None if rec.get("unowned") else rec["u"])
         by[rec["rev"]].append(d)
         picks.append(("contact>=10", e["ts"], rec, f"{e.get('speed'):.0f}km/h {d['scost']} {e.get('sprite')} arc={int(d['arc'])} "
                       f"ldm={ldm:.2f} ctl={d['ctl']} lag={int(d['lag'])}"))
     for rev, L in sorted(by.items()):
-        print(f"  rev={rev} n={len(L)} 玩家 {len({d['u'] for d in L})} 弧上 {sum(d['arc'] for d in L)} |ld|>0.5 {sum(d['ld'] for d in L)} "
+        print(f"  rev={rev} n={len(L)} 玩家 {len({d['u'] for d in L if d['u'] is not None})} 弧上 {sum(d['arc'] for d in L)} |ld|>0.5 {sum(d['ld'] for d in L)} "
               f"lag帽 {sum(d['lag'] for d in L)}")
         for f in ("scost", "ctl", "fam"):
             print(f"    {f} " + ", ".join(f"{k}:{v}" for k, v in collections.Counter(d[f] for d in L).most_common(10)))
@@ -914,7 +1081,7 @@ def sec_e(C, A, picks):
         picks.append(("takeover-after-blocked", trig, rec, f"blocked→接手 {(trig - t0) / 1000:.1f}s unstick={un} "
                       f"detour={rec['opts'].get('detour')} last={last.get('why')}/{last.get('shape')}"))
     dts = [o["dt"] for o in out]
-    print(f"  {len(out)} 段、玩家 {len({o['rec']['u'] for o in out})}；rev " + ", ".join(
+    print(f"  {len(out)} 段、玩家 {len({o['rec']['u'] for o in out if not o['rec'].get('unowned')})}；rev " + ", ".join(
         f"{k}:{v}" for k, v in collections.Counter(o['rec']['rev'] for o in out).most_common()))
     if out:
         print(f"  首筆 blocked→接手 s 中位 {statistics.median(dts):.1f} p25 {q(dts, .25):.1f} p75 {q(dts, .75):.1f}；"
@@ -942,7 +1109,8 @@ def sec_f(E, A):
         if x is None:
             continue
         c = cells[(int(x // GRID), int(y // GRID))]
-        c["u"].add(rec["u"])
+        if not rec.get("unowned"):
+            c["u"].add(rec["u"])
         c["d"].add((rec["u"], rec["drive"]))
         c["n"] += 1
         c["veh"].add(rec["veh"])
@@ -981,7 +1149,7 @@ def sec_h(C, S, A, picks):
     for rec in C:
         if rec["kind"] != "brake" or rec["at"].get("fbw") != "blocked":
             continue
-        s = S.get((rec["u"], rec["drive"]))
+        s = matching_summary(S, rec)
         end = None if s is None else (s.get("end") or 0) - rec["trig"]
         L.append((rec, rec["at"].get("spd") or 0, end))
         picks.append(("brake-blocked-lock", rec["trig"], rec,
@@ -1066,7 +1234,7 @@ def sec_m(E, C, A, S=None):
         f = seg_flag(max(rt, key=lambda x: x["ts"]), (r.get("x"), r.get("y"))) if rt else None
         src[(cls, {"1": "自訂", "0": "原版"}.get(f, "缺"))] += 1
     out.update(impactTw=tw, towStart=len(start), srcC=src)
-    print(f"  impact tw（真撞擊）" + (", ".join(f"{k}:{v}" for k, v in tw.most_common()) or "0")
+    print(f"  impact tw（急減速候選）" + (", ".join(f"{k}:{v}" for k, v in tw.most_common()) or "0")
           + f"；拖車起步拉緊（tw 且 dms <{TOW_START_MS}ms）{len(start)}")
     for e, rec, cls in start:
         print(f"    {hm(e['ts'])} {A(rec['u'])} rev={rec['rev']} dms={e.get('dms')} v={e.get('speed')} dv={e.get('dv')} 歸類 {cls}")
@@ -1108,10 +1276,12 @@ def sec_m(E, C, A, S=None):
     return out
 
 
-def write_anon(root, S, A, files):
+def write_anon(root, S, A, clips):
     """摘要與片段裡的玩家全部編碼，寫 anon-users.tsv 與 clips-anon.tsv（path 一律 / 分隔）；寫完用 Anon(root) 重讀，
     有玩家沒代碼或片段沒列到就中止（2026-10-17 舊表漏 2 人、clips-anon 缺 11 段，各復盤代理自補 X##／Px1／P?? 對不起來）。"""
-    rows = [(A(u), f.replace("\\", "/"), AT.clip_row(f) or "") for f, u in files.items()]
+    files = [os.path.join(root, rec["f"]) for rec in clips]
+    folders = [None if rec["unowned"] else rec["u"] for rec in clips]
+    rows = [(A(u), f.replace("\\", "/"), AT.clip_row(f) or "") for u, f in zip(folders, files)]
     users = sorted({u for u, _ in S if u is not None})
     for u in users:
         A(u)
@@ -1120,14 +1290,15 @@ def write_anon(root, S, A, files):
     with open(os.path.join(root, CLIPS_ANON), "w", encoding="utf-8", newline="") as fh:
         fh.write("anon\tpath\toverview\n" + "".join("\t".join(r) + "\n" for r in rows))
     back = Anon(root)
-    owners = set(files.values())
+    owners = set(folders) - {None}
     miss = (owners | set(users)) - back.ids.keys()
     with open(os.path.join(root, CLIPS_ANON), encoding="utf-8") as fh:
         listed = {ln.split("\t")[1] for ln in list(fh)[1:]}
     lost = [f for f in files if f.replace("\\", "/") not in listed]
     if miss or lost:
         raise SystemExit(f"匿名對照不完整（{root}）：{len(miss)} 位玩家沒代碼、{len(lost)} 段片段沒列進 {CLIPS_ANON}")
-    print(f"匿名對照：{ANON_USERS} {len(back.ids)} 人（片段 {len(owners)} 人＋摘要 {len(users)} 人全有代碼）、"
+    print(f"匿名對照：{ANON_USERS} {len(back.ids)} 人（片段 {len(owners)} 人＋摘要 {len(users)} 人全有代碼，"
+          f"未歸戶 {folders.count(None)} 段）、"
           f"{CLIPS_ANON} {len(files)} 段 → {root}（含真名，只留本機）\n")
 
 
@@ -1144,26 +1315,22 @@ def report(root, since_s, cur, picks_path=None, withs=()):
     S = {}
     for d in (*withs, root):                          # 摘要 8 檔輪寫、舊 build 的趟會被輪掉：先載較早的批，同 (u, drive) 以本批為準
         S.update(load_summaries(d))
-    files = clip_files(root)
-    write_anon(root, S, A, files)
-    current = read_clips(root, files, 0)
-    C = [r for r in current if r["start"] >= since]
-    # 沒有索引的歷史批次只知道資料夾名；下車煞車另以 drive 唯一時備查。
-    Sd = dict(S)
-    byd = collections.Counter(d for _, d in S)
-    for (u, d), o in S.items():
-        if byd[d] == 1:
-            Sd[("*", d)] = o
-    Eall = dedupe(r for d in (*withs, root) for r in (current if d == root else load_clips(d, 0)))
-    real, _, soft = real_impacts(Eall, Sd)
-    cover = collections.Counter(rec["build"] for _, rec in real + soft)   # 摘要算進 impact、片段裡找得到的
-    a = sec_a(S, small_impacts(Eall, Sd), cur, cover)  # 不限 rev：摘要也是全部 build
+    roots = (*withs, root)
+    owners = clip_index(roots) if withs and any(not os.path.exists(os.path.join(d, "index.txt")) for d in roots) else None
+    batches = [(d, load_clips(d, 0, owners)) for d in roots]
+    write_anon(root, S, A, batches[-1][1])
+    C = [r for r in batches[-1][1] if r["start"] >= since]
+    Eall = dedupe(r for _, batch in batches for r in batch)
+    real, _, soft = real_impacts(Eall, S)
+    led = clip_ledger(S, batches, real + soft)          # 摘要算進 impact、同版片段找得到的
+    a = sec_a(S, small_impacts(Eall, S), cur)
+    a2 = sec_a2(led)
     b = sec_b(C, cur, A)
     C = [r for r in C if r["rev"] in cur]             # C–J 只看現行 rev（舊版只能排除，不拿來定罪）
     E = dedupe(C)
-    res = dict(A=a, B=b, C=sec_c(E, A, picks, Sd), D=sec_d(E, A, picks), E=sec_e(C, A, picks),
+    res = dict(A=a, A2=a2, B=b, C=sec_c(E, A, picks, S), D=sec_d(E, A, picks), E=sec_e(C, A, picks),
                F=sec_f(E, A), G=sec_g(E, A, picks), H=sec_h(C, S, A, picks), I=sec_i(E, A, picks), J=sec_j(E, A, picks),
-               K=sec_k(S, cur), L=sec_l(S, cur, C), M=sec_m(E, C, A, Sd))
+               K=sec_k(S, cur), L=sec_l(S, cur, C), M=sec_m(E, C, A, S))
     if picks_path:
         write_picks(picks_path, picks, A)
         print(f"\npicks {len(picks)} 列 → {picks_path}（含真實資料夾名，只留本機）")
@@ -1228,12 +1395,16 @@ def self_test():
                 check(False, f"{name}：未完成的批次不應產生報告")
             os.remove(path)
 
-        def clip(u, slot, kind, trig, rows, evs, rev="2", drive=T):
+        def clip(u, slot, kind, trig, rows, evs, rev="2", drive=T, build="b-2"):
             put(f"{u}/clip-{slot:02d}.log", [dict(t="clip", kind=kind, trig=trig, drive=drive, at={"fbw": "blocked", "spd": 14}),
-                                            dict(t="h", rev=rev, build="b-2", drive=drive, opts="detour=false", profile=prof),
+                                            dict(t="h", rev=rev, build=build, drive=drive, opts="detour=false", profile=prof),
                                             dict(t="e", ts=trig - 30000, n="route", src=[1])]
                  + [dict(t="s", ts=trig - 100 * k, ctl="TRACK", x=0, y=0, **r) for k, r in rows]
                  + [dict(t="e", **e) for e in evs])
+            if "/" not in u:
+                size = os.path.getsize(os.path.join(d, u, f"clip-{slot:02d}.log"))
+                with open(os.path.join(d, "index.txt"), "a", encoding="utf-8", newline="") as fh:
+                    fh.write(f"C\t{u}/{slot}@1\t1\t{u}\t{slot}\t{size}\t{kind}\t2\t{trig}\t{rev}\tCar\t\t\t{u}\t{drive}\n")
 
         batch = os.path.join(d, "_mapped")
         put("_mapped/summary-1.log", [sm("p.sh", T, "b-2"), sm("_p_sh", T + 1, "b-2")])
@@ -1270,11 +1441,11 @@ def self_test():
         clip("pa", 9, "impact", T - 10 ** 7, base, [])                # 窗口外
         # 1013f 小動物：貼車的動物 a 體重 <20 kg＝small-animal（剛死的帶第 6 項 1）；20 kg 整、讀不到體重（1010 前格式）＝animal。
         # 1021：小動物（沒同時撞到別的）與拖車拉緊不算撞擊——1021 前的事件照客戶端規則推（u0），1021 起看事件 cls（u2）。
-        # u0／u1 是摘要 b-2 有 impact 的兩趟：A 的「不含小動物」扣掉它們（u1 那段是舊 rev，A 不限 rev、C 只算現行 rev）；
+        # u0／u1 是摘要 b-2 有 impact 的兩趟：「不含小動物」只能扣 u0（u1 的片段是另一個 rev）；
         # u2 的摘要沒算進 impact（客戶端已排除）＝不扣。u3 小動物＋車頭擋車 sprite 1 m＝仍是撞擊、C 歸 small-animal。
-        def ani(u, drive, a, rev="2", **ev):
+        def ani(u, drive, a, rev="2", build="b-2", **ev):
             clip(u, 1, "impact", T + 110000, base + [(0, {"nb": {"a": a}})], [dict(ts=T + 110000, n="impact", speed=30, **ev)],
-                 rev=rev, drive=drive)
+                 rev=rev, drive=drive, build=build)
         ani("u0", T + 100, [1.0, 1.0, 0.3, "hen", 2.4, 1])
         ani("u1", T + 101, [1.2, 1.1, -0.2, "chick", 0.3, 1], rev="1")
         ani("u2", T + 102, [1.0, 1.0, 0.3, "rabdoe", 3.6], cls="small-animal")
@@ -1299,7 +1470,7 @@ def self_test():
              + [(5, {"nb": {"a": [1.0, 1.0, 0.3, "rat", 0.4]}})] + [(k, {}) for k in range(4, -1, -1)],
              [dict(ts=T + 110000, n="impact", speed=30, ms=100)])
         ani("w3", T + 113, [1.6, 0, 1.6, "rat", 0.4], cls="hit", icv=1)
-        ani("w4", T + 114, [1.6, 0, 1.6, "rat", 0.4], cls="hit")
+        ani("w4", T + 114, [1.6, 0, 1.6, "rat", 0.4], cls="hit", build="b-9")
         put("summary-5.log", [dict(t="sum", u="w4", drive=T + 114, build="b-9", rev="2", dist=1000, end=T + 120000,
                                    reason="arrive", impact=1, sma=0, tsl=0)])
         clip("w5", 1, "impact", T + 110000, tow0 + [(0, {"tkm": 11, "nb": {}})],
@@ -1315,7 +1486,7 @@ def self_test():
              [dict(ts=t1, n="impact", speed=30)])                                        # 1015c 舊格式：樣本 m=rehitch
         clip("x4", 1, "impact", t1, zb, [dict(ts=t1 - 1000, n="tow", phase="rh-attach"), dict(ts=t1, n="impact", speed=30)])
         clip("x5", 1, "impact", t1, base + [(0, {"tn": 0, "fbl": 0, "nb": {"z": [1.0, 1.0, 0.5]}})],
-             [dict(ts=t1, n="impact", speed=50)], drive=T + 500)                         # 1.0 s 後以 exit 結束
+             [dict(ts=t1, n="impact", speed=50)], drive=T + 500, build="b-9")            # 1.0 s 後以 exit 結束
         clip("x6", 1, "impact", t1, base + [(10, {"nb": {"z": [1.0, 1.0, 0.5]}}), (0, {"nb": {"z": [1.0, 1.0, 0.5]}})],
              [dict(ts=t1 - 1000, n="impact", speed=40), dict(ts=t1, n="impact", speed=20)])
         clip("x7", 1, "impact", t1, base + [(0, {"nb": {"v": [4.0, 4.0, 0.3, 70]}})], [dict(ts=t1, n="impact", speed=70)])
@@ -1339,9 +1510,9 @@ def self_test():
         a = res["A"]
         check(set(a) == {"b-1", "b-2"} and a["b-2"]["trips"] == 20 and a["b-2"]["impact"] == 2 and a["b-2"]["km"] == 20,
               "摘要 (u, drive) 去重、依 build 分組、<20 趟不列")
-        check(a["b-2"]["impactNoSmall"] == 0 and a["b-1"]["impactNoSmall"] == 0,
-              "A impact 不含小動物：扣掉同 (u, drive) 推成 small-animal 的片段撞擊（不限 rev）")
-        check(any("impact 不含小動物／拖車拉緊 0=0.0/千km" in ln and "扣 small-animal／tow-slack 2" in ln
+        check(a["b-2"]["impactNoSmall"] == 1 and a["b-1"]["impactNoSmall"] == 0,
+              "A impact 不含小動物：只扣同版同趟片段")
+        check(any("impact 不含小動物／拖車拉緊 1=50.0/千km" in ln and "扣 small-animal／tow-slack 1" in ln
                   for ln in out.getvalue().splitlines()),
               "A 印出不含小動物／拖車拉緊的 impact／千 km 與扣掉的件數（事件 cls 已是 small-animal 的 u2 不扣）")
         check(res["B"]["clips"] == 35, "窗口：trig < since 的片段不算")
@@ -1372,7 +1543,7 @@ def self_test():
               "trips：同趟多片段合併，事件 (ts, n, phase) 去重、樣本依 ts 去重排序")
         check(res["C"] == {"zombie": 4, "far": 2, "static": 3, "small-animal": 4, "animal": 3, "vehicle": 2, "empty": 2,
                            "skip-frozen": 1, "skip-rehitch": 3, "skip-exit": 1, "skip-rearm": 1,
-                           "skip-small-animal": 2, "skip-tow-slack": 1},
+                           "skip-small-animal": 2, "skip-tow-slack": 1, "dmg-unknown": 20},
               "撞擊 (u, drive, ts) 去重、類別 zombie／far／static；<20 kg 貼車動物＝small-animal，20 kg 整／缺體重／舊 rev／沒貼車不算；"
               "1017：cls frozen／rehitch、樣本 m=rehitch、rh-attach 後 1 s、exit 前 1 s 且 tn 0＝不算，同趟 1 s 內第二件不算，"
               "他車 s 4.0 在兩車半長內＝vehicle，contact 撞他車輪廓＝vehicle、contact 樹＝static；"
@@ -1445,6 +1616,11 @@ def self_test():
         check(fh["全部"]["alpha"][2] <= 0.1 and fh["全部"]["verdict"] == "不過",
               "L 油量判準：油照實際檔扣（換算沒作用）＝α≈0、不過（" + str(fh["全部"]) + "）")
         check(fn["全部"]["verdict"] == "樣本不足" and fn["全部"]["alpha"] is None, "L 油量判準：不到 5 人＝樣本不足、不判")
+        unowned = fuel_clips("fair", 5)
+        unowned[0]["unowned"] = True
+        with contextlib.redirect_stdout(io.StringIO()):
+            unpaired = fuel_check(unowned)["全部"]
+        check(unpaired["users"] == 4 and unpaired["verdict"] == "樣本不足", "未歸戶片段不能湊足五人")
         check([fuel_verdict(r) for r in ((0.95, 0.95, 1.0), (0.85, 0.6, 1.0), (0.5, 0.3, 0.85), None)]
               == ["過", "不確定", "不過", "樣本不足"],
               "L 油量判定：下限 ≥0.9 過、區間跨 0.9 不確定（1020 批 1018a 型：0.85，0.60–1.00）、上限 <0.9 不過")
@@ -1488,7 +1664,8 @@ def self_test():
           for i in range(40)}
     out2 = io.StringIO()
     with contextlib.redirect_stdout(out2):
-        sec_a(S2, {}, {"x"})
+        counts = sec_a(S2, {("u0", 0): 3, ("u1", 1): 1}, {"x"})
+    check(counts["b-7"]["impactNoSmall"] == 2, "小動物／拖車拉緊逐趟封頂，不能扣到另一趟的急減速")
     check("同碼 A/A（--current 駕駛相同）b-7 vs b-8" in out2.getvalue() and "同碼 A/A（--current" not in out.getvalue(),
           "A：--current 內有兩個以上 build 才印同碼 A/A 率比")
     with tempfile.TemporaryDirectory() as par:
@@ -1596,6 +1773,149 @@ def self_test():
         sec_i(dedupe(tl), Anon(), [])
     il = [ln for ln in io_.getvalue().splitlines() if "alive=" in ln]
     check(len(il) == 2 and "alive=True tj=0.9 tps=300" in il[0] and "tj=" not in il[1], "I tow lost 列 tj／tps 值（沒有就不印）")
+    # 1214 車損分同段正值／零／未知：撞擊後 DMG_LINK_MS 內第一筆 damage；dmg 0＝無損急減速，不叫撞車。
+    #   違規證明：不分零與正值＝(dmg) 紅；不限時窗（拿到下一件撞擊的 damage）＝d4 紅；只看被 pick 的片段（不看同一件撞擊的其他片段）＝(dmg) C 節紅（d5）。
+    dz = [rc(u, "impact", t, rw(t, **zb), [dict(t="e", ts=t, n="impact", speed=30)] + extra) for u, extra in (
+        ("d1", [dict(t="e", ts=t + 1500, n="damage", cls="hit", dmg=12.5), dict(t="e", ts=t + 3000, n="damage", cls="hit", dmg=0)]),
+        ("d2", [dict(t="e", ts=t + 1600, n="damage", cls="hit", dmg=0)]),
+        ("d3", [dict(t="e", ts=t + 600, n="damage", dmg=5), dict(t="e", ts=t + 3500, n="damage", ms=1800, dmg=6)]),
+        ("d4", [dict(t="e", ts=t - 500, n="damage", cls="hit", dmg=9), dict(t="e", ts=t + DMG_LINK_MS + 1, n="damage", cls="hit", dmg=9)]),
+        ("d5", []))]
+    dz.append(rc("d5", "contact", t + 1000, rw(t + 1000, n=5, **zb), [dict(t="e", ts=t, n="impact", speed=30),
+                                                                     dict(t="e", ts=t + 1500, n="damage", cls="hit", dmg=3)]))
+    Ed = dedupe(dz)
+    check([damage_of(e, (r for _, r in Ed[event_key(e, r0)]))
+           for e, r0 in events(Ed, "impact")] == ["pos", "zero", "unknown", "unknown", "pos"],
+          "(dmg) 同段第一筆 damage：>0＝pos（後面的 0 不蓋掉）、0＝zero、沒 dmg／撞擊前／超過時窗＝unknown；同一件撞擊在別段片段的 damage 也算")
+    for invalid in ({}, {"dmg": -1}, {"dmg": True}, {"dmg": 3, "cls": "small-animal"}):
+        check(damage_of({"ts": t}, [{"evs": [dict(n="damage", ts=t + 1600, **invalid)]}]) == "unknown",
+              f"(dmg) 異類或無效的車損不能算在這次急減速：{invalid}")
+    with contextlib.redirect_stdout(io.StringIO()) as dco:
+        Cd = sec_c(Ed, Anon(), [], {})
+    check(Cd["dmg-pos"] == 2 and Cd["dmg-zero"] == 1 and Cd["dmg-unknown"] == 2
+          and "耐久下降 2、無損急減速 1、未知 2" in dco.getvalue(),
+          "(dmg) C 節：無損急減速另列、不算進撞車")
+    # 1214 片段對帳：涵蓋以 (上傳者, drive) 同版去重交集算，不是數片段。舊批次重複取回同一段（較舊那份殘缺）、索引列了但沒取回（缺件）、
+    # 同趟兩件撞擊但摘要只算一件、版本混用、孤片、殘缺都要分開列。舊算法（片段撞擊依片段 build 計數）會得 7/6，超過 100%。
+    #   違規證明：不取 min＝cover 6 紅；不比版本＝cover 6、mixed 0 紅；跨批不去重＝n 7 紅；殘缺那份蓋掉完整的＝cut 2 紅。
+    with tempfile.TemporaryDirectory() as par:
+        new, old = os.path.join(par, "new"), os.path.join(par, "old")
+        T7 = 1793000000000
+        D = [T7 + i * 1000000 for i in range(6)]
+
+        def wr(root, name, objs, cut=False):
+            p = os.path.join(root, name)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            text = "".join(json.dumps(o) + "\n" for o in objs)
+            with open(p, "w", encoding="utf-8", newline="") as fh:
+                fh.write(text[:-1] if cut else text)
+            return text[:-1] if cut else text
+
+        def cl(root, u, i, imps, rev="5", build="b-5", cut=False):
+            return wr(root, f"{u}/clip-01.log", [dict(t="clip", kind="impact", trig=imps[0], drive=D[i], at={}),
+                                                 dict(t="h", rev=rev, build=build, drive=D[i], opts="", profile=prof)]
+                      + [dict(t="s", ts=ts, x=0, y=0, nb={"z": [1.0, 1.0, 0.5]}) for ts in imps]
+                      + [dict(t="e", ts=ts, n="impact", speed=40) for ts in imps], cut)
+
+        def su(u, i, impact, clips):
+            return dict(t="sum", u=u, drive=D[i], build="b-5", rev="5", dist=1000, end=D[i] + 60000, impact=impact, clips=clips)
+        sums = [su("ua", 0, 2, 2), su("ub", 1, 1, 1), su("uc", 2, 1, 1), su("ue", 4, 1, 1)]
+        wr(new, "summary-1.log", sums)
+        wr(old, "summary-1.log", sums[:2] + [su("uf", 5, 1, 1)])
+        two = [D[0] + 10000, D[0] + 20000]
+        with open(os.path.join(old, "index.txt"), "w", encoding="utf-8", newline="") as fh:
+            for u, i, imps in (("ua", 0, two), ("uf", 5, [D[5] + 10000])):
+                n = UI.utf16_units(cl(old, u, i, imps, cut=True))
+                fh.write(f"C\t{u}/clip-01.log@1\t1\t{u}\t1\t{n}\timpact\t2\t{imps[0]}\t5\tCar\t\t\t{u}\t{D[i]}\n")
+        idx = ["# type\tid\tserverTs\tfolder\tslot\tbytes\tkind\tpri\ttrig\trev\tveh\tx\ty\tuser\tdrive"]
+        for u, i, imps, rev, build in (("ua", 0, two, "5", "b-5"), ("ub", 1, [D[1] + 10000, D[1] + 20000], "5", "b-5"),
+                                       ("uc", 2, [D[2] + 10000], "4", "b-4"), ("ud", 3, [D[3] + 10000], "5", "b-5"),
+                                       ("ue", 4, [D[4] + 10000], "5", "b-5")):
+            n = UI.utf16_units(cl(new, u, i, imps, rev, build))
+            idx.append(f"C\t{u}/clip-01.log@1\t1\t{u}\t1\t{n}\timpact\t2\t{imps[0]}\t{rev}\tCar\t\t\t{u}\t{D[i]}")
+        idx.append(f"C\tua/clip-02.log@2\t2\tua\t2\t500\timpact\t2\t{D[0] + 30000}\t5\tCar\t\t\tua\t{D[0]}")   # 沒取回
+        with open(os.path.join(new, "index.txt"), "w", encoding="utf-8", newline="") as fh:
+            fh.write("\n".join(idx) + "\nS\t1\n")
+        with contextlib.redirect_stdout(io.StringIO()) as lo:
+            led = report(new, 0, {"5"}, None, [old])["A2"]
+        check(led == dict(n=6, raw=7, ok=4, orphan=1, mixed=1, cut=1, gone=1, short=2, cover={"b-5": 5}),
+              "片段對帳：跨批去重（完整的蓋掉殘缺的）、同版交集、每趟以摘要件數為上限；孤片／版本混用／殘缺／缺件／有摘要缺片段分開列（"
+              + str(led) + "）")
+        check("5/6 件（83.3%），缺事件片段 1 件" in lo.getvalue() and "無摘要的 impact 1 件" in lo.getvalue(), "A2 依 build 印涵蓋與落差")
+        # 不同人同毫秒出發，且其中一人的片段沒取回；另一人的同時間戳不能補到他的摘要或索引。
+        idx.append(f"C\tuz/clip-01.log@3\t3\tuz\t1\t500\timpact\t2\t{two[0]}\t5\tCar\t\t\tuz\t{D[0]}")
+        with open(os.path.join(new, "index.txt"), "w", encoding="utf-8", newline="") as fh:
+            fh.write("\n".join(idx) + "\n")
+        records = load_clips(new, 0)
+        isolated = clip_ledger({("uz", D[0]): su("uz", 0, 1, 1)}, [(new, records)], events(dedupe(records), "impact"))
+        check(isolated["gone"] == 2 and isolated["cover"]["b-5"] == 0 and isolated["ok"] == 0, "不同人同時間戳不可互補")
+        with open(os.path.join(new, "index.txt"), "a", encoding="utf-8", newline="") as fh:
+            fh.write(f"C\tolder/clip-01.log@0\t0\tolder\t1\t1\timpact\t2\t{two[0]}\t5\tCar\t\t\tolder\t{D[0]}\n")
+        check(clip_ledger({}, [(new, records)], [])["gone"] == 2, "沒有 pull.json 時以最早本機片段為下限")
+        anon = os.path.join(par, "anon")
+        size = UI.utf16_units(cl(anon, "folder", 0, two))
+        with open(os.path.join(anon, "index.txt"), "w", encoding="utf-8", newline="") as fh:
+            fh.write(f"C\tfolder/clip-01.log@1\t1\tfolder\t1\t{size}\timpact\t2\t{two[0]}\t5\tCar\t\t\t\t{D[0]}\n")
+        unknown = load_clips(anon, 0)
+        check(len(unknown) == 1 and unknown[0]["unowned"] and not clip_ledger({}, [(anon, unknown)], [])["gone"],
+              "無窗口檔時未歸戶的完整片段也必須對上索引")
+        wr(anon, "pull.json", [{"since": 0, "pulledAt": None}])
+        check(not clip_ledger({}, [(anon, unknown)], [])["gone"], "無上界窗口內未歸戶片段不當缺件")
+        for invalid in ({"complete": True}, {"since": None}):
+            wr(new, "pull.json", [invalid])
+            try:
+                clip_ledger({}, [(new, records)], [])
+            except SystemExit as exc:
+                check("窗口" in str(exc), "有片段的批次必須有取回窗口")
+            else:
+                check(False, "不可將無窗口的片段當作完整批次")
+        wr(new, "pull.json", [{"since": 0.003}])
+        windows = clip_ledger({("ua", D[0]): dict(sums[0], srv=2)}, [(new, records)], [])
+        check(windows["gone"] == 1 and windows["outside"] == 1 and not windows["short"] and not windows["impact"],
+              "窗口內缺件仍計、窗口外摘要不算缺片段或缺事件")
+        wr(new, "pull.json", [{"since": 1}])
+        check(clip_ledger({}, [(new, records)], [])["gone"] == 0, "索引中早於本次取回窗口的片段不是缺件")
+        hit = next(r for r in records if r["u"] == "ua")
+        other = dict(hit, build="old", evs=hit["evs"] + [dict(t="e", ts=two[0] + 1600, n="damage", dmg=4)])
+        ev = dedupe([other, hit])
+        wr(old, "pull.json", [{"since": 2, "pulledAt": 4}])
+        wr(new, "pull.json", [{"since": 9, "pulledAt": 11}])
+        summaries = os.path.join(par, "summaries")
+        wr(summaries, "pull.json", [{"pulledAt": 15}])
+        pair = clip_ledger({("ua", D[0]): dict(sums[0], srv=10000), ("ub", D[1]): dict(sums[1], srv=7000)},
+                           [(old, [other]), (new, [hit]), (summaries, []), (par, [])], real_impacts(ev)[0])
+        check(pair["outside"] == 1 and pair["impTrips"]["b-5"] == (1, 1) and pair["cover"]["b-5"] == 2
+              and pair["ok"] == 1 and not pair["mixed"], "窗口空檔不算漏件；先來的異版完整片段不能排擠同版")
+        same_hits = [r for _, r in real_impacts(ev, {("ua", D[0]): sums[0]})[0] if r is hit]
+        check(len(same_hits) == 2 and not matching_summary({("ua", D[0]): sums[0]}, other)
+              and damage_of(hit["evs"][0], (r for _, r in ev[event_key(hit["evs"][0], hit)])) == "unknown",
+              "同時同人但版本不同，不能壓掉同版事件、借用摘要或車損")
+        legacy = os.path.join(par, "legacy")
+        cl(legacy, "A_B", 0, two, cut=True)
+        cl(legacy, "ua", 1, two)
+        n = UI.utf16_units(cl(new, "A_B", 0, two))
+        with open(os.path.join(new, "index.txt"), "a", encoding="utf-8", newline="") as fh:
+            fh.write(f"C\tA_B/clip-01.log@9\t9\tA_B\t1\t{n}\timpact\t2\t{two[0]}\t5\tCar\t\t\tA/B\t{D[0]}\n")
+        owners = clip_index((legacy, new))
+        part = next(r for r in load_clips(legacy, 0, owners) if r["f"].startswith("A_B/"))
+        codes = Anon(legacy)
+        known = codes.ids.copy()
+        isolated = load_clips(legacy, 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            write_anon(legacy, {}, codes, isolated)
+        check(codes.ids == Anon(legacy).ids == known and len({r["u"] for r in isolated}) == 2
+              and all(codes(r["u"]) == "未歸戶" for r in isolated), "無索引片段各自隔離，不冒充玩家或佔用跨批匿名碼")
+        full = next(r for r in load_clips(new, 0, owners) if r["f"].startswith("A_B/"))
+        check(events(dedupe([part, full]), "impact")[0][1] is full, "事前樣本相同仍優先取完整片段")
+        check(part["u"] == "A/B" and codes("A_B") != codes(part["u"]), "跨批唯一索引補歸戶，路徑消毒不會合併兩人")
+        for bad_count in ("1", -1, True):
+            wr(new, "summary-2.log", [su("bad", 1, bad_count, 0)])
+            try:
+                load_summaries(new)
+            except SystemExit as exc:
+                check("計數" in str(exc), f"拒絕錯誤的急減速計數 {bad_count!r}")
+            else:
+                check(False, "錯誤的計數不可當成正常批次")
     print(f"self-test：{len(bad)} 項失敗")
     return 1 if bad else 0
 

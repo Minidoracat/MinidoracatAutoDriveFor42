@@ -1241,6 +1241,14 @@ for f in descs:
         over.append(f"{f}: {size} bytes（上限 8000）")
 if descs:
     fail("Steam 描述 ≤8000 bytes", over) if over else ok(f"Steam 描述 ≤8000 bytes（{len(descs)} 檔）")
+# 系列段要有伺服器收藏那行；只出 WARN：照 release.md 第 5 步，等這個 MOD 本來就要送簡介時一起帶上，不為它單獨送。
+_no_srv = []
+for f in descs:
+    with open(os.path.join(REPO, f), encoding="utf-8", errors="replace") as fh:
+        _d = fh.read()
+    if "3809297109" in _d and "3855020552" not in _d:
+        _no_srv.append(f"{f}：🔗 段缺伺服器 MOD 收藏那行（各語寫法見 pz-family-docs/release.md 第 5 步）")
+warn("Steam 描述的 🔗 段有伺服器 MOD 收藏", _no_srv)
 
 # ---- 9b. Steam 指南稿長度 ----
 # 照 pz-family-docs/scripts/steam_guide.js 的 parse()（改那邊就要照著改這裡）：整行 <!-- --> 註解不送；以行首「=== 」切章、

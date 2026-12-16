@@ -352,7 +352,7 @@ do
             and ui.CAPABILITIES and ui.CAPABILITIES.whatsNew and ui.WhatsNew then
         ui.WhatsNew.register({
             modId = "MinidoracatAutoDriveFor42",
-            since = "0.41.1",
+            since = "0.42.0",
             name = "UI_MinidoracatAutoDrive_Options",
             text = "UI_MinidoracatAutoDrive_WhatsNew",
         })
@@ -1131,7 +1131,7 @@ local SLOW_CATEGORY = {
     ["curve-coast"] = "curve", align = "curve", arc = "curve", ["min-exec"] = "curve",
     visibility = "vis", perception = "vis",
     band = "road", obb = "road", sweep = "road", corridor = "road", stale = "road",
-    sensor = "road", warm = "road", state = "road", progress = "road",
+    sensor = "road", warm = "road", state = "road", progress = "road", ramp = "road",
     dodge = "dodge", ["dodge-defer"] = "dodge", ["dodge-next"] = "dodge", ["dodge-entry"] = "dodge",
     blocked = "dodge", launch = "dodge", contact = "dodge", soft = "dodge",
     ["start-near"] = "dodge", lag = "dodge", ["proof-tight"] = "dodge", cut = "dodge", ["blocked-approach"] = "dodge",

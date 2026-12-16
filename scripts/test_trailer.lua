@@ -165,6 +165,73 @@ for _, cc in ipairs({
     end
 end
 
+-- ③f Tesla Semi：轉角前 27 m 有共線預切點。只看短臂會漏掉可行的外靠，從中途截斷又會讓車橫跳。
+local GT = { L2 = 10.062, rear = 15.119 - 2.531, hw = 1.074, front = 5.777, thw = 1.039 }
+local tesla = T.cornerOf(10592, 9600, 10592, 9627, 10642, 9627, 14, 8)
+local old = T.planCorner(tesla, GT)
+check(old and old.a == 0 and old.b == 0, "只有 27 m 入臂：不硬塞放不下的漸入段，也不封路")
+tesla.armIn = 9627 - 9480.954
+local tp = T.planCorner(tesla, GT)
+local valid, hitch, cut, nose
+if tp then
+    local n, xs, ys = T._candidate(tesla, tp.a, tp.b, tp.R, tp.ramp, tp.approach, tp.exitLen)
+    local outside
+    valid, hitch, outside, cut, nose = T._simulate(tesla, xs, ys, n, GT)
+end
+check(valid and old and tp.R == old.R and cut <= 0.05 and nose <= 0.1 and hitch <= math.rad(60),
+    string.format("Tesla Semi 同半徑：掛車出路 %.3f m、車頭出路 %.3f m、折角 %.1f°", cut or -1, nose or -1, math.deg(hitch or 0)))
+local tr = T.shape({ pts = { 10592, 9480.954, 10592, 9600, 10592, 9627, 10642, 9627, 10690, 9627 },
+    segWidth = { 14, 14, 8, 8 }, segSurface = { "paved", "paved", "paved", "paved" } },
+    { L2 = GT.L2, hitchToRear = GT.rear, halfW = GT.hw }, GT.thw, GT.front)
+local function maxBend(p)
+    local m = 0
+    for k = 3, #p - 3, 2 do
+        local ax, ay = p[k] - p[k - 2], p[k + 1] - p[k - 1]
+        local bx, by = p[k + 2] - p[k], p[k + 3] - p[k + 1]
+        m = math.max(m, math.abs(math.atan2(ax * by - ay * bx, ax * bx + ay * by)))
+    end
+    return m
+end
+-- 110° 轉入 45 m 共用臂再右轉。第一彎的外偏還沒收回就接中線，會在直線中段折近 90°。
+do
+    local a = math.rad(110)
+    local pair = T.shape({ pts = { -150 * math.sin(a), -150 * math.cos(a), 0, 0, 0, 45, 150, 45 },
+        segWidth = { 6, 12, 10 }, segSurface = { "paved", "paved", "paved" } },
+        { L2 = G.L2, hitchToRear = G.rear, halfW = G.hw }, G.thw, G.front)
+    local bend = math.deg(maxBend(pair.pts))
+    check(#pair.towBlocked == 0 and bend < 12,
+        string.format("連續轉角：保留前彎完整轉出，不從外偏線硬接中線（最大折角 %.2f°）", bend))
+end
+local outer, tMax = false, maxBend(tr.pts)
+for k = 1, #tr.pts, 2 do if tr.pts[k + 1] < 9622 and tr.pts[k] < 10591.5 then outer = true end end
+-- 圓弧每點約 5°；外靠過渡被 shape 從中線截斷＝一步橫跳 1m（約 19°）
+check(outer and #tr.towBlocked == 0 and tMax < math.rad(10),
+    string.format("Tesla Semi E2E 路線：改寫線進彎前外靠、最大折角 <10°（%.1f°）、不列不可過", math.deg(tMax)))
+local shortOut = T.cornerOf(10592, 9481, 10592, 9627, 10610, 9627, 14, 8)
+local shortPlan = T.planCorner(shortOut, GT)
+check(shortPlan and shortPlan.b == 0, "短出臂：不能在回中之前把外偏截斷")
+-- 前一個轉角的弧尾也在這一段上；下一個轉角若從太早開始外靠，撤點會削掉弧尾。
+for _, gap in ipairs({53, 60}) do
+    local pair = T.shape({ pts = {10500, 9630 - gap, 10592, 9630 - gap, 10592, 9630, 10642, 9630, 10690, 9630},
+        segWidth = {14, 14, 8, 8}, segSurface = {"paved", "paved", "paved", "paved"} },
+        { L2 = GT.L2, hitchToRear = GT.rear, halfW = GT.hw }, GT.thw, GT.front)
+    local turn = maxBend(pair.pts)
+    check(pair.towArcN == 2 and #pair.towBlocked == 0 and turn < math.rad(20),
+        string.format("Tesla Semi 雙直角相距 %d m：保留兩段圓弧（最大相鄰折角 %.1f°）", gap, math.deg(turn)))
+end
+
+-- KY-79，實測 152.77° 及兩臂路寬。不可用額外外靠換取原本不可行的彎。
+local rig = { L2 = 7.996, hitchToRear = 10.145, halfW = 1.16 }
+for _, route in ipairs({
+    { pts = { 6476.29,14609.36, 6592.01,14608.09, 6493,14558.5 }, segWidth = { 6, 8 } },
+    { pts = { 6521.15,14572.60, 6592.01,14608.09, 6420,14609.98 }, segWidth = { 8, 6 } },
+}) do
+    route.segSurface = { "unknown", "unknown" }
+    local blocked = T.shape(route, rig, 0.95, 5.643).towBlocked
+    check(#blocked == 2 and blocked[1] == route.pts[3] and blocked[2] == route.pts[4],
+        "W900 貨櫃 " .. route.segWidth[1] .. " m 入彎：交給改道，不畫穿過髮夾彎的外拉線")
+end
+
 -- ④ 倒車回正：牽引車航向變化率＝steer（正＝航向增加），掛車 θ2' = v/L2·sin(θ1-θ2)，v<0。
 local function reverseRun(control)
     local th1, th2, v, dt = 0.2, 0, -1.5, 0.05
@@ -660,9 +727,11 @@ do
     hx = 0.95
     T.jumpTrack(s, veh, tow, 1200)
     check(s.towJAt == 1200, "(jump) |Δhd| 0.8 m＞JUMP_M：記跳動時間")
+    check(s.towJDelta and near(s.towJDelta, 0.8) and s.towJSpan == 100, "(jump-size) 保留帶號跳幅與兩次量測的間隔")
     hx = 0.1
     T.jumpTrack(s, veh, tow, 1800)
     check(s.towJAt == 1200, "(jump-gap) 間隔 600 ms＞JUMP_GAP_MS：不比、只重新起算")
+    check(s.towJDelta and near(s.towJDelta, 0.8), "(jump-gap) 隔太久的反向變化不能覆蓋跳幅")
     hx = 1.0
     local tj, tps = T.jumpAt(s, veh, tow, 1900)
     check(near(tj, 0.9) and tps == 700, "(jump-at) 脫開那刻：tj＝當下減最後一次（+0.9）、tps＝距上次跳動 700 ms（got "

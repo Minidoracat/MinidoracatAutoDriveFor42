@@ -454,9 +454,32 @@ local function writeSummary(user, data, t)
     return true
 end
 
+-- 別的玩家還在傳的片段（宣告長度）：完成時才算進 total，begin 時不預留的話，交錯的兩段各自放得下、完成後合計超過上限。
+-- 放掉預留就終止訊息，避免時鐘回撥後又能續傳。走訪完才刪，避免改動 Kahlua 的 iterator。
+local function reservedBy(skipUser, t)
+    local n, expired = 0, nil
+    for u, p in pairs(inprog) do
+        if t - p.at > STALE_MS then
+            expired = expired or {}
+            expired[#expired + 1] = u
+        elseif u ~= skipUser then
+            n = n + p.len
+        end
+    end
+    if expired then
+        for i = 1, #expired do inprog[expired[i]] = nil end
+    end
+    return n
+end
+
+-- 每個續塊必須有 1 到 CHUNK_MAX 個字元；首塊先驗，避免清槽後才發現放不完。
+local function canFinish(left, chunks)
+    return left >= chunks and left <= chunks * CHUNK_MAX
+end
+
 local function beginClip(user, args, t)
     local len = args.len
-    if not isInt(len, 1, CLIP_MAX) or len > args.n * CHUNK_MAX then return nil end
+    if not isInt(len, 1, CLIP_MAX) or not canFinish(len - #args.data, args.n - 1) then return nil end
     if not KINDS[args.kind] or not isInt(args.pri, 1, 9) then return nil end
     local folder = folderFor(user)
     local fo = folders[folder]
@@ -467,10 +490,12 @@ local function beginClip(user, args, t)
     -- 低優先片段會把剛收下的重要片段擠掉。別版的片段照舊先被覆蓋；不收的不扣每小時額度。
     local old = fo.slots[slot]
     if old and old.pri < args.pri and (rev == "" or old.rev == rev) then return nil end
+    -- 唯讀舊檔和別人的預留都不能淘汰；一定放不下就不清槽、不扣額度。
     local cap = capBytes()
-    if readOnlyBytes + len > cap or not budgetOk(user, t, len) then return nil end
+    local need = reservedBy(user, t) + len
+    if readOnlyBytes + need > cap or not budgetOk(user, t, len) then return nil end
     if old and not clearSlot(fo, folder, slot) then return nil end
-    while total + len > cap do
+    while total + need > cap do
         if not evictOldest(folder, slot) then return nil end
     end
     local p = {
@@ -489,14 +514,16 @@ end
 function S.receive(player, args)
     if MDAD.sandbox("DiagnosticsUpload", false) ~= true then return false end
     if type(args) ~= "table" then return false end
-    local data = args.data
-    if type(data) ~= "string" or #data < 1 or #data > CHUNK_MAX then return false end
-    if not isInt(args.id, 1, 1e12) or not isInt(args.n, 1, CLIP_MAX / CHUNK_MAX + 1)
-            or not isInt(args.q, 1, args.n) then
-        return false
-    end
     local user = player:getUsername()
     if type(user) ~= "string" or user == "" then return false end
+    local data = args.data
+    if type(data) ~= "string" or #data < 1 or #data > CHUNK_MAX
+            or not isInt(args.id, 1, 1e12) or not isInt(args.n, 1, CLIP_MAX / CHUNK_MAX + 1)
+            or not isInt(args.q, 1, args.n) then
+        local p = inprog[user]
+        if args.k == "clip" and p and p.id == args.id then inprog[user] = nil end
+        return false
+    end
     if blocked or (not loaded and not load()) then return false end
     if rows > live * 2 + 200 and not (transition("pending") and compact() and transition("ready")) then return false end
     local t = now()
@@ -510,12 +537,10 @@ function S.receive(player, args)
         p = beginClip(user, args, t)
         inprog[user] = p
         if not p then return false end
-    elseif not p or p.id ~= args.id or args.q ~= p.q + 1 or t - p.at > STALE_MS then
-        inprog[user] = nil
+    elseif not p or p.id ~= args.id then
         return false
-    end
-    -- 實際內容不得超過第一塊宣告的長度（總量上限依宣告預先騰出空間）
-    if p.got + #data > p.len then
+    elseif args.n ~= p.n or args.q ~= p.q + 1 or t - p.at > STALE_MS
+            or not canFinish(p.len - p.got - #data, p.n - args.q) then
         inprog[user] = nil
         return false
     end
@@ -526,9 +551,8 @@ function S.receive(player, args)
     p.q, p.got, p.at = args.q, p.got + #data, t
     if p.q < p.n then return true end
     inprog[user] = nil
-    if p.got ~= p.len or not lengthIs(p.path, p.len, false) then return false end
+    if not lengthIs(p.path, p.len, false) then return false end
     local fo = folders[p.folder]
-    -- 多塊期間同一槽可能被總量上限清掉（別人的大片段），此時仍以完成的內容記回。
     local c = { id = p.folder .. "/" .. clipName(p.slot) .. "@" .. tostring(t), ts = t,
         folder = p.folder, slot = p.slot, bytes = p.got, kind = p.kind, pri = p.pri,
         trig = p.trig, rev = p.rev, veh = p.veh, x = p.x, y = p.y,
@@ -548,5 +572,5 @@ function S._reset()
 end
 
 function S._stats()
-    return { total = total, live = live, rows = rows, sumIdx = sumIdx, folders = folders }
+    return { total = total, live = live, rows = rows, sumIdx = sumIdx, folders = folders, budget = budget }
 end

@@ -1673,12 +1673,55 @@ end
 -- 不補車道弧長＝目標落在車旁／車後誤進 ROTATE（正式服 1002y：2.94m 首段接 90°）。≤90° 的鉗點／放行仍量中心線
 -- （提前 b 會把大車窄路的內切加深 0.1–0.4m，未經 campaign 證實前不動）——呼叫端只取 shift 補前視。
 -- 回 rel, shift（入彎臂、負＝提前）, cornerOut（出彎臂上車道折點離頂點的弧長）, bIn（入彎臂車道偏移）。
+-- 累計從 idx 沿 step（-1 入臂／+1 出臂）方向、不跨弧段與 ≥FILLET_MIN_RAD 折點的共線臂長（達到 need 即停）。
+function MDADFollower.kinkArmLen(profile, idx, step, need)
+    local segH, segLen, kind, n = profile.segH, profile.segLen, profile.segKind, profile.n
+    local h0, ARC, MIN_RAD = segH[idx], MDADDynamics.SEG_ARC, MDADDynamics.FILLET_MIN_RAD
+    local acc, k = segLen[idx] or 0, idx + step
+    while acc < need and k >= 1 and k <= n - 1 and kind[k] ~= ARC do
+        local dh = wrapPi(segH[k] - h0)
+        if dh < 0 then dh = -dh end
+        if dh >= MIN_RAD then break end
+        acc = acc + (segLen[k] or 0)
+        k = k + step
+    end
+    return acc
+end
+
+-- 前視窗 [bestI, j] 內找第一個 SEG_ARC；中途遇非弧段起跳 ≥FILLET_MIN_RAD（20°）急折即停，
+-- 避免跨過急折／反折點偷開下游圓角的切線追蹤（會在反折前把航向誤差一幀拉成反向誤進 ROTATE）。
+function MDADFollower.findArcInWindow(profile, bestI, j)
+    local segKindW, segH, ARC, MIN_RAD = profile.segKind, profile.segH, MDADDynamics.SEG_ARC, MDADDynamics.FILLET_MIN_RAD
+    local q = bestI
+    while q <= j do
+        if segKindW[q] == ARC then return q end
+        if q < j then
+            local dh = wrapPi(segH[q + 1] - segH[q])
+            if dh >= MIN_RAD or dh <= -MIN_RAD then return nil end
+        end
+        q = q + 1
+    end
+    return nil
+end
+
+-- ≥HAIRPIN_MAX_RAD（150°）反折頂點的放行距：鉗在頂點直到車距 rMin（夾 [1.5, 3.5]m）內，
+-- 避免真髮夾／窄路離頂點 8–10m 提早切彎，同時保留 12 km/h 煞停空間（死路盡頭不超跑）。
+-- 正在原地調頭（state.rotating）時加 1.5m 遲滯，防煞車微退幾公分撞回前一個折點重鉗造成 4x UTURN 震盪。
+function MDADFollower.foldReleaseDist(profile, state)
+    local r = profile.rMin
+    if not isFinite(r) or r < 1.5 then r = 1.5 elseif r > 3.5 then r = 3.5 end
+    if type(state) == "table" and state.rotating == true then r = r + 1.5 end
+    return r
+end
+
 local function kinkRelease(profile, state, ji, dth, handover)
     local rel = profile.rMin * tan(dth * 0.5)
     if dth <= HAIRPIN_RAD then rel = rel - KINK_PIVOT_WB * profile.wheelbase end
     if rel < HAIRPIN_APEX_MIN then rel = HAIRPIN_APEX_MIN elseif rel > HAIRPIN_APEX_MAX then rel = HAIRPIN_APEX_MAX end
     local b = state.laneBias
-    if dth < MDADDynamics.FILLET_MIN_RAD or (dth <= HAIRPIN_RAD and not handover)
+    -- ≥HAIRPIN_MAX_RAD 近反平行車道無局部內側折點（sin(th)->0 會令 shift 炸到數十～數百公尺）；
+    -- 短臂容不下 -shift 或 cornerOut 時車道折點落在實際線段外，兩者皆退回中心線基準（shift=0）。
+    if dth < MDADDynamics.FILLET_MIN_RAD or dth >= HAIRPIN_MAX_RAD or (dth <= HAIRPIN_RAD and not handover)
             or not isFinite(b) or b == 0 or (state.ovN or 0) >= 2 or state.offL ~= nil then
         return rel, 0, 0
     end
@@ -1689,7 +1732,13 @@ local function kinkRelease(profile, state, ji, dth, handover)
     local sn, cs = sin(th), cos(th)
     local shift = (bIn * cs - bOut) / sn
     if not (shift < 0) then return rel, 0, 0 end
-    return rel, shift, (bIn - bOut * cs) / sn, bIn
+    local cornerOut = (bIn - bOut * cs) / sn
+    if not (cornerOut >= 0) then return rel, 0, 0 end
+    if MDADFollower.kinkArmLen(profile, ji, -1, -shift) < -shift
+            or MDADFollower.kinkArmLen(profile, ji + 1, 1, cornerOut) < cornerOut then
+        return rel, 0, 0
+    end
+    return rel, shift, cornerOut, bIn
 end
 
 -- 跨臂交接（投影從入彎臂 idx 跳到出彎臂）：車在交接圓內（半徑 rel）且車頭朝出臂的前半平面。回出彎臂段號（idx+1，
@@ -1749,14 +1798,64 @@ local function kinkHandover(profile, state, idx, x, y, heading)
     return false
 end
 
+-- 急折投影臂仲裁（1021b 防退臂＋對稱前跳交接）：明確重新定位（needsProjection）不套。
+-- (1) 防退臂：bestI < idx 時，車頭背向入臂朝出臂（1021b）、或跨急折（cos<=0.1）已對準出臂、
+--     或跨 >120° 反折且正對出臂／下段時留在 idx；若未留且車頭朝向 bestI，確實退回 bestI（不查舊 idx 前跳）。
+-- (2) 對稱前跳：停在入臂（或繞彎背向 bestI）且在 kinkHandover 急折交接圓內，車頭已背向入臂或已轉過
+--     70° 且對準出臂（<45°）時主動交接到出臂——靠右行駛進 150°–180° 反折／髮夾調頭後入臂垂距
+--     略小於出臂，原 d2 < bestD 永不交接、往前開投影倒退引發 4x UTURN。兩側門檻嚴格對稱，不乒乓。
+function MDADFollower.adjustArm(profile, state, idx, bestI, bestT, bestD, x, y, heading)
+    if state.needsProjection then return bestI, bestT, bestD end
+    local px, py, segLen, segH = profile.x, profile.y, profile.segLen, profile.segH
+    if bestI < idx then
+        local cBest = cos(heading - segH[bestI])
+        local cIdx = cos(heading - segH[idx])
+        local hold = cBest <= 0 and cIdx > 0
+        if not hold and cBest < 0.45 then
+            local cTurn = cos(segH[idx] - segH[bestI])
+            if (cTurn <= 0.1 and cBest < 0.35 and cIdx > 0.7)
+                    or (cTurn < -0.5 and ((cBest < 0.35 and cIdx > 0)
+                        or (idx + 1 <= profile.n - 1 and cos(heading - segH[idx + 1]) > 0.7))) then
+                hold = true
+            end
+        end
+        if hold then
+            local t, d2 = projectT(x, y, px[idx], py[idx], px[idx + 1], py[idx + 1], segLen[idx])
+            return idx, t, d2
+        end
+        if cBest > 0 then return bestI, bestT, bestD end
+    end
+    if bestI <= idx and idx < profile.n - 1 then
+        local hIn = segH[idx]
+        local cIn = cos(heading - hIn)
+        if cIn < 0.35 then
+            local ho = kinkHandover(profile, state, idx, x, y, heading)
+            if ho and cos(segH[ho] - hIn) <= 0.1 and (cIn <= 0 or cos(heading - segH[ho]) > 0.7) then
+                local t, d2 = projectT(x, y, px[ho], py[ho], px[ho + 1], py[ho + 1], segLen[ho])
+                return ho, t, d2
+            end
+        end
+    end
+    return bestI, bestT, bestD
+end
+
 -- 車在 ov 線上的投影（sNow ±(OV_BLEND+1) 內的最近點）與沿線 previewM（線長）處的切線預視點。回 q（路線弧長參數）,
 -- dev（車對線的帶號橫偏，右正、同 latSigned）。呼叫端保證 ovN ≥ 2 且 sNow ∈ [ovS0, ovEndS)。ovOuterBend 與直路段
 -- 承諾線切線追蹤共用。
-local function ovProject(state, x, y, sNow, previewM)
+local function ovProject(profile, state, x, y, sNow, previewM, speed)
     local ovN, ovS0, ovEndS = state.ovN, state.ovS0, state.ovEndS
     local ovX, ovY = state.ovX, state.ovY
     -- 投影窗：外弧整段在 [sV−OV_BLEND, sV+OV_BLEND]，車在弧上時 sNow＝sV；陡線落後 1m 時最近點離 sNow 約 1m。±(OV_BLEND+1) 都蓋得住
     local kLo = ovIndexAt(ovS0, ovN, ovEndS, sNow - OV_BLEND - 1 > ovS0 and sNow - OV_BLEND - 1 or ovS0)
+    -- 長車反折已切到出臂，側移又在頂點之後才開始。排除跨頂點的取樣段，否則切線會反指入臂。
+    local arm = state.idx
+    if state.foldTangent and speed > 0 and arm > 1 and state.offL ~= nil and state.offA > profile.s[arm]
+            and ovS0 + (kLo - 1) * OV_STEP < profile.s[arm]
+            and profile.rMin > MDADFollower.foldReleaseDist(profile, nil)
+            and math.abs(wrapPi(profile.segH[arm] - profile.segH[arm - 1])) >= HAIRPIN_MAX_RAD then
+        local k, t = ovIndexAt(ovS0, ovN, ovEndS, profile.s[arm])
+        kLo = t > 0 and k + 1 < ovN and k + 1 or k
+    end
     local kHi = ovIndexAt(ovS0, ovN, ovEndS, sNow + OV_BLEND + 1 < ovEndS and sNow + OV_BLEND + 1 or ovEndS)
     local bestD, kB, tB, dev = 1e30, kLo, 0, 0
     for k = kLo, kHi do
@@ -1801,7 +1900,7 @@ end
 -- 障礙（E2E hairpin-sp hp-t4：放行當幀 err 0.12→1.20、切進線內 5m 撞停車）；lineLat 也照卡住的 sNow 量。
 -- 這段改以線本身為準：車在線上的投影與對線的帶號橫偏 dev（右正、同 latSigned）→ control 的 lineLat＝latSigned−dev、
 -- 切線追蹤不受 15° 閘與鉗點閘、預視沿線長量。回 切線預視點 q（路線弧長參數）, dev；窗外回 nil（其餘路徑逐位元不變）。
-local function ovOuterBend(profile, state, bestI, x, y, sNow, sTarget)
+local function ovOuterBend(profile, state, bestI, x, y, sNow, sTarget, speed)
     local ovN, ovS0, ovEndS = state.ovN or 0, state.ovS0, state.ovEndS
     if ovN < 2 or not isFinite(ovEndS) or not isFinite(ovS0) or sNow < ovS0 or sNow >= ovEndS then return nil end
     local s, segH, segKind, SEG_ARC = profile.s, profile.segH, profile.segKind, MDADDynamics.SEG_ARC
@@ -1823,7 +1922,7 @@ local function ovOuterBend(profile, state, bestI, x, y, sNow, sTarget)
         q = q + 1
     end
     if not found then return nil end
-    return ovProject(state, x, y, sNow, TANGENT_PREVIEW_M)
+    return ovProject(profile, state, x, y, sNow, TANGENT_PREVIEW_M, speed)
 end
 
 -- 前看弧段即時帽（1002c）：剖面的滑行包絡用建表期的弧速（中心線 κ、建表當下的側向），即時帽另算內側
@@ -1884,9 +1983,14 @@ local function arcLookaheadMs(profile, state, from, sNow, target, coast, skipRun
             if j >= 2 and segKind[j - 1] ~= SEG_ARC then
                 local dth = wrapPi(segH[j] - segH[j - 1])
                 if dth < 0 then dth = -dth end
-                if profile.filletAdaptive and dth >= MDADDynamics.FILLET_MIN_RAD and dth < HAIRPIN_MAX_RAD
+                if profile.filletAdaptive and dth >= MDADDynamics.FILLET_MIN_RAD
                     and (segKind[j - 1] == SEG_FALLBACK or segKind[j] == SEG_FALLBACK) then
-                    local rel, shift = kinkRelease(profile, state, j - 1, dth)
+                    local rel, shift = 0, 0
+                    if dth >= HAIRPIN_MAX_RAD then
+                        rel = MDADFollower.foldReleaseDist(profile, state)
+                    else
+                        rel, shift = kinkRelease(profile, state, j - 1, dth)
+                    end
                     local cap = sqrt(look * rMin)
                     local crawl = profile.oversize and dth >= profile.turnHard
                     if dth > HAIRPIN_RAD or cap < MIN_SPEED_MS or crawl then cap = MIN_SPEED_MS end
@@ -2027,11 +2131,7 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
     -- 明確重新定位的幀（needsProjection：讓位恢復、掛回後、cutover）不套（relocated 只在這種幀成立，一併涵蓋）：車是玩家
     -- 或掛回倒車搬過去的，舊游標不代表車在哪一臂——讓位中開回入臂、車頭向西時鎖在出臂＝對出臂 22 m 的假橫偏（1021i）。
     -- 不另開 local（control 已 190 locals／60 upvalues）：needsProjection 留到這裡才清。
-    if bestI < idx and not state.needsProjection
-            and cos(heading - profile.segH[bestI]) <= 0 and cos(heading - profile.segH[idx]) > 0 then
-        bestI = idx
-        bestT = projectT(x, y, px[idx], py[idx], px[idx + 1], py[idx + 1], segLen[idx])
-    end
+    bestI, bestT, bestD = MDADFollower.adjustArm(profile, state, idx, bestI, bestT, bestD, x, y, heading)
     state.needsProjection = false
     state.idx = bestI
 
@@ -2108,12 +2208,23 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
             local fallbackW = adaptiveW and dth >= MDADDynamics.FILLET_MIN_RAD
                 and (segKindW[j] == MDADDynamics.SEG_FALLBACK
                     or segKindW[j + 1] == MDADDynamics.SEG_FALLBACK)
-            if (dth > HAIRPIN_RAD or fallbackW) and dth < HAIRPIN_MAX_RAD then
+            if dth >= HAIRPIN_MAX_RAD then
+                if sV < sTarget then
+                    if (state.kinkExitS ~= nil and state.kinkExitS > sNow and sV > state.kinkExitS)
+                            or sV > sNow + MDADFollower.foldReleaseDist(profile, state) then
+                        kinkS = sV; break
+                    end
+                    state.kinkExitS, state.kinkTurnR, state.kinkFold = sV, nil, true
+                end
+            elseif dth > HAIRPIN_RAD or fallbackW then
                 local rel, shift, cornerOut = kinkRelease(profile, state, j, dth, true)
                 cornerS = sV + (dth > HAIRPIN_RAD and shift or 0)
                 if cornerS < sTarget then
-                    if cornerS > sNow + rel then kinkS = cornerS; break end
-                    state.kinkExitS = sV
+                    if (dth > HAIRPIN_RAD and state.kinkExitS ~= nil and state.kinkExitS > sNow and sV > state.kinkExitS)
+                            or cornerS > sNow + rel + (state.rotating == true and 1.5 or 0) then
+                        kinkS = cornerS; break
+                    end
+                    state.kinkExitS, state.kinkFold = sV, false
                     -- 放行點＝無側滑點走的圓角切點，半徑（Driver ESC 的 yaw 上限，MDADDynamics.escScale）
                     state.kinkTurnR = dth <= HAIRPIN_RAD
                         and (rel + KINK_PIVOT_WB * profile.wheelbase) / tan(dth * 0.5) or nil
@@ -2149,7 +2260,7 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
     end
     state.sTarget = sTarget -- 前視點弧長（中心線）；Driver 只在 uturn enter 事件帶出（復盤「前視點在車後」）
     -- 承諾線在非弧折點外側（ovOuterBend）：沿線的切線預視點與車對線橫偏，給下面的 lineLat 與切線追蹤；窗外 nil、逐位元照舊
-    local ovQ, ovDev = ovOuterBend(profile, state, bestI, x, y, sNow, sTarget)
+    local ovQ, ovDev = ovOuterBend(profile, state, bestI, x, y, sNow, sTarget, speed)
     local tj = 0
     local lj = segLen[j]
     if lj > 0 then
@@ -2248,14 +2359,7 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
     -- 只看兩端段＝車在弧前、前視點在彎後直路的那幾公尺切線追蹤關閉，改用 pure pursuit 弦角朝彎後的點提前
     -- 轉入（0928o E2E rc18 2005 51 km/h R24 27° 右彎：弧前 2m err 0.14–0.22、steer 0.8–1.2，進弧時車頭已多轉
     -- 0.1 rad → 切內 1.57m、對線帽把 48 壓到 23；rc16 0118 切內 1.5m 後 blocked 急停）。窗內有弧就追切線。
-    local arcK = nil
-    do
-        local q = bestI
-        while q <= j do
-            if segKindW[q] == MDADDynamics.SEG_ARC then arcK = q break end
-            q = q + 1
-        end
-    end
+    local arcK = MDADFollower.findArcInWindow(profile, bestI, j)
     -- ov 線在車投影點的橫向（對中心線、右正）：Driver 的 cross-track 期望線。停留線的
     -- 換道從 commit 點就開始（returnLane 模式），Driver 舊制用 a..b smoothstep 算期望線
     -- → 兩者相差 1m 以上，cross-track 把車往「線不在的地方」拉（2026-09-04 s023 t=24-29：
@@ -2285,7 +2389,7 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
                 or arcK ~= nil and isFinite(state.offL)
                 and (sNow >= state.offA and sNow < state.offB or sNow > state.offC and sNow < state.offD) then
             local devL
-            lineQ, devL = ovProject(state, x, y, sNow, TANGENT_LINE_PREVIEW_M)
+            lineQ, devL = ovProject(profile, state, x, y, sNow, TANGENT_LINE_PREVIEW_M, speed)
             lineLat = latSigned - devL
         end
     end
@@ -2337,7 +2441,7 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
             end
             if dx * dx + dy * dy > 1e-8 then vx, vy = dx, dy; tangentOn = true end
         end
-        if not tangentOn and onArc then
+        if not tangentOn and onArc and state.kinkExitS == nil then
             local qi = bestI
             while qi < profile.n - 1 and s[qi + 1] < q do qi = qi + 1 end
             local hq = profile.segH[qi]
@@ -2365,6 +2469,14 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
         end
     end
     state.laneHold = arcK == nil and state.laneTangent -- 出口後車道 ramp 續追中（laneRampHold；Driver 樣本 lth）
+    -- 反折的放行距被截短時，跨兩臂的弦不能代表長軸車實際要轉的方向。只在放行、還沒開始側移時取出臂切線。
+    if state.foldTangent and state.kinkFold and bestI < n - 1
+            and state.kinkExitS == s[bestI + 1] and kinkS == nil
+            and (ovN < 2 or (offL ~= nil and state.offA > state.kinkExitS))
+            and profile.rMin > MDADFollower.foldReleaseDist(profile, nil) then
+        vx, vy = cos(profile.segH[bestI + 1]), sin(profile.segH[bestI + 1])
+        tangentOn = true
+    end
     local err = atan2(fx * vy - fy * vx, fx * vx + fy * vy)
     -- 承諾線（繞行／回線，state.trackTangent）在弧上：切線對「參考點的行進方向」而非車頭（1002n；E2E rc53 0005／0022：
     -- vehicle:getX/Y 不是無側滑點，穩態彎上行進方向比車頭偏彎內 β≈0.7·ω/v＝0.07–0.16 rad；車頭對準切線＝速度向量

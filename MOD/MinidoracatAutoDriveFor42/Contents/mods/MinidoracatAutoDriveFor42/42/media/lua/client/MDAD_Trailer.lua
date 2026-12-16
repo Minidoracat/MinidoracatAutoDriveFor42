@@ -218,14 +218,14 @@ local function outside(c, px, py)
     return d > 0 and d or 0
 end
 
--- 車頭（掛點）沿路線走一遍：回 ok, 最大折角, 最大出路量（牽引車車頭＋掛車）, 掛車車身最大出路量。
+-- 車頭（掛點）沿路線走一遍：回 ok, 最大折角, 最大出路量（牽引車車頭＋掛車）, 掛車車身最大出路量, 牽引車車頭最大出路量。
 -- 牽引車車身以「掛點前 front、半寬 thw」；掛車以軸 L2、尾 rear、半寬 hw。
 local function simulate(c, xs, ys, n, g)
     local hx, hy = xs[1], ys[1]
     local dx, dy = xs[2] - hx, ys[2] - hy
     local dl = sqrt(dx * dx + dy * dy)
     local ax, ay = hx - dx / dl * g.L2, hy - dy / dl * g.L2
-    local worstHitch, worstOut, worstTrailer = 0, 0, 0
+    local worstHitch, worstOut, worstTrailer, worstNose = 0, 0, 0, 0
     for i = 2, n do
         local px, py = xs[i], ys[i]
         local tx, ty = px - hx, py - hy
@@ -250,6 +250,7 @@ local function simulate(c, xs, ys, n, g)
                 end
                 local o = outside(c, fx + nx * g.thw * side, fy + ny * g.thw * side)
                 if o > worstOut then worstOut = o end
+                if o > worstNose then worstNose = o end
             end
             -- 掛車：掛點、軸、尾、中段兩側
             local mx, my = -vy, vx
@@ -269,7 +270,7 @@ local function simulate(c, xs, ys, n, g)
             if worstOut > T.INTRUSION_MAX then return false, worstHitch, worstOut, worstTrailer end
         end
     end
-    return worstHitch <= T.HITCH_MAX, worstHitch, worstOut, worstTrailer
+    return worstHitch <= T.HITCH_MAX, worstHitch, worstOut, worstTrailer, worstNose
 end
 T._simulate = simulate
 
@@ -428,6 +429,30 @@ end
 
 T._candidate = function(...) return candidate(...), XS, YS end
 
+-- 取定彎速半徑後，掛車若還會切出路面，再向外找最多 2 m。只收完整漸入、漸出且沒把風險轉給車頭的走法。
+local function reduceCut(c, g, base, nose, maxA, maxB)
+    local ramp = T.RAMP_MAX
+    local room = (1 - T.SEG_SHARE) * (c.armIn or c.lenIn)
+    if c.entryRoom then room = math.min(room, c.entryRoom) end
+    local offset = base.a + abs(base.b)
+    for total = offset + 0.5, offset + 2, 0.5 do
+        if total > maxA + maxB then break end
+        for a = math.min(total, maxA), math.max(0, total - maxB), -0.5 do
+            local b = total - a
+            local n, sIn, sOut = candidate(c, a, b, base.R, ramp, base.approach, base.exitLen)
+            if n > 3 and (a == 0 or base.approach - sIn < room)
+                    and (b == 0 or math.max(0, sOut) + T.EXIT_HOLD + ramp <= c.lenOut - 1) then
+                local ok, _, _, cut, front = simulate(c, XS, YS, n, g)
+                if ok and cut <= T.CUT_TOL and front <= nose + 0.1 then
+                    base.a, base.b, base.ramp = a, b, ramp
+                    base.sIn, base.sOut, base.armIn = sIn, sOut, c.armIn
+                    return
+                end
+            end
+        end
+    end
+end
+
 -- 轉角規劃：回 {a, b, R, ramp, sIn, sOut, approach, exitLen} 或 nil（不可過）。外靠／外偏都用到
 -- 路面邊緣（後軸在路面、半寬＋0.3m 餘裕）；先找總偏移最小的走法。同一組偏移先找最小可行半徑（＝舊制，
 -- 可過與否、最保守的掛車軌跡都由它決定），再從大往小找更大的可行半徑：剖面照圓弧曲率限速（sqrt(aLat·R)），
@@ -458,15 +483,15 @@ function T.planCorner(c, g)
               if bAbs <= maxB + 1e-9 and not (sign < 0 and bAbs == 0) then
                 local ramp = (a > 0 or b ~= 0) and T.RAMP_MAX or T.RAMP_MIN
                 -- 基準：最小可行半徑（舊制的走法與掛車出路量）
-                local base, baseCut = nil, nil
+                local base, baseCut, baseNose = nil, nil, nil
                 for R = T.R_MIN, rTop, 2 do
                     local n, sIn, sOut = candidate(c, a, b, R, ramp, approach, exitLen)
                     if n > 3 then
-                        local ok, _, _, cut = simulate(c, XS, YS, n, g)
+                        local ok, _, _, cut, nose = simulate(c, XS, YS, n, g)
                         if ok then
                             base = { a = a, b = b, R = R, ramp = ramp, sIn = sIn, sOut = sOut,
                                 approach = approach, exitLen = exitLen }
-                            baseCut = cut
+                            baseCut, baseNose = cut, nose
                             break
                         end
                     end
@@ -475,13 +500,15 @@ function T.planCorner(c, g)
                     for R = rTop, base.R + 2, -2 do
                         local n, sIn, sOut = candidate(c, a, b, R, ramp, approach, exitLen)
                         if n > 3 and sIn >= -maxT and sOut <= maxT then
-                            local ok, _, _, cut = simulate(c, XS, YS, n, g)
+                            local ok, _, _, cut, nose = simulate(c, XS, YS, n, g)
                             if ok and cut <= baseCut + T.CUT_TOL then
-                                return { a = a, b = b, R = R, ramp = ramp, sIn = sIn, sOut = sOut,
-                                    approach = approach, exitLen = exitLen }
+                                base.R, base.sIn, base.sOut = R, sIn, sOut
+                                baseCut, baseNose = cut, nose
+                                break
                             end
                         end
                     end
+                    if baseCut > T.CUT_TOL then reduceCut(c, g, base, baseNose, maxA, maxB) end
                     return base
                 end
               end
@@ -555,12 +582,25 @@ function T.shape(route, tow, tractorHalfW, tractorFront)
         out[k + 1], out[k + 2] = x, y
     end
     push(pts[1], pts[2], sw[1], ss[1])
+    local exitNode, exitUsed
     for i = 2, np - 1 do
         local px, py = pts[i * 2 - 3], pts[i * 2 - 2]
         local nx, ny = pts[i * 2 - 1], pts[i * 2]
         local qx, qy = pts[i * 2 + 1], pts[i * 2 + 2]
         local wIn, wOut = sw[i - 1], sw[i]
         local c = T.cornerOf(px, py, nx, ny, qx, qy, wIn, wOut)
+        if c and i > 2 then
+            -- 同寬或更寬的共線接點不是路口；保留整段漸入，不能從半途截出橫向階梯。
+            local j = i - 1
+            while j > 1 and sw[j - 1] >= wIn do
+                local ux, uy = pts[j * 2 - 1] - pts[j * 2 - 3], pts[j * 2] - pts[j * 2 - 2]
+                if abs(atan2(ux * c.dIn[2] - uy * c.dIn[1], ux * c.dIn[1] + uy * c.dIn[2])) > 1e-3 then break end
+                j = j - 1
+            end
+            if j < i - 1 then c.armIn = dist(pts[j * 2 - 1], pts[j * 2], nx, ny) end
+            -- SEG_SHARE 只限制圓弧，前彎的外偏還要經過保持段和漸出段才回到中線。
+            if j == exitNode then c.entryRoom = (c.armIn or c.lenIn) - exitUsed end
+        end
         local plan = c and T.planCorner(c, g) or nil
         if plan then
             arcN = arcN + 1
@@ -570,16 +610,18 @@ function T.shape(route, tow, tractorHalfW, tractorFront)
             -- Follower 判成要原地調頭（E2E semi-hairpin-mp：轉過 143° 後在支路上被 TrailerRotate 交還）
             local exitRoom = c.lenOut - 1 - (plan.sOut > 0 and plan.sOut or 0)
             if exitRoom < 0 then exitRoom = 0 end
-            local n, _, _, arc0, arc1 = candidate(c, plan.a, plan.b, plan.R, plan.ramp, plan.approach,
-                plan.b ~= 0 and math.min(plan.exitLen, exitRoom) or 0)
+            local exitLen = plan.b ~= 0 and math.min(plan.exitLen, exitRoom) or 0
+            exitNode, exitUsed = i, plan.sOut + math.min(exitLen, T.EXIT_HOLD + plan.ramp)
+            local n, _, _, arc0, arc1 = candidate(c, plan.a, plan.b, plan.R, plan.ramp, plan.approach, exitLen)
             -- 只取節點前後各自實際段長內的點，不越過前一個／下一個路線點。不外靠（a＝0）的進入段就是原中心線，
             -- 只留到臂長一半：前一個轉角的圓弧可能畫到這一臂的 SEG_SHARE，進入點從更前面起算＝撤點後弧被截成
             -- 40°+ 的折點（容量外標 fallback 爬行）；退回的小半徑切點在一半外時從切點起留。
-            local back = -c.lenIn * 0.9
+            local back = -(plan.armIn or c.lenIn) * 0.9
             if plan.a == 0 then
                 back = plan.sIn - 1e-6
                 if back > -c.lenIn * 0.5 then back = -c.lenIn * 0.5 end
                 if back < -c.lenIn * 0.9 then back = -c.lenIn * 0.9 end
+                if c.entryRoom then back = math.max(back, math.min(-c.entryRoom, plan.sIn - 1e-6)) end
             end
             -- 虛擬路寬下限＝Follower 路寬證明（MDADDynamics.rawBandContains：每側 halfW＋ROAD_EDGE_MARGIN）剛好過、再留
             -- 每側 0.05：改寫線本身已由 simulate 驗過（掛點兩側在路面、車頭與掛車出路 ≤INTRUSION_MAX），證明只需認它。
@@ -887,7 +929,10 @@ function T.jumpTrack(s, vehicle, tow, now)
         s.towJt = nil
         return
     end
-    if s.towJt ~= nil and now - s.towJt <= T.JUMP_GAP_MS and abs(hd - s.towJhd) > T.JUMP_M then s.towJAt = now end
+    if s.towJt ~= nil and now - s.towJt <= T.JUMP_GAP_MS and abs(hd - s.towJhd) > T.JUMP_M then
+        s.towJAt, s.towJSpan = now, now - s.towJt
+        s.towJDelta = math.floor((hd - s.towJhd) * 1000 + 0.5) / 1000
+    end
     s.towJt, s.towJhd = now, hd
 end
 -- 回 tj（當下掛點距減最後一次記錄，m，帶號：正＝拉開；沒有可比的記錄＝nil）, tps（距上一次跳動的 ms；沒跳過＝nil）。

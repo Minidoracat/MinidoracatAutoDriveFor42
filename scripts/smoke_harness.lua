@@ -13198,6 +13198,203 @@ function drive.scenarioDetourOnce()
 end
 drive.scenarioDetourOnce()
 
+-- 狹縫在路緣牆外無法進入；另驗移開橫牆或留下車寬時不會誤交還。
+function drive.scenarioDenseDeadEnd()
+    scenario("1214 Dense：橫牆封路走完判堵階梯才交還、寬帶事件看得出縫在路緣牆外；有縫／短暫堵／有進展不誤停；dh1 門內窄口真死路、開門正控制")
+    local oldAuto = MDAD.HUD.autoDetour
+    local oldEvent, oldSample = MDADDiagnostics.event, MDADDiagnostics.sample
+    local oldWorld, oldGeo, oldDetour = drive.world, drive.vehGeo, drive.nav.detour
+    local T, nav, ev = MDAD.Drive.debugTune(), drive.nav, {}
+    local WALL = { -5, -4, -3, -2, -1, 0, 1, 2, 3, 4 }
+    local UMAX = 3 -- ＝Driver UNSTICK_MAX（chunk local，debugTune 不帶）
+    MDAD.HUD.autoDetour = function() return true end
+    MDADDiagnostics.sample = function() return true end
+    MDADDiagnostics.event = function(pn, name, a, ...)
+        if type(a) == "table" and (name == "blocked" or name == "detour" or name == "unstick" or name == "dodge") then
+            ev[#ev + 1] = { n = name, a = a }
+        end
+        return oldEvent(pn, name, a, ...)
+    end
+    -- 主 MOD 只回穿過避讓圈的線（avoidPenalty>0）＝through
+    nav.detour = { pts = { 21, 0, 60, 0, 156, 0 }, len = 135, cost = 135, avoidPenalty = 50, snapDist = 1 }
+    -- 籬笆照引擎旗標：solidtrans＝整格方塊，collideN／collideW＝格的北緣／西緣薄牆（Sensor classify 的 fencing_ 分支）
+    local function fence(x, y, flags)
+        local props = { has = function(_, key) return flags[key] == true end, get = function() return nil end }
+        local sprite = { shouldHaveCollision = function() return true end, getProperties = function() return props end }
+        local sq = drive.world[x * 100000 + y] or drive.mkSquare(x, y)
+        sq._objs[#sq._objs + 1] = { getSpriteName = function() return "fencing_harness" end,
+            getSprite = function() return sprite end, getProperties = function() return props end,
+            getType = function() return nil end }
+    end
+    local POST, WALLW, WALLN = { solidtrans = true }, { collideW = true }, { collideN = true }
+    -- Raven Creek 基地，平移 (−5381,−15405)。門後西緣網與南柱間只剩 2 m，北柱和南柱的斜縫只有 1.414 m。
+    local function gateLayout(closed)
+        return function()
+            for x = -10, 80 do
+                drive.putSolid(x, -9, "harness_edge_n")
+                drive.putSolid(x, 7, "harness_edge_s")
+            end
+            for y = -8, 6 do
+                if y <= -5 or y >= 1 then fence(29, y, POST); fence(30, y, WALLW) end
+            end
+            if closed then fence(31, -5, WALLW); fence(31, -4, WALLW) end
+            fence(31, -1, POST); fence(32, -1, POST); fence(31, 0, WALLN); fence(32, 0, WALLN)
+            fence(32, 1, POST); fence(34, 2, POST)
+            if closed then fence(33, -4, POST); fence(34, -6, POST); fence(34, -3, POST); fence(36, -3, POST) end
+        end
+    end
+    local function arm(ys, x0, layout)
+        drive.fillWorld(-10, 80, -22, 22)
+        drive.putRoad(-10, 80, layout and -8 or -4, layout and 6 or 4)
+        if layout then
+            layout()
+        else
+            for x = -10, 80 do
+                drive.putSolid(x, -6, "harness_edge_n")
+                drive.putSolid(x, 5, "harness_edge_s")
+            end
+            for _, y in ipairs(ys) do drive.putSolid(30, y, "harness_cross_" .. y) end
+        end
+        local ok = armDrive()
+        MDAD.Drive.debugSession(0).diag = true
+        clearList(ev)
+        clearList(halos)
+        dveh._x, dveh._y = x0, 0
+        setHeading(dveh, 0)
+        driveTick(dp, dveh)
+        drive.scanRound()
+        return ok
+    end
+    local function stopAtLine()
+        dveh._speed = 0
+        driveReset(dveh)
+        driveTick(dp, dveh)
+        drive.wideRounds(true)
+    end
+    local function clearWall() for _, y in ipairs(WALL) do drive.clearCell(30, y) end end
+    -- 倒車中照命令往後退（7 km/h）、settle 停住；其餘每輪先問 onRound（回 true＝結束），再停住或照它給的車速掃一輪
+    local function run(maxMs, onRound)
+        local t0 = nowMs
+        while MDAD.Drive.isActive(0) and nowMs - t0 < maxMs do
+            local st = MDAD.Drive.debugSession(0)
+            if st.mode == "unstick" or st.mode == "settle" then
+                if st.mode == "unstick" then dveh._x, dveh._speed = dveh._x - 0.25, -7 else dveh._speed = 0 end
+                nowMs = nowMs + 100
+                driveTick(dp, dveh)
+            else
+                dveh._speed = 0
+                if onRound and onRound(st) then return end
+                drive.scanRound(true)
+            end
+        end
+    end
+    local function pick(name, f)
+        local out = {}
+        for i = 1, #ev do
+            local e = ev[i]
+            if e.n == name and (f == nil or f(e.a)) then out[#out + 1] = e.a end
+        end
+        return out
+    end
+    local function stuckHalo()
+        for i = 1, #halos do if halos[i].text == DKEY.STUCK then return true end end
+        return false
+    end
+    local function starts() return #pick("unstick", function(a) return a.phase == "start" end) end
+    -- 淨空後照常往前開（10 km/h、每輪 0.8 m）；開過原橫牆 x=30 後 10 m 結束
+    local function driveOn(st)
+        if st.blocked then return false end
+        dveh._speed, dveh._x = 10, dveh._x + 0.8
+        return dveh._x > 40
+    end
+
+    -- (dd-wall)
+    checkTrue(arm(WALL, 21), "(dd-wall) 啟動")
+    stopAtLine()
+    run(40000)
+    local det = pick("detour")
+    checkTrue(starts() == UMAX and #det == 2
+            and det[1].phase == "auto" and det[1].why == "through"
+            and det[2].phase == "stuck" and det[2].why == "through"
+            and type(det[2].ms) == "number" and det[2].ms >= T.WAIT_TIMEOUT_MS,
+        "(dd-wall) 真死路：倒車 " .. starts() .. "/" .. UMAX .. "、改道 " .. tostring(det[1] and det[1].phase)
+        .. "/" .. tostring(det[1] and det[1].why) .. "、" .. tostring(det[2] and det[2].phase) .. "/"
+        .. tostring(det[2] and det[2].why) .. "、交還前已等 " .. tostring(det[2] and det[2].ms) .. " ms")
+    checkTrue(not MDAD.Drive.isActive(0) and stuckHalo() and ev[#ev].n == "detour",
+        "(dd-wall) 交還前改道 through 之後才 StopStuck（active=" .. tostring(MDAD.Drive.isActive(0)) .. "）")
+    -- (dd-diag)
+    local w2 = pick("blocked", function(a) return a.why == "wide" and a.lvl == 2 end)
+    local okDiag = #w2 == UMAX + 1
+    for i = 1, #w2 do
+        local o, h = w2[i].ol0, w2[i].hl0
+        if not (type(o) == "number" and type(h) == "number" and o * h > 0 and math.abs(o) > math.abs(h)
+                and math.abs(math.abs(h) - 5.5) < 0.6) then okDiag = false end
+    end
+    checkTrue(okDiag, "(dd-diag) 每次嘗試的第二級寬帶判堵都帶 ol0／hl0：縫在路緣牆外（n=" .. #w2 .. " ol0="
+        .. tostring(w2[1] and w2[1].ol0) .. " hl0=" .. tostring(w2[1] and w2[1].hl0) .. "）")
+    MDAD.Drive.stop(0, nil)
+
+    -- (dd-gap)
+    checkTrue(arm({ -1, 0, 1, 2, 3, 4 }, 0), "(dd-gap) 啟動")
+    drive.scanRound()
+    checkTrue(#pick("dodge", function(a) return a.phase == "commit" end) >= 1 and #pick("blocked") == 0 and starts() == 0
+            and MDAD.Drive.isActive(0),
+        "(dd-gap) 橫牆北側有 4 m 縫：承諾繞行、不判堵、不倒車（commit=" .. #pick("dodge", function(a) return a.phase == "commit" end)
+        .. " blocked=" .. #pick("blocked") .. "）")
+    MDAD.Drive.stop(0, nil)
+
+    -- 同一道 5 m 寬的門：後方有窄口時走完倒車與改道階梯，不許承諾穿縫。
+    checkTrue(arm(nil, 20, gateLayout(true)), "(dd-jog) 啟動")
+    stopAtLine()
+    run(40000)
+    det = pick("detour")
+    local jogCommit = #pick("dodge", function(a) return a.phase == "commit" end)
+    checkTrue(jogCommit == 0 and starts() == UMAX and #det == 2 and det[2].phase == "stuck" and det[2].why == "through"
+            and not MDAD.Drive.isActive(0) and stuckHalo(),
+        "(dd-jog) 門內 2 m 門＋1.414 m 斜縫：不承諾、倒車 " .. starts() .. "/" .. UMAX .. "、交還前改道 "
+        .. tostring(det[2] and det[2].phase) .. "/" .. tostring(det[2] and det[2].why) .. " 才 StopStuck（commit="
+        .. jogCommit .. " x=" .. dveh._x .. "）")
+    MDAD.Drive.stop(0, nil)
+
+    -- (dd-gate) 正控制：同一道橫籬笆與南組柱，拿掉門內北組柱與那段西緣網＝開口後 7 m 淨空，遠處就承諾穿門
+    checkTrue(arm(nil, 0, gateLayout(false)), "(dd-gate) 啟動")
+    drive.scanRound()
+    local gateCommit = #pick("dodge", function(a) return a.phase == "commit" end)
+    checkTrue(gateCommit >= 1 and #pick("blocked") == 0 and starts() == 0 and MDAD.Drive.isActive(0),
+        "(dd-gate) 橫籬笆開口後淨空：承諾穿門、不判堵、不倒車（commit=" .. gateCommit .. " blocked=" .. #pick("blocked") .. "）")
+    MDAD.Drive.stop(0, nil)
+
+    -- (dd-wait)
+    checkTrue(arm(WALL, 21), "(dd-wait) 啟動")
+    stopAtLine()
+    local judged = #pick("blocked", function(a) return a.why == "wide" end) > 0
+    clearWall()
+    run(20000, driveOn)
+    checkTrue(judged and starts() == 0 and #pick("detour") == 0 and MDAD.Drive.isActive(0) and not stuckHalo()
+            and dveh._x > 40,
+        "(dd-wait) 判堵停等中橫牆移走：不倒車、不改道、開過原橫牆（倒車 " .. starts() .. "、改道 " .. #pick("detour")
+        .. "、x=" .. dveh._x .. "）")
+    MDAD.Drive.stop(0, nil)
+
+    -- (dd-prog)
+    checkTrue(arm(WALL, 21), "(dd-prog) 啟動")
+    stopAtLine()
+    local gone = false
+    run(30000, function(st)
+        if not gone and st.episodeAttempts >= 1 then clearWall(); gone = true end
+        return gone and driveOn(st)
+    end)
+    checkTrue(gone and starts() == 1 and #pick("detour", function(a) return a.phase == "stuck" end) == 0
+            and MDAD.Drive.isActive(0) and not stuckHalo() and dveh._x > 40,
+        "(dd-prog) 第一次倒車後橫牆移走：不再倒車、不交還、開過原橫牆（倒車 " .. starts() .. "、x=" .. dveh._x .. "）")
+    MDAD.Drive.stop(0, nil)
+
+    MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
+    MDAD.HUD.autoDetour = oldAuto
+    drive.world, drive.vehGeo, drive.nav.detour = oldWorld, oldGeo, oldDetour
+end
+drive.scenarioDenseDeadEnd()
+
 -- (cut-gate) 1114l：改線承諾到 cutover 之間（pendingRouteWhy＝"cut"，下一幀換線）判堵階梯不動——rc-prod-1114 R1 1114k car-b／van-c：
 --   第 2 次倒車後承諾，同一幀 blocked-retry 照舊請求倒車，cutover 保留請求、建好剖面就倒，離新線 3.9 m、額度用完 detour through 卡死。
 --   同 (once) 的牆前判堵（寬帶判到最寬一級），route 取線推遠＝這幾輪不 cutover：
@@ -20170,6 +20367,41 @@ scenario("橋面：水面 sprite 上有實地板＝可通行；純水面才是�
     drive.scanRound()
     checkEq(MDAD.Drive.debugSession(0).sensor.hardN, 0, "(bridge) 水上有路面地板：零硬障礙（實得 " .. tostring(MDAD.Drive.debugSession(0).sensor.hardN) .. "）")
     checkTrue(haloKey() ~= DKEY.BLOCKED, "(bridge) 不 blocked（實得 " .. tostring(haloKey()) .. "）")
+    -- 與一般橋面同樣可通行，但實體斜台要有主動減速，不能只斷油滑過。
+    local plate = drive.floorObj("custom_ramp", false)
+    local props = plate:getProperties()
+    local has = props.has
+    props.has = function(p, k) return k == "PhysicsMesh" or k == "SlopedSurfaceDirection" or has(p, k) end
+    drive.world[20 * 100000]._objs[2] = plate
+    driveReset(dveh)
+    drive.scanRound(true)
+    local s = MDAD.Drive.debugSession(0)
+    checkTrue(s.lastSensorReason == "ramp" and s.lastSensorCap > 15 and s.lastSensorCap < 35,
+        "(ramp-approach) 依車頭離斜台距離收油、不立刻套平帽")
+    dveh._x = 14
+    driveReset(dveh)
+    drive.scanRound(true)
+    checkTrue(s.lastSensorReason == "ramp" and s.lastSensorCap == 15 and not s.followHold,
+        "(ramp-near) 近坡限速但不判堵")
+    -- 先保留更低的巡航限制；再用相同路況、較高巡航驗證是坡面本身觸發減速。
+    s.visibilityCap, s.fstate.profileSpeedKmh = 100, 10
+    checkTrue(MDAD.Drive.visAssistForce(s, 80, 1) > 0 and s.visAssistWhy == "profile",
+        "(ramp-lower) 剖面更低時不被坡面限速蓋掉")
+    s.fstate.profileSpeedKmh = 90
+    checkTrue(MDAD.Drive.visAssistForce(s, 80, 1) > 0 and s.visAssistWhy == "ramp",
+        "(ramp-brake) 高於坡面帽時有中線減速輔助")
+    checkTrue(MDAD.Drive.visAssistForce(s, 23, 1) > 0 and s.visAssistWhy == "ramp",
+        "(ramp-coast) 低於一般巡航輔助門檻仍能收斂到坡速")
+    drive.world[20 * 100000]._objs[2] = nil
+    dveh._x = 23
+    driveReset(dveh)
+    drive.scanRound(true)
+    checkTrue(s.lastSensorReason == "ramp" and s.lastSensorCap == 15,
+        "(ramp-rear) 前方已掃不到斜台，車尾落地前仍保持坡速")
+    dveh._x = 0
+    driveReset(dveh)
+    drive.scanRound(true)
+    checkTrue(s.lastSensorReason ~= "ramp" and s.rampCapKmh == nil, "(ramp-end) 普通橋面解除限速及減速輔助")
     -- 對照：同一排改成純水面（沒有地板蓋）＝硬障礙、blocked
     for y = -7, 7 do
         local sq = drive.world[20 * 100000 + y]
@@ -23489,6 +23721,129 @@ function drive.scenarioTraffic()
         "(lead-slow) 慢前車（v=" .. tostring(st.trfLeadV) .. "）")
     checkTrue(st.followHold, "(lead-slow) 帽低於 MIN_EXEC 就停等（capReason=" .. tostring(st.lastCapReason) .. "）")
     drive.clearVehicleGeom(lead._cells)
+
+    -- 真掃描把停車輪廓推成硬點，真規劃決定要不要承諾，不能只驗 trafficCap。
+    do
+        local function approach(x)
+            arm(8)
+            dveh._speed = 7.8
+            local v = car(x - 1, 2, 0)
+            traffic(v, 0.5, 2)
+            checkEq(st.trfKnownId, v:getId(), "(lead-plan) 已跟到這台車")
+            return v
+        end
+        lead = approach(14)
+        drive.scanRound(true)
+        checkTrue(st.followHold and not st.dodging, "(lead-plan) 短停不預約超車")
+        dveh._speed = 0
+        move(lead, -1.6)
+        drive.scanRound(true)
+        checkTrue(st.trfGuardGap ~= nil and st.followHold, "(lead-plan) 快倒車由護欄接手")
+        drive.scanRound(true)
+        checkTrue(st.followHold and not st.dodging, "(lead-plan) 倒車後再停也不借道")
+        nowMs = nowMs + 4400
+        driveReset(dveh)
+        drive.scanRound(true)
+        checkTrue(st.followHold and not st.dodging, "(lead-plan) 前車倒退後停約 5 秒，不擠進前車旁")
+        checkEq(drive.calls.forceBrake, 0, "(lead-plan) 自車停穩不續鎖一秒，恢復跟車不受舊煞車阻擋")
+        move(lead, 1)
+        drive.scanRound(true)
+        checkTrue(st.trfLeadV > 0 and not st.dodging, "(lead-plan) 再起步沿原線跟車")
+
+        -- 前車到站停妥：等待期間若滑到車尾，才往外切會在兩車仍同線時吃掉 5 m 淨距。
+        lead = approach(19)
+        dveh._speed = 18
+        drive.scanRound(true)
+        checkTrue(not st.dodging and st.followHold,
+            "(lead-plan) 距停車約 14 m，保留完整起繞空間而非再滑向車尾")
+        dveh._speed = 0
+        nowMs = nowMs + 2200
+        drive.scanRound(true)
+        checkTrue(st.dodging, "(lead-plan) 普通前車持續靜止逾 2 秒，仍用原規劃繞行")
+        -- 到站車停妥；從前車尾往回量 5 m 時，承諾線要已經讓開兩車半寬與跟車側距。
+        for _, width in ipairs({ 8, 10 }) do
+            arm(width)
+            dveh._speed, dveh._y = 7.8, 2
+            lead = car(17.6, width == 8 and 2 or 1.73, 0)
+            traffic(lead, 0.5, 2)
+            dveh._speed = 0
+            drive.scanRound(true)
+            checkTrue(st.followHold and not st.dodging, "(lead-pass) 短停仍等同車起步")
+            nowMs = nowMs + 2300
+            drive.scanRound(true)
+            local f, vp = st.fstate, st.vehicleProfile
+            local at = lead._x - 2.3 - vp.halfL - 5
+            local clear = -1
+            if st.dodging then
+                for i = 2, f.ovN do
+                    if f.ovX[i - 1] < at and at <= f.ovX[i] then
+                        local t = (at - f.ovX[i - 1]) / (f.ovX[i] - f.ovX[i - 1])
+                        local y = f.ovY[i - 1] + t * (f.ovY[i] - f.ovY[i - 1])
+                        clear = math.abs(y - lead._y) - vp.halfW - 0.9
+                        break
+                    end
+                end
+            end
+            checkTrue(clear >= MDAD.Drive.debugTune().FOLLOW_LATERAL_M,
+                string.format("(lead-pass) %d m 路繞停妥前車，距車尾 5 m 時側向淨距 %.2f m", width, clear))
+        end
+        arm(8)
+        dveh._speed, dveh._y = 7.8, 2
+        lead = car(17.6, 2, 0)
+        traffic(lead, 0.5, 2)
+        dveh._speed = 0
+        drive.scanRound(true)
+        drive.putSolid(4, -1, "harness_thinpost")
+        nowMs = nowMs + 2300
+        drive.scanRound(true)
+        checkTrue(st.dodging and st.dodgeLeadAdvance == "fell" and st.fstate.offB > 12,
+            "(lead-pass) 鄰道有柱不能提早切，原來掃得過的路仍能繞")
+        lead = approach(13.6)
+        dveh._speed = 0
+        drive.scanRound(true)
+        nowMs = nowMs + 2300
+        drive.scanRound(true)
+        checkTrue(st.dodging and st.dodgeSpeedCap >= MDADDynamics.MIN_EXEC_KMH,
+            "(lead-pass) 只剩 9 m 仍有可執行的繞行線，不因預留不足停死")
+        lead = approach(44)
+        drive.scanRound(true)
+        checkTrue(not st.followHold and not st.dodging and st.trafficCapKmh > 8,
+            "(lead-plan) 遠處前車剛停，還有起繞空間時不原地停車")
+        lead = approach(14)
+        dveh._speed = 95
+        drive.scanRound(true)
+        checkTrue(st.dodging, "(lead-plan) 緊急煞停距離不足，保留已驗證的閃避線")
+        lead = approach(39)
+        drive.putVehicleGeom(14, 2, 0, 1.8, 4.6, true)
+        drive.scanRound(true)
+        checkTrue(st.dodging and st.fstate.offB < 20, "(lead-plan) 遠方前車短停，近處另一台停車照繞")
+
+        lead = approach(14)
+        for gy = -9, 9 do drive.putSolid(10, gy, "harness_traffic_wall") end
+        dveh._speed = 0
+        for _ = 1, 7 do
+            drive.scanRound(true)
+            checkTrue(st.blocked and not st.dodging, "(lead-plan) 無縫可走仍判堵，短停不是淨空")
+        end
+        lead = approach(10)
+        dveh._speed = 0
+        drive.scanRound(true)
+        checkTrue(not st.dodging and (st.blocked or st.followHold), "(lead-plan) 靠近短停車輛時不搶進")
+
+        arm(8)
+        dveh._speed = 0
+        lead = drive.putVehicleGeom(60, 2, 0, 1.8, 4.6, true)
+        local id = lead:getId()
+        local prev = vehiclesById[id]
+        vehiclesById[id] = lead
+        MDAD.Drive.relayReceive({ n = 1, id, 60, 2, 0, 0, 1, 0, 0.9, 2.3 })
+        drive.scanRound(true)
+        vehiclesById[id] = prev
+        checkTrue(st.relayN == 1 and st.trfLeadId == id and st.dodging,
+            "(lead-plan) 轉送仍選到 60 m 外的靜止車，不阻止繞過原本就停著的車")
+        MDAD.Drive.relay = {}
+    end
+
     -- (cross) 路口橫越車：還在行駛線外，但以橫向速度會在我方抵達前壓進來＝先算前車
     arm(8)
     local cross = car(30, 9, -math.pi / 2)
@@ -23851,6 +24206,393 @@ function drive.scenarioFollowLead()
     drive.world, drive.vehGeo, SandboxVars, dveh, getSpecificPlayer = oldWorld, oldGeo, oldSandbox, oldVeh, oldGet
 end
 drive.scenarioFollowLead()
+
+-- (ff-*) 1214 跟車交接（去識別事故重建：前車慢／靜止，本車 27.88 km/h 跟車 HOLD tgt0、間距 7.12m；前車下一次被看到（dt 282ms）
+--   沿路線速度反號 → lead-lost why=oncoming hold=false，126ms 後 TRACK 目標跳到 117.84、重新加油，558ms 後撞擊、559ms 才有 traffic plan；
+--   撞擊肇因沒定，對方實際速度也未知：這裡只驗交接不留空窗，反號速度取多個值）。
+--   真 Driver 的 trafficScan／trafficCap，Sensor 快照直接寫（同 scenarioFollowLead）：
+--   (ff-7)     事故本身：反號那輪仍當前車（速度夾 0）、帽仍 0＋停等、不記 lead-lost、記 lead-flip。
+--   (ff-brief) 短暫反號後回正：同一台、不記 lead-lost；再反號重記 lead-flip。
+--   (ff-5/15/30) 各距離反號：帽不跳升（≤ 反號前）。
+--   (ff-rev)   持續倒車：FOLLOW_FLIP_MS 內照當前車停等，到期交給對向判讀＋護欄（同一輪接手、仍停等）。
+--   (ff-fast)  反號速度超過 FOLLOW_FLIP_MPS（真的迎面開來）：不當前車、同一輪對向判讀，護欄讓帽不跳升；7m 時停等（ff-fast7）。
+--   (ff-home)  我方目前 lane 離常駐線 3m、對向判讀不衝突時：反號照跟、快速反號由護欄停等。
+--   (ff-micro) 近零微負（沒到對向門檻）：一般前車，車距不加反號預留。
+--   (ff-new)   首見速度未知（沒認過）就反號：不保留（smoke (yield) 的契約）。
+--   (ff-57)    正常對向 57m：第一輪就讓車，不被當前車。
+--   (ff-past)  已並排（車頭越過它的車尾）後反號：不保留、不護欄，照對向判讀。
+--   (ff-cross) 橫切出線的車反號：放掉、不外推保持（同舊制 why=oncoming）。
+--   (ff-side)  反號的前車橫向淨距 1.0（FOLLOW_LATERAL_M 與 FOLLOW_PASS_M 之間）：照跟；2.2：放掉。
+--   (ff-gone)  前車停住（不在 trf 快照、帶內沒別台車＝不保持）後倒車回來：FOLLOW_FLIP_MS 內仍認得、照前車停等；之後到
+--              FOLLOW_GUARD_MS 交對向判讀＋護欄；再之後當新車。
+function drive.scenarioFollowFlip()
+    scenario("1214 跟車交接：認得的慢前車沿路線速度反號不放、真對向照常讓車、保留有界")
+    local T = MDAD.Drive.debugTune()
+    local oldWorld, oldGeo, oldSandbox, oldVeh, oldGet, oldClient =
+        drive.world, drive.vehGeo, SandboxVars, dveh, getSpecificPlayer, clientFlag
+    local oldApi, oldGear = MinidoracatMiniMapAPI.navApiVersion, MDAD.Drive.getGear(0)
+    local oldRoute, oldTx, oldTy, oldState = drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state
+    local oldEvent = MDADDiagnostics.event
+    local events = {}
+    MDADDiagnostics.event = function(_, name, a) events[#events + 1] = { name = name, a = a } end
+    clientFlag = true
+    MDAD.Drive.stop(0, nil)
+    getSpecificPlayer = function(n) if n == 0 then return dp end end
+    MinidoracatMiniMapAPI.navApiVersion = 5
+    MDAD.Drive.setGear(0, 3)
+    dveh = newVehicle({ battery = newItem("Base.CarBattery", { uses = 0.8 }),
+        engineRunning = true, mass = 1200, speed = 28, maxSpeed = 120,
+        bodyW = 1.8, bodyL = 4.6, comX = 0, comZ = 0, profileFull = true,
+        enginePower = 4000, brakingForce = 100, wheelFriction = 1.5, tireFriction = 1.5 })
+    drive.vehGeo = {}
+    drive.fillWorld(-12, 220, -10, 10)
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 120, RightLaneBias = 1 })
+    dveh._x, dveh._y, dveh._speed, dveh._steering, dveh._stopped = 0, 0, 28, 0, false
+    dveh._engine, dveh._driver = true, dp
+    dp._vehicle, dp._dead, dp._local = dveh, false, true
+    setHeading(dveh, 0)
+    drive.nav.route = { pts = { 0, 0, 1200, 0 }, segSurface = { "paved" }, segWidth = { 8 }, navVersion = 4 }
+    drive.nav.tx, drive.nav.ty, drive.nav.state = 1200, 0, "ok"
+    checkTrue(MDAD.Drive.start(dp), "(ff) 8m 直路啟動")
+    for _ = 1, 30 do driveTick(dp, dveh) end
+    local st = MDAD.Drive.debugSession(0)
+    st.diag = true
+    local sen, halfL = st.sensor, st.vehicleProfile.halfL
+    local lane = st.fstate.laneBias
+    local now, rs = 6000000, st.lastSNow
+    -- 一輪：本車以 kmh 前進 dt；cars＝{ {id, gap（車頭到它車尾）, vs, clear, vl}… } 寫成快照後判讀，回 cap／理由／停等
+    local function round(kmh, cars, opts)
+        opts = opts or {}
+        local dt = opts.dt or 250
+        now = now + dt
+        rs = rs + kmh / 3.6 * dt / 1000
+        st.lastSNow = rs
+        sen.trfN, sen.trfNativeN = #cars, #cars
+        for k, c in ipairs(cars) do
+            local s0 = rs + halfL + c.gap
+            sen.trfS0[k], sen.trfS1[k] = s0, s0 + 4.6
+            local l0 = lane + (c.clear and 0.9 + c.clear or -0.9)
+            sen.trfL0[k], sen.trfL1[k] = l0, l0 + 1.8
+            sen.trfVs[k], sen.trfVl[k] = c.vs, c.vl or 0
+            sen.trfT[k], sen.trfId[k] = now - 20, c.id
+        end
+        sen.movingVeh = opts.empty ~= true
+        sen.vehN = opts.empty and 0 or 4
+        MDAD.Drive.trafficScan(st, now, kmh)
+        return MDAD.Drive.trafficCap(st, now, kmh)
+    end
+    local function count(phase, why)
+        local n = 0
+        for _, e in ipairs(events) do
+            if e.name == "traffic" and e.a.phase == phase and (why == nil or e.a.why == why) then n = n + 1 end
+        end
+        return n
+    end
+    local function last(phase)
+        for i = #events, 1, -1 do
+            if events[i].name == "traffic" and events[i].a.phase == phase then return events[i].a end
+        end
+    end
+    local function reset()
+        st.trfLeadId, st.trfSideId, st.trafficPlan, st.trafficLane = nil, nil, nil, nil
+        now = now + 10000 -- 前一案的記憶都過期
+    end
+    do
+        reset()
+        local c, _, hold = round(8, { { id = 851, gap = 9.4, vs = 7.8 / 3.6 } })
+        checkTrue(hold and c == 0, "(ff-creep) 低速跟近後不再靠最低執行速追上，留給前車停下再倒退")
+        reset()
+        c, _, hold = round(8, { { id = 851, gap = 12, vs = 7.8 / 3.6 } })
+        checkTrue(not hold and c >= 8, "(ff-creep) 有餘裕時仍能跟上慢車")
+        reset()
+        c = round(50, { { id = 851, gap = 29, vs = 50 / 3.6 } })
+        checkTrue(c >= 50 and c < 53, "(ff-creep) 正常巡航不再扣一次倒退餘裕")
+        reset()
+        c = round(0, { { id = 851, gap = 11, vs = nil } })
+        checkTrue(c >= 8, "(ff-creep) 首見速度未知，照一般前車，不臆測它倒車")
+        for _, vs in ipairs({ -1.2, -1.67 }) do
+            reset()
+            round(0, { { id = 851, gap = 11, vs = 0.4 } })
+            c, _, hold = round(0, {})
+            checkTrue(c == 0 and hold, "(ff-creep) 單輪失聯不搶著起步")
+            sen.vehStill[851], sen.vehPosGen[851] = true, sen.gen
+            c, _, hold = round(0, {})
+            checkTrue(c == 0 and hold, "(ff-creep) 前車停穩，後車仍等")
+            sen.vehStill[851] = false
+            c, _, hold = round(0, { { id = 851, gap = 11, vs = vs } })
+            checkTrue(c == 0 and hold, "(ff-creep) 慢倒時不因預留變少而放行")
+            c, _, hold = round(0, { { id = 851, gap = 11, vs = vs } }, { dt = T.FOLLOW_FLIP_MS + 1 })
+            checkTrue(st.trfGuardGap ~= nil and c == 0 and hold, "(ff-creep) 交給對向護欄時不放行")
+            sen.vehStill[851] = true
+            c, _, hold = round(0, {})
+            checkTrue(c == 0 and hold, "(ff-creep) 倒車後再停仍留空間")
+            sen.vehStill[851], sen.vehPosGen[851] = nil, nil
+            c, _, hold = round(0, { { id = 851, gap = 15, vs = 3 } })
+            checkTrue(c >= 8 and not hold, "(ff-creep) 同車駛離後恢復跟車")
+        end
+
+        reset()
+        round(27, { { id = 852, gap = 20, vs = 7 } })
+        round(27, { { id = 852, gap = 20, vs = 7, clear = 1.8 } })
+        c = round(28, { { id = 852, gap = 21, vs = 9, clear = 2.2 } })
+        checkTrue(c >= 8 and c <= 27, "(ff-side) 前車偏開後加速，後車不跟著衝出去")
+        c = round(27, { { id = 852, gap = 21.35, vs = 9, clear = 1.8, vl = -0.9 } })
+        checkTrue(c <= 27, "(ff-side) 預測會切回，但車身還在隔壁，不搶加速")
+        c = round(27, { { id = 852, gap = 21.7, vs = 9, clear = 1.15, vl = -0.9 } })
+        checkTrue(c <= 27, "(ff-side) 剛進入免超車帶，實際仍有一公尺以上橫向淨距")
+        c = round(27, { { id = 852, gap = 22, vs = 9, clear = 0.5 } })
+        checkTrue(c > 27, "(ff-side) 切回後恢復依即時車距跟車")
+        round(27, { { id = 852, gap = 22, vs = 9, clear = 2.2 } })
+        c = round(27, { { id = 853, gap = 21, vs = 9 } })
+        checkTrue(c > 27, "(ff-side) 換前車不承接舊車的上限")
+        -- 從另一側回來，負向位置以兩車半寬之和的兩倍鏡射。
+        reset()
+        round(27, { { id = 855, gap = 23, vs = 8 } })
+        round(27, { { id = 855, gap = 23, vs = 8, clear = -3.6 - 2 } })
+        c = round(27, { { id = 855, gap = 23, vs = 9, clear = -3.6 - 1.8, vl = 0.9 } })
+        checkTrue(c <= 27, "(ff-side) 另一側預測切回也不搶加速")
+        c = round(27, { { id = 855, gap = 23, vs = 9, clear = -3.6 - 1, vl = 0.9 } },
+            { dt = T.FOLLOW_SIDE_HOLD_MS })
+        checkTrue(c > 27, "(ff-side) 切到一半停在旁邊，時限到仍可依車距加速")
+        reset()
+        round(3, { { id = 854, gap = 18, vs = 5 } })
+        c = round(3, { { id = 854, gap = 19, vs = 5, clear = 2 } })
+        checkEq(c, MDADDynamics.MIN_EXEC_KMH, "(ff-side) 低速起步偏開，不把車卡在最低執行速以下")
+        c, _, hold = round(3, { { id = 854, gap = 5, vs = 1.2, clear = 2 } })
+        checkTrue(c == 0 and hold, "(ff-side) 偏開中停等不抬高速度")
+    end
+    local V = 27.88
+    -- (ff-7) 事故：慢前車（0.4 m/s）間距 7.12m、本車 27.88 → 停等；dt 282ms 後沿路線速度 −1.5（反號）
+    reset()
+    local c, why, hold
+    for _ = 1, 3 do c, why, hold = round(V, { { id = 801, gap = 7.12, vs = 0.4 } }) end
+    checkTrue(c == 0 and hold and why == "moving", string.format("(ff-7) 反號前：慢前車 7.1m 停等（帽 %s／%s／%s）",
+        tostring(c), tostring(why), tostring(hold)))
+    local lost0, flip0 = count("lead-lost"), count("lead-flip")
+    c, why, hold = round(V, { { id = 801, gap = 7.12, vs = -1.5 } }, { dt = 282 })
+    checkTrue(st.trfLeadGap ~= nil and c == 0 and hold and why == "moving",
+        string.format("(ff-7) 反號那輪仍當前車停等，不跳升（gap %s、帽 %s／%s／%s）", tostring(st.trfLeadGap),
+            tostring(c), tostring(why), tostring(hold)))
+    checkEq(count("lead-lost"), lost0, "(ff-7) 認得的前車反號不記 lead-lost")
+    local ev = last("lead-flip")
+    -- d＝跟車帽用的車距：照 −1.5 m/s 外推快照年齡 20ms，再預留 FOLLOW_TIME_S 秒它會靠近的距離
+    checkTrue(count("lead-flip") == flip0 + 1 and ev ~= nil and math.abs(ev.d - (7.12 - 1.5 * (0.02 + T.FOLLOW_TIME_S))) < 0.01
+            and math.abs(ev.speed + 5.4) < 0.01 and ev.dt == 282 and ev.kind == "near",
+        "(ff-7) 事件 traffic lead-flip（d／speed／dt＝離上次正常看到／kind）（d=" .. tostring(ev and ev.d) .. "）")
+    checkTrue(st.trfLeadV == 0, "(ff-7) 反號的前車速度夾 0（v=" .. tostring(st.trfLeadV) .. "）")
+    -- (ff-brief) 回正：同一台照跟、不記 lead-lost；再反號：新的一段，重記 lead-flip
+    c = round(V, { { id = 801, gap = 7.12, vs = 0.4 } })
+    checkTrue(st.trfLeadId == 801 and st.trfLeadGap ~= nil and count("lead-lost") == lost0,
+        "(ff-brief) 短暫反號後回正：同一台照跟、沒有 lead-lost")
+    round(V, { { id = 801, gap = 7.12, vs = -1.2 } })
+    checkTrue(st.trfLeadGap ~= nil and count("lead-flip") == flip0 + 2, "(ff-brief) 再反號：照跟、重記 lead-flip")
+    -- (ff-5/15/30) 各距離：反號那輪的帽不高於反號前
+    for _, d in ipairs({ 5, 15, 30 }) do
+        reset()
+        local c0
+        for _ = 1, 3 do c0 = round(V, { { id = 810 + d, gap = d, vs = 0.4 } }) end
+        c, why = round(V, { { id = 810 + d, gap = d, vs = -1.5 } }, { dt = 282 })
+        checkTrue(st.trfLeadGap ~= nil and c >= 0 and c <= c0 + 1e-6,
+            string.format("(ff-%d) 反號不跳升（前 %s → 後 %s／%s）", d, tostring(c0), tostring(c), tostring(why)))
+    end
+    -- 實車先轉成靜態障礙，1.63 秒才量到倒車；不能拿停前的正速度把跟車距離算得愈來愈遠。
+    reset()
+    round(8, { { id = 819, gap = 9.1, vs = 1.21 } })
+    sen.vehStill[819], sen.vehPosGen[819] = true, sen.gen
+    c, why, hold = round(0, {}, { dt = 275 })
+    checkTrue(c == 0 and hold and why == "moving", "(ff-still) 前車剛停，不能趁繞行承諾重新補速")
+    c, why, hold = round(0, {}, { dt = 1100 })
+    checkTrue(c == 0 and hold, "(ff-still) 前車仍在原地超過一秒，交接不開空窗")
+    sen.vehStill[819] = false
+    c, why, hold = round(0, { { id = 819, gap = 7.3, vs = -1.4 } })
+    checkTrue(c == 0 and hold and st.trfLeadId == 819, "(ff-still) 停後反號，原車繼續停等")
+    round(0, { { id = 819, gap = 5.2, vs = -1.6 } }, { dt = 550 })
+    sen.vehStill[819] = true
+    c, why, hold = round(0, {})
+    checkTrue(c == 0 and hold, "(ff-still) 護欄車倒車又停下，不搶著補速")
+    round(0, {}, { dt = T.FOLLOW_FLIP_MS })
+    checkEq(st.trfGuardGap, nil, "(ff-still) 未停等不延後正常繞行")
+    reset()
+    round(0, { { id = 819, gap = 8, vs = 1.2 } })
+    sen.vehPosGen[819] = sen.gen - 1
+    round(0, {}, { dt = T.FOLLOW_HOLD_MS + 1 })
+    checkEq(st.trfLeadId, nil, "(ff-still) 舊輪靜止標記不可延長失聯保持")
+    sen.vehStill[819], sen.vehPosGen[819] = nil, nil
+    -- (ff-rev) 持續倒車（−1.5 m/s）、本車已停：FLIP_MS 內照前車停等；到期 lead-lost why=oncoming，同一輪對向判讀接手、帽不跳升
+    reset()
+    local g = 9
+    for _ = 1, 2 do round(0, { { id = 820, gap = g, vs = 0.4 } }) end
+    local t0, kept, okHold = now, true, true
+    while now - t0 <= (T.FOLLOW_FLIP_MS or 2000) - 250 do
+        g = g - 1.5 * 0.25
+        c, why, hold = round(0, { { id = 820, gap = g, vs = -1.5 } })
+        kept = kept and st.trfLeadGap ~= nil
+        okHold = okHold and c == 0 and hold
+    end
+    checkTrue(kept and okHold, "(ff-rev) FOLLOW_FLIP_MS 內：倒車的前車照前車停等")
+    lost0 = count("lead-lost", "oncoming")
+    g = g - 1.5 * 0.5
+    c, why, hold = round(0, { { id = 820, gap = g, vs = -1.5 } }, { dt = 500 })
+    checkTrue(st.trfLeadGap == nil and count("lead-lost", "oncoming") == lost0 + 1,
+        "(ff-rev) 超過 FOLLOW_FLIP_MS 仍在倒車：放掉前車（lead-lost why=oncoming）")
+    checkTrue(st.trfOnGap ~= nil and st.trfGuardGap ~= nil and c == 0 and hold and last("lead-guard") ~= nil,
+        string.format("(ff-rev) 交接同一輪由對向判讀接手、護欄在、仍停等（on %s、guard %s、帽 %s／%s）", tostring(st.trfOnGap),
+            tostring(st.trfGuardGap), tostring(c), tostring(why)))
+    -- (ff-fast) 反號速度 −8 m/s（> FOLLOW_FLIP_MPS）：不當前車、同一輪對向判讀，護欄讓帽不跳升
+    reset()
+    local c0
+    for _ = 1, 2 do c0 = round(V, { { id = 830, gap = 25, vs = 0.4 } }) end
+    lost0 = count("lead-lost", "oncoming")
+    c, why = round(V, { { id = 830, gap = 25, vs = -8 } })
+    checkTrue(st.trfLeadGap == nil and st.trfOnGap ~= nil and count("lead-lost", "oncoming") == lost0 + 1,
+        "(ff-fast) 真的迎面開來（−8 m/s）：放掉前車、同一輪對向判讀（" .. tostring(why) .. "）")
+    checkTrue(st.trfGuardGap ~= nil and c <= c0 + 1e-6,
+        string.format("(ff-fast) 護欄：帽不跳升（前 %s → 後 %s／%s）", tostring(c0), tostring(c), tostring(why)))
+    do
+        round(0, { { id = 830, gap = 24, vs = -6 } }, { dt = T.FOLLOW_FLIP_MS + 100 })
+        local gap = st.trfGuardGap
+        sen.vehStill[830], sen.vehPosGen[830] = true, sen.gen
+        round(14.4, {})
+        round(14.4, {})
+        checkTrue(gap and st.trfGuardGap and math.abs(st.trfGuardGap - gap + 2) < 0.01,
+            "(ff-guard) 長倒後短停兩輪，自車前進 2m 要從護欄扣掉")
+        round(0, {}, { dt = T.FOLLOW_FLIP_MS })
+        checkEq(st.trfGuardGap, nil, "(ff-guard) 靜止保持必須到期")
+        sen.vehStill[830], sen.vehPosGen[830] = nil, nil
+    end
+    -- (ff-fast7) 事故距離 7m、−6 m/s：護欄停等
+    reset()
+    for _ = 1, 2 do round(V, { { id = 831, gap = 7.12, vs = 0.4 } }) end
+    c, why, hold = round(V, { { id = 831, gap = 7.12, vs = -6 } }, { dt = 282 })
+    checkTrue(st.trfLeadGap == nil and c == 0 and hold, string.format("(ff-fast7) 7m 快速反號：護欄停等（帽 %s／%s）",
+        tostring(c), tostring(why)))
+    -- (ff-home) 對向判讀以常駐線判衝突：我方目前 lane 離常駐線 3m（例：讓位／錯車側移中），認得的那台壓著目前 lane
+    --   卻不壓常駐線＝對向判讀不接（事故 lead-lost 後 559ms 才有 traffic plan 的一種可能）。反號照跟／快速反號護欄都要擋住
+    local oldRes = st.residentBias
+    reset()
+    for _ = 1, 2 do round(V, { { id = 832, gap = 7.12, vs = 0.4 } }) end
+    st.residentBias = lane - 3
+    c, why, hold = round(V, { { id = 832, gap = 7.12, vs = -1.5 } }, { dt = 282 })
+    checkTrue(st.trfLeadGap ~= nil and c == 0 and hold, "(ff-home) 常駐線不衝突時反號：照前車停等")
+    st.residentBias = oldRes
+    reset()
+    for _ = 1, 2 do round(V, { { id = 833, gap = 7.12, vs = 0.4 } }) end
+    st.residentBias = lane - 3
+    c, why, hold = round(V, { { id = 833, gap = 7.12, vs = -6 } }, { dt = 282 })
+    checkTrue(st.trfOnGap == nil and st.trfGuardGap ~= nil and c == 0 and hold,
+        string.format("(ff-home) 常駐線不衝突、快速反號：對向判讀沒接，護欄停等（on %s、帽 %s／%s）", tostring(st.trfOnGap),
+            tostring(c), tostring(why)))
+    st.residentBias = oldRes
+    -- (ff-micro) 近零微負（−0.5 m/s，沒到對向門檻）：照舊是一般前車，車距不加反號預留
+    reset()
+    round(V, { { id = 834, gap = 12, vs = 0.4 } })
+    flip0 = count("lead-flip")
+    round(V, { { id = 834, gap = 12, vs = -0.5 } })
+    checkTrue(st.trfLeadGap ~= nil and math.abs(st.trfLeadGap - 12) < 0.01 and st.trfLeadV == 0 and count("lead-flip") == flip0,
+        "(ff-micro) 微負速度：一般前車、速度夾 0、車距照舊（gap " .. tostring(st.trfLeadGap) .. "）")
+    -- (ff-new) 首見速度未知當前車，下一輪 −1.5：沒認過速度＝不保留
+    reset()
+    round(V, { { id = 840, gap = 20, vs = nil } })
+    checkTrue(st.trfLeadGap ~= nil, "(ff-new) 首見速度未知：先當前車")
+    round(V, { { id = 840, gap = 19, vs = -1.5 } })
+    checkTrue(st.trfLeadGap == nil and st.trfOnGap ~= nil, "(ff-new) 沒認過速度就反號：不保留，交對向判讀")
+    -- (ff-57) 正常對向 57m（第一輪就有速度）：當輪讓車、不當前車
+    reset()
+    c, why = round(60, { { id = 850, gap = 57, vs = -10 } })
+    checkTrue(st.trfLeadGap == nil and st.trfOnYield and why == "traffic-yield" and c < 60,
+        string.format("(ff-57) 正常對向 57m：第一輪就讓車（帽 %s／%s）", tostring(c), tostring(why)))
+    -- (ff-past) 已並排（車頭越過它的車尾）後反號：不保留
+    reset()
+    for _ = 1, 2 do round(V, { { id = 860, gap = 1, vs = 0.4 } }) end
+    round(V, { { id = 860, gap = -2.5, vs = -1.5 } })
+    checkTrue(st.trfLeadGap == nil and st.trfGuardGap == nil and st.trfOnGap ~= nil,
+        "(ff-past) 已並排後反號：不保留、不護欄，照對向判讀")
+    -- (ff-cross) 橫切出線（淨距 2.2、橫向速度往外）時反號：不在帶內＝同舊制 why=oncoming、不外推保持
+    reset()
+    for _ = 1, 2 do round(V, { { id = 870, gap = 12, vs = 0.4 } }) end
+    lost0 = count("lead-lost", "oncoming")
+    round(V, { { id = 870, gap = 12, vs = -1.5, clear = 2.2, vl = 3 } })
+    checkTrue(st.trfLeadGap == nil and count("lead-lost", "oncoming") == lost0 + 1, "(ff-cross) 橫切出線的車反號：放掉、不保持")
+    -- (ff-side) 反號的前車橫向淨距 1.0：照跟（認得的前車用 FOLLOW_PASS_M）；2.2：放掉
+    reset()
+    for _ = 1, 2 do round(V, { { id = 880, gap = 12, vs = 0.4 } }) end
+    round(V, { { id = 880, gap = 12, vs = -1.5, clear = 1.0 } })
+    checkTrue(st.trfLeadGap ~= nil, "(ff-side) 反號、淨距 1.0：照跟")
+    round(V, { { id = 880, gap = 12, vs = -1.5, clear = 2.2 } })
+    checkEq(st.trfLeadGap, nil, "(ff-side) 反號、淨距 2.2：放掉")
+    -- (ff-gone) 前車停住離開 trf 快照（帶內沒別台車＝不保持、trfLeadId 清掉），倒車回來
+    reset()
+    for _ = 1, 2 do round(10, { { id = 890, gap = 8, vs = 0.4 } }) end
+    round(0, {}, { empty = true })
+    checkEq(st.trfLeadId, nil, "(ff-gone) 停住離開快照、帶內沒車：前車放掉")
+    c, why, hold = round(0, { { id = 890, gap = 7.5, vs = -1.5 } }, { dt = 500 })
+    checkTrue(st.trfLeadGap ~= nil and c == 0 and hold, "(ff-gone) FOLLOW_FLIP_MS 內倒車回來：仍認得、照前車停等")
+    reset()
+    for _ = 1, 2 do round(10, { { id = 891, gap = 8, vs = 0.4 } }) end
+    round(0, {}, { empty = true, dt = T.FOLLOW_FLIP_MS + 100 })
+    c, why, hold = round(0, { { id = 891, gap = 7.5, vs = -1.5 } })
+    checkTrue(st.trfLeadGap == nil and st.trfGuardGap ~= nil and c == 0 and hold,
+        "(ff-gone) 超過 FOLLOW_FLIP_MS 才回來：交對向判讀，護欄停等")
+    reset()
+    for _ = 1, 2 do round(10, { { id = 892, gap = 8, vs = 0.4 } }) end
+    round(0, {}, { empty = true, dt = T.FOLLOW_GUARD_MS + 100 })
+    round(0, { { id = 892, gap = 7.5, vs = -1.5 } })
+    checkTrue(st.trfLeadGap == nil and st.trfGuardGap == nil, "(ff-gone) 超過 FOLLOW_GUARD_MS：當新車，不護欄")
+
+    for _, vs in ipairs({ -1.6, -6 }) do
+        reset()
+        round(0, { { id = 893, gap = 9, vs = 1 } })
+        round(0, { { id = 893, gap = 7, vs = vs } })
+        st.followHold = true
+        sen.vehStill[893], sen.vehPosGen[893] = true, sen.gen
+        for _, dt in ipairs({ 2530, 3290, 500 }) do
+            c, why, hold = round(0, {}, { dt = dt })
+            checkTrue(c == 0 and hold, "(ff-stop) 已停等，前車倒退再停到 6.32 秒仍保持車距，vs=" .. vs)
+        end
+        round(0, {}, { dt = 680 })
+        checkTrue(st.trfLeadGap == nil and st.trfGuardGap == nil, "(ff-stop) 靜止不續期，7 秒內交回一般規劃")
+        sen.vehStill[893], sen.vehPosGen[893], st.followHold = nil, nil, false
+    end
+    do
+        st.followHold, st.trfLeadGap, st.trfOnGap = true, 4, nil
+        driveReset(dveh)
+        MDAD.Drive.hardBrake(st, dveh, now, "moving", 0.8, 1)
+        checkEq(drive.calls.forceBrake, 1, "(ff-lock) 跟車滑動照常鎖輪")
+        MDAD.Drive.hardBrake(st, dveh, now + 1100, "moving", 0, 1)
+        checkTrue(drive.calls.forceBrake == 1 and st.forceBrakeUntil <= now + 1100, "(ff-lock) 靜止後閂鎖自然到期")
+        st.trfOnGap = 6
+        MDAD.Drive.hardBrake(st, dveh, now + 1200, "moving", 0, 1)
+        checkEq(drive.calls.forceBrake, 2, "(ff-lock) 對向讓車停等仍鎖輪")
+        st.followHold, st.trfLeadGap, st.trfOnGap = false, nil, nil
+    end
+
+    -- 把同一台前車放回真掃描：速度帽是零也不能在煞停時先承諾下一段繞行。
+    reset()
+    rs, now = 0, nowMs - 250
+    dveh._speed = 7.8
+    local lead, cells = drive.putVehicleGeom(13.9, lane, 0, 1.8, 4.6, true)
+    round(0, { { id = lead:getId(), gap = 9.3, vs = 1.18 } })
+    drive.scanRound(true)
+    checkTrue(sen.hardN > 0 and not st.dodging and st.trfLeadV == 0 and st.followHold,
+        "(ff-plan) 同車短停仍是實體障礙，停等時不先切出去")
+    dveh._speed = 0
+    drive.scanRound(true)
+    checkTrue(not st.dodging and st.followHold, "(ff-plan) 同一輪廓仍在，維持停等")
+    nowMs = nowMs + T.FOLLOW_FLIP_MS
+    drive.scanRound(true)
+    checkTrue(st.dodging and not st.followHold, "(ff-plan) 前車長停，點雲不變也重新規劃繞行")
+    drive.clearVehicleGeom(cells)
+    drive.scanRound(true)
+    checkTrue(st.dodging, "(ff-plan) 已承諾後前車離開，不能提前取消繞行")
+    MDADDiagnostics.event = oldEvent
+    MDAD.Drive.stop(0, nil)
+    MDAD.Drive.setGear(0, oldGear)
+    MinidoracatMiniMapAPI.navApiVersion = oldApi
+    drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
+    drive.world, drive.vehGeo, SandboxVars, dveh, getSpecificPlayer, clientFlag =
+        oldWorld, oldGeo, oldSandbox, oldVeh, oldGet, oldClient
+end
+drive.scenarioFollowFlip()
 
 -- 路外起步的越野接線（2026-09-27 E2E startpush-sp loc=c25＝正式服原位置）：路網在車前才開始（死路端點），
 -- 車停在路外、車頭垂直朝路，路線起點 2.5m 處硬物擋住中線。舊制剖面從路線起點 s=0 起算、車在起點之前
@@ -26216,6 +26958,14 @@ function drive.scenarioTowRehitch()
         frames(T.REHITCH_FOUND_MS + 1100)
     end
 
+    do
+        local waiting = arm("rh-retarget", nil, nil, { retargetUntil = nowMs + 15000, nextRouteMs = nowMs + 3000 })
+        checkTrue(Dr.isActive(0) and waiting.mode == "rehitch" and count("rh-arm") == 1,
+            "(rh-retarget) 換站算路中掛車從客戶端消失，照常嘗試掛回")
+        stopIt()
+        checkTrue(waiting.rehitch and waiting.rehitch.phase == "wait" and count("rh-stop") == 1,
+            "(rh-retarget) 等路線時也必須能煞停並等掛車回來")
+    end
     local st = arm("rh")
     local rh = st.rehitch
     checkTrue(Dr.isActive(0) and st.mode == "rehitch" and Dr.hudState(0) == "rehitch" and st.tow == nil and rh ~= nil
@@ -26306,7 +27056,9 @@ function drive.scenarioTowRehitch()
     tick()
     checkTrue(drive.calls.forceBrake == 1, "(rh-done) settle 中還在動：鎖輪煞住")
     dveh._speed, dveh._stopped = 0, true
+    st.towJAt, st.towJDelta, st.towJSpan = nowMs, 0.72, 102
     frames(T.REHITCH_SETTLE_MS)
+    checkTrue(not st.towJAt and not st.towJDelta and not st.towJSpan, "(rh-done) 掛回後不沿用上次脫鉤的跳幅")
     checkTrue(Dr.isActive(0) and st.rehitch == nil and st.tow and st.tow.trailer == back and st.sensor.selfTrailer == back
         and (st.mode == "follow" or st.mode == "build") and count("rh-done") == 1,
         "(rh-done) 沒再斷：換新幾何、感測排除新掛車、回跟線（mode " .. tostring(st.mode) .. "）")
@@ -26394,6 +27146,9 @@ function drive.scenarioTowRehitch()
     clientFlag = true
     arm("rh-alive", nil, old) -- 掛車還在世界：真的斷鉤
     handover("rh-alive", LOST)
+    arm("rh-present", nil, back, { retargetUntil = nowMs + 15000, nextRouteMs = nowMs + 3000 })
+    handover("rh-present", LOST)
+    checkTrue(hasHalo(LOST, "bad"), "(rh-present) 換站時真斷鉤也提示掛車脫離")
     arm("rh-max", nil, nil, { rehitchN = T.REHITCH_MAX })
     handover("rh-max", SYNC)
     Dr.relookFlush(0, nowMs)
@@ -29450,7 +30205,7 @@ function drive.scenarioTelem1026()
     MDADTrailer.lostState = function() return "nil", alive, "nil", 0.2, 0, 1 end
     MDADTrailer.lostWhere = function() return nil end
     MDADTrailer.jumpAt = function() return 0.9, 3200 end
-    local s = { diag = true, tow = { id = 7 }, towPhi = 0.1 }
+    local s = { diag = true, tow = { id = 7 }, towPhi = 0.1, towJAt = nowMs - 25, towJDelta = 0.31, towJSpan = 100 }
     evs = {}
     Dr.towLostNote(s, 0, {})
     local la = last("tow", "lost") or {}
@@ -29460,6 +30215,8 @@ function drive.scenarioTelem1026()
     MDADTrailer.lostState, MDADTrailer.lostWhere, MDADTrailer.jumpAt = oldLS, oldLW, oldJA
     checkTrue(la.tj == 0.9 and la.tps == 3200 and lb.alive == false and lb.tj == nil and lb.tps == nil,
         "(tl-T10) alive=true 帶 tj／tps，alive=false 不帶")
+    checkTrue(la.jhd == 0.31 and la.jms == 100 and lb.jhd == nil and lb.jms == nil,
+        "(tl-edge) 只有實體還在才帶最近一次掛點突變幅度、測量間隔")
     checkEq(Dr.debugTune().REHITCH_WAIT_MS, 7000, "(H2) REHITCH_WAIT_MS＝7 秒")
     MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
     Dr.stop(0, nil)
@@ -29774,6 +30531,26 @@ function drive.scenario0929j()
 
     -- (shy) 靠右留路邊距
     local prof = { ready = true, n = 2, s = { 0, 200 }, x = { 0, 200 }, y = { 0, 0 }, segH = { 0 } }
+    do
+        local sen = { ready = true, slowX = 40, slowY = 3.5, hardN = 0 }
+        local q = { sensor = sen, profile = prof, vehicleProfile = { halfW = 0.8, halfL = 2.2 },
+            fstate = { idx = 1 }, lastSNow = 0, laneRatio = 1.1, sandBias = 2.75, roadBias = 0 }
+        prof.segWidth = { 10 }
+        local function lane() return MDAD.Drive.keepRightTarget(q) end
+        checkNear(lane(), 1.8, 1e-6, "(slow) 右側孤立極慢格只把常駐線往內收，保有碰撞半徑及留邊")
+        q.dodging = true
+        checkNear(lane(), 2.75, 1e-6, "(slow-dodge) 承諾中的路線不收")
+        q.dodging, sen.trfN = nil, 1
+        checkNear(lane(), 2.75, 1e-6, "(slow-traffic) 來車優先")
+        sen.trfN, sen.slowY = 0, 1.5
+        checkNear(lane(), 2.75, 1e-6, "(slow-center) 空間不足不搶對向")
+        sen.slowY, sen.hardN, sen.hardX, sen.hardY, sen.hardS = 3.5, 1, { 35 }, { 0.7 }, { 35 }
+        sen.hardB, sen.hardR = { 0.5 }, { 0.7 }
+        checkNear(lane(), 2.75, 1e-6, "(slow-inner) 內收側有硬物不收")
+        sen.hardN, sen.slowX = 0, -5
+        checkNear(lane(), 2.75, 1e-6, "(slow-behind) 車後不收")
+        prof.segWidth = nil
+    end
     local shySen = { ready = true, hardN = 1, hardS = { 20 }, hardX = { 20.5 }, hardY = { 5.0 },
         hardR = { 0.7 }, hardB = { 0.5 } }
     local shy = { sensor = shySen, profile = prof, vehicleProfile = { halfW = 1.24, halfL = 3.56 },
@@ -32539,7 +33316,15 @@ function drive.scenarioTowBody()
     checkTrue(s.lagHitX == 1000 + HS and arm ~= nil and arm.kind == "trailer" and math.abs((arm.toff or 0) - SG * off) < 1e-6,
         "(tb-arc) 弧中段內側硬點：掛車內輪差 " .. string.format("%.2f", off) .. " 才碰到 → arm kind=trailer、toff（hit="
         .. tostring(s.lagHitX) .. " kind=" .. tostring(arm and arm.kind) .. " toff=" .. tostring(arm and arm.toff) .. "）")
-    at(s, HS - 1)
+    -- 彎內硬點的車頭投影僅 2 m，沿當輪路線仍在前方，下一輪不再預測重疊。
+    local cx, cy = s.lagHitX - 2, s.lagHitY - 9
+    sen.hardLc[1] = SG * (hwT + r + off + 0.05)
+    Dr.lagGuardScan(s, 0, 40, cx, cy, 0)
+    local cap = Dr.lagGuardCap(s, 40, cx, cy)
+    checkTrue(s.lagHitKind == "trailer" and not s.lagHitSide and cap > MIN and cap < 40,
+        "(tb-ahead) 維持掛車守門與接近減速，不提前切到車身旁爬行")
+    s.lastSNow = HS - 1
+    Dr.lagGuardScan(s, 0, 40, cx, cy, 0)
     checkTrue(s.lagHitSide == true and Dr.lagGuardCap(s, 40, 0, 0) == MIN,
         "(tb-arc) 到硬點旁：帽＝MIN_EXEC（side=" .. tostring(s.lagHitSide) .. "）")
     -- (tb-pad)
@@ -34125,7 +34910,6 @@ end
 MinidoracatMiniMapAPI.getNavTarget = function() return nil end
 checkEq(MDAD.Drive.hudStartReason(0), "UI_MinidoracatAutoDrive_RouteNotReady", "(t6-not-stopped) 單站沒目的地＋未停穩先報路線")
 M.stops, MinidoracatMiniMapAPI.getNavTarget = savedStops, savedGetTarget
-checkEq(MDAD.Drive.REV, "1215b", "(rev) Drive.REV bumped to 1215b")
 ready(true)
 setTrip("draft")
 checkNil(MDAD.Drive.hudStartReason(0), "(t6) draft 有 pending：可開始行程")
@@ -41287,8 +42071,1057 @@ function drive.scenarioLoopWatchdog()
 end
 drive.scenarioLoopWatchdog()
 
+-- (fd) 1214 KY-79 反向 E2E（ad14-kabeetle1p／kaford1p）：右轉 152.8° fallback 折點，車在內側 +1.67，出彎臂折點後 26m
+--   右側一棵樹。從車位起建的候選線全在折點摺疊（sweeps 0、hitPhase 3），舊制直接判堵、世界距接近包絡在折點前 28m 停車；
+--   過了折點（rs 146）同一棵樹承諾得到。違規證明：replan 拿掉 Drive.foldDefer 分支＝(fd) 折點前 rs 100／114 紅（判堵）；
+--   拿掉 room 檢查＝(fd-near) 紅；拿掉 wideArmed 排除＝(fd-wide) 紅；拿掉停住逾時＝(fd-stall) 紅。
+function drive.scenarioFoldDefer()
+    scenario("1214 髮夾彎前候選線摺疊：延後到折點後規劃（fold），真牆、貼彎近物、寬帶武裝與停住照判堵")
+    local oldSandbox, oldVeh, oldGet = SandboxVars, dveh, getSpecificPlayer
+    local oldApiTable = MinidoracatMiniMapAPI
+    local oldRoute, oldTx, oldTy, oldState = drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state
+    local wasMs = drive.frameMs(20)
+    MDAD.Drive.stop(0, nil)
+    getSpecificPlayer = function(n) if n == 0 then return dp end end
+    installNavApi(5)
+    dveh = newVehicle({ battery = newItem("Base.CarBattery", { uses = 0.8 }),
+        engineRunning = true, mass = 1600, speed = 0, maxSpeed = 100,
+        bodyW = 1.6, bodyL = 4.2, comX = 0, comZ = 0, profileFull = true,
+        enginePower = 3000, brakingForce = 100, wheelFriction = 1.5, tireFriction = 1.5 })
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false,
+        AutoDriveMaxSpeed = 60, RightLaneBias = 1 })
+    local oldEvent, oldSample, oldShould = MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.shouldSample
+    local events = {}
+    MDADDiagnostics.event = function(_, name, a) events[#events + 1] = { name = name, a = a } end
+    MDADDiagnostics.shouldSample = function() return false end
+    MDADDiagnostics.sample = function() return true end
+    local ca, sa = math.cos(152.8 * math.pi / 180), math.sin(152.8 * math.pi / 180)
+    local kx, ky = 142, 0
+    local function outPt(u, l) -- 出彎臂上距折點 u、右側 l 的世界點
+        return kx + ca * u - sa * l, ky + sa * u + ca * l
+    end
+    drive.fillWorld(-10, 150, -12, 80)
+    drive.putRoad(-10, 146, -4, 4)
+    for u = 0, 150 do
+        for l = -4, 4 do
+            local px, py = outPt(u, l)
+            drive.putRoad(math.floor(px), math.floor(px), math.floor(py), math.floor(py))
+        end
+    end
+    local tx, ty = outPt(26, 1.5)
+    drive.putSolid(math.floor(tx), math.floor(ty), "fold_tree")
+    local ex, ey = outPt(150, 0)
+    dveh._x, dveh._y, dveh._speed, dveh._steering, dveh._stopped = 0, 1.5, 0, 0, true
+    dveh._engine, dveh._driver = true, dp
+    dp._vehicle, dp._dead, dp._local = dveh, false, true
+    setHeading(dveh, 0)
+    drive.nav.route = { pts = { 0, 0, kx, ky, ex, ey }, segSurface = { "paved", "paved" }, segWidth = { 8, 8 },
+        len = 292, cost = 292, avoidPenalty = 0 }
+    drive.nav.tx, drive.nav.ty, drive.nav.state = ex, ey, "ok"
+    local hd = math.atan2(sa, ca)
+    local st
+    local function restart()
+        MDAD.Drive.stop(0, nil)
+        dveh._x, dveh._y, dveh._speed, dveh._stopped = 0, 1.5, 0, true
+        setHeading(dveh, 0)
+        checkTrue(MDAD.Drive.start(dp), "(fd) 啟動")
+        for _ = 1, 6 do driveTick(dp, dveh) end
+        st = MDAD.Drive.debugSession(0)
+        st.diag = true
+    end
+    local function at(rs0, kmh, rounds) -- rs0 ≤ 142：進彎臂；> 142：出彎臂（皆在右側 +1.67）
+        if rs0 <= kx then
+            dveh._x, dveh._y = rs0, 1.67
+            setHeading(dveh, 0)
+        else
+            dveh._x, dveh._y = outPt(rs0 - kx, 1.67)
+            setHeading(dveh, hd)
+        end
+        dveh._speed = kmh
+        events = {}
+        st.planSig = -1
+        for _ = 1, rounds or 3 do drive.scanRound(true) end
+    end
+    local function ev(phase, why)
+        for i = #events, 1, -1 do
+            local e = events[i]
+            if e.name == "dodge" and e.a and e.a.phase == phase and e.a.why == why then return e.a end
+        end
+        return nil
+    end
+    restart()
+    local prof = st.profile
+    checkTrue(prof.segKind[1] == MDADDynamics.SEG_FALLBACK and math.abs(prof.s[2] - 142) < 0.01,
+        "(fd) 前提：s=142 是 fallback 折點（同 E2E filletFallbackN=1）")
+    -- 有效線在折點前結束、靜態路牌在回程臂；原圓盤距離會把長車停在 offC 前。
+    do
+        local step = MDADFollower.OV_STEP
+        local fs = { offD = 139, ovS0 = 120, ovEndS = 139, ovX = {}, ovY = {} }
+        fs.ovN = math.ceil((fs.ovEndS - fs.ovS0) / step) + 1
+        for i = 1, fs.ovN do
+            fs.ovX[i], fs.ovY[i] = math.min(139, 120 + (i - 1) * step), 1.25
+        end
+        local snap = { hardX = { 123 }, hardY = { 5.5 }, hardR = { 0.7 }, hardV = { false },
+            hardS = { 161 }, hardOverflow = false }
+        local session = { sensor = snap, profile = prof, fstate = fs, lastSNow = 124, bodyReach = 4.39,
+            vehicleProfile = { halfL = 3.49, halfW = 0.9, centerOfMassZ = 0, centerOfMassX = 0, geometryValid = true }, needHalf = 1.1, lastLatDev = 0.04 }
+        local function stopRoom()
+            MDAD.Drive.trackNextStop(session, 1, 124, 1.29, 1, 0)
+            local dx, dy = session.dodgeNextX - 124, session.dodgeNextY - 1.29
+            return math.sqrt(dx * dx + dy * dy) - session.bodyReach - session.dodgeNextR
+        end
+        checkTrue(stopRoom() > 8 and stopRoom() < 11, "(fd-stop) 已掃掠的入臂還能走，但必須能停在線尾之前")
+        MDAD.Drive.trackNextStop(session, 1, 124, 1.29, 0, 1)
+        checkNear(session.dodgeNextX, 123, 1e-6, "(fd-stop-yaw) 車頭朝向硬點，保留原停點")
+        snap.hardV[1] = true
+        checkTrue(stopRoom() < 0, "(fd-stop-car) 鄰車照原防護圈立即停")
+        snap.hardV[1], snap.hardY[1] = false, 2.4
+        checkTrue(stopRoom() < 0, "(fd-stop-near) 硬點伸入車身帶仍停")
+        snap.hardY[1] = 5.5
+        local mid = math.floor(fs.ovN / 2)
+        fs.ovY[mid] = 5
+        checkTrue(stopRoom() < 0, "(fd-stop-curve) 端點都在外面，但中段有侵入不能通過")
+        fs.ovY[mid] = 2.8
+        checkTrue(stopRoom() < 0, "(fd-stop-nose) 車心線未撞但折線斜車頭會掃到，不可放行")
+        fs.ovY[mid], snap.hardS[1] = 1.25, 141
+        checkTrue(stopRoom() < 0, "(fd-stop-here) 同臂硬點照舊")
+        snap.hardS[1], session.tow = 161, {}
+        checkTrue(stopRoom() < 0, "(fd-stop-tow) 拖車不得套用車頭淨空")
+    end
+    -- 152.8° 外側臂：跨臂前視弦約 115°，實際出臂超過 135°。僅放行距容不下的車需要改看切線。
+    do
+        local prevR = prof.rMin
+        local function rotating(radius, allowed, x, heading)
+            prof.rMin = radius
+            local state = MDADFollower.newState()
+            state.foldTangent = allowed
+            MDADFollower.setLaneBias(state, -1.1)
+            MDADFollower.control(prof, state, x, -1.1, heading, 12, 0.02)
+            return state.rotating == true
+        end
+        checkTrue(rotating(4.78, true, 138.6, 0), "(fd-yaw) 長車放行以出臂方向進入調頭")
+        checkFalse(rotating(4.78, false, 138.6, 0), "(fd-yaw-tow) 拖車照原路徑")
+        checkFalse(rotating(4.78, true, 137, 0), "(fd-yaw-wait) 尚未放行不能提前旋轉")
+        checkFalse(rotating(3.03, true, 139, 0), "(fd-yaw-short) 一般車保留原本的前視")
+        checkFalse(rotating(4.78, true, 138.6, 0.5), "(fd-yaw-angle) 出臂航差低於 135° 不強制調頭")
+        -- 12 km/h、0.9 rad/s：放行點截短的急彎和調頭後未對正的出口都仍需轉向餘裕。
+        local outH = prof.segH[2]
+        local function atExit(angle)
+            prof.segH[2] = angle * math.pi / 180
+            local fs = MDADFollower.newState()
+            MDADFollower.control(prof, fs, 139, 0, 0, 12, 0.02)
+            checkTrue(fs.kinkExitS ~= nil and fs.kinkTurnR == nil, "(fd-esc) 已放行且無指定半徑")
+            local sess = { fstate = fs, vehicleProfile = prof, safeLat = 7, yawRate = 0.9, escT = 1000 }
+            return MDAD.Drive.yawGovern(sess, 1, 0, 12, 1000, 12)
+        end
+        checkNear(atExit(120), 1, 1e-6, "(fd-esc-120) 一般急彎保留轉向餘裕")
+        checkNear(atExit(152.8), 1, 1e-6, "(fd-esc-fold) 反折調頭後仍須轉向，不拿 rMin 當實際弧半徑")
+        prof.segH[2] = outH
+        prof.rMin = prevR
+    end
+    for _, rs0 in ipairs({ 100, 114 }) do
+        at(rs0, 40)
+        local e = ev("defer", "fold")
+        checkTrue(st.blocked ~= true and st.planMode ~= "blocked",
+            "(fd) 折點前 rs " .. rs0 .. "：候選線只因摺疊建不出，不判堵（舊制 blocked why=plan sweeps 0）")
+        checkTrue(e ~= nil and math.abs((e.foldS or 0) - 142) < 0.01 and (e.avail or 0) >= (e.want or 1e9),
+            "(fd) 折點前 rs " .. rs0 .. "：延後 why=fold、帶折點 142 與出折點空間 ≥ 進入＋煞停（avail="
+            .. tostring(e and e.avail) .. " want=" .. tostring(e and e.want) .. "）")
+        checkTrue(st.dodgeDeferCap >= 40,
+            "(fd) 折點前 rs " .. rs0 .. "：延後帽仍按群起點 b 煞停、但 40 km/h 不被壓（cap=" .. tostring(st.dodgeDeferCap) .. "）")
+    end
+    -- 停住：延後中車不前進超過 FOLD_DEFER_STALL_MS＝這個折點不再延後，照判堵階梯
+    at(114, 0, 14)
+    checkTrue(st.blocked == true and ev("reject", "fold-stall") ~= nil,
+        "(fd-stall) 延後中停在 rs 114 逾 3 秒：記 fold-stall、照判堵")
+    at(114, 0, 2)
+    checkTrue(st.blocked == true and ev("defer", "fold") == nil, "(fd-stall) 逾時後同一折點不再延後")
+    -- 過了折點：正常候選鏈＋世界掃掠承諾
+    restart()
+    at(146, 15)
+    checkTrue(st.dodging == true, "(fd) 過折點 rs 146：同一棵樹正常承諾繞行")
+    -- 寬帶武裝中不延後（obstacles.md：延後的接近帽讓車往群前爬、清掉判堵就不掃寬帶）
+    restart()
+    at(100, 40)
+    st.blocked, st.wideArmed = true, true
+    at(114, 0, 1)
+    checkTrue(st.blocked == true and ev("defer", "fold") == nil and ev("reject", "fold-mode") ~= nil,
+        "(fd-wide) 寬帶武裝中不延後（fold-mode）、照判堵")
+    -- 貼彎近物：同一輪 fold 狀態下群起點 b 落在出折點後 5m（不夠進入＋煞停）＝不延後、記 fold-room；b 165.5 照延後。
+    -- 實景擺不出來：髮夾兩臂在折點附近只隔幾公尺，近折點的物件被感知記到進彎臂路旁（規劃判淨空，證明線停車）。
+    restart()
+    at(114, 40)
+    local homeL = MDAD.Drive.dodgeHomeL(st)
+    events = {}
+    -- replan 之後的 lag／守護掃掠也會累加 sfP*：照 replan 開頭（同輪候選鏈零命中、剛延後過）的狀態直測
+    st.sfP1, st.sfP2, st.sfP3, st.sfP4 = 0, 0, 0, 0
+    local okNear = MDAD.Drive.foldDefer(st, 0, 140, 150, 154, 180, 3.75, homeL, false)
+    local rj = ev("reject", "fold-room")
+    checkTrue(okNear == false and rj ~= nil and rj.avail < rj.want,
+        "(fd-near) 貼彎近物：出折點到群 " .. tostring(rj and rj.avail) .. "m < 進入＋煞停 " .. tostring(rj and rj.want)
+        .. "m＝不延後（fold-room）")
+    checkTrue(MDAD.Drive.foldDefer(st, 0, 147, 165.5, 169.5, 200, 3.75, homeL, false) == true,
+        "(fd-near) 對照：群起點 165.5 照延後")
+    -- 旋轉前就綁定出臂上的繞行線，旋轉後車位已不同，不能沿用入臂算的前段。
+    local prevR = st.profile.rMin
+    st.profile.rMin, st.foldRejectN = 4.78, 0
+    checkTrue(MDAD.Drive.foldDefer(st, 0, 155, 172, 176, 201, -2, homeL, true),
+        "(fd-pre) 起點在反折後、車尚未進彎：尚未接手的繞行線延後重算")
+    st.sfP1, st.kinRejectN = 1, 1
+    checkTrue(MDAD.Drive.foldDefer(st, 0, 155, 172, 176, 201, -2, homeL, true),
+        "(fd-pre-retry) 前一條線掃到障礙，不否決已驗過的次選線過彎後重算")
+    st.foldRejectN = 1
+    checkFalse(MDAD.Drive.foldDefer(st, 0, 155, 172, 176, 201, -2, homeL, false),
+        "(fd-veto) 沒有任何可用線時，真碰撞仍不得延後")
+    st.sfP1, st.kinRejectN, st.foldRejectN = 0, 0, 0
+    checkFalse(MDAD.Drive.foldDefer(st, 0, 141, 172, 176, 201, -2, homeL, true),
+        "(fd-pre-now) 入彎前就要橫移，不留到折點後才開始")
+    st.profile.rMin = 3.03
+    checkFalse(MDAD.Drive.foldDefer(st, 0, 155, 172, 176, 201, -2, homeL, true),
+        "(fd-pre-small) 半徑未截短，不延後已可承諾的線")
+    st.profile.rMin = prevR
+    drive.clearCell(math.floor(tx), math.floor(ty))
+    -- 真牆：出彎臂折點後 26m 整排硬物（含路肩）。折點前一條線都建不出＝看不出是牆：延後也只到群起點 b 為止
+    -- （接近帽按 b 煞停、證明線照停）；過了折點由世界掃掠裁決＝判堵停下
+    for u2 = 0, 4 do
+        for l2 = -14, 14 do
+            local wx, wy = outPt(25 + u2 * 0.5, l2 * 0.5)
+            drive.putSolid(math.floor(wx), math.floor(wy), "fold_wall")
+        end
+    end
+    restart()
+    at(114, 40)
+    local wd = ev("defer", "fold")
+    checkTrue(st.blocked == true or (wd ~= nil and st.dodgeDeferS == wd.b and wd.b < 142 + 26
+        and st.dodgeDeferCap <= MDADDynamics.approachCapKmh(wd.b - st.lastSNow - st.vehicleProfile.halfL, 0, 0.5,
+            st.safeBrake) + 1e-6),
+        "(fd-wall) 真牆：折點前若延後，接近帽仍按牆前群起點 b 煞停（b=" .. tostring(wd and wd.b) .. "）")
+    at(146, 15)
+    checkTrue(st.blocked == true and st.dodging ~= true, "(fd-wall) 真牆：過折點照判堵停下")
+    MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.shouldSample = oldEvent, oldSample, oldShould
+    MDAD.Drive.stop(0, nil)
+    drive.frameMs(wasMs)
+    MinidoracatMiniMapAPI = oldApiTable
+    drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
+    SandboxVars, dveh, getSpecificPlayer = oldSandbox, oldVeh, oldGet
+    drive.fillWorld(-2, 70, -7, 7)
+end
+drive.scenarioFoldDefer()
+
+-- =====================================================================
+-- GH#9：中門未畫路 v15 兩扇開門（三格淨空帶）精準駛入、安全拒絕與診斷
+-- =====================================================================
+function drive.scenarioDrivewayGate()
+    scenario("GH#9 driveway 中門三格淨空精準直行帶、安全拒絕、門翻轉與東口回歸")
+    local Dr = MDAD.Drive
+    Dr.stop(0, nil)
+    local oldApi = MinidoracatMiniMapAPI
+    local oldVeh, oldPlayerVeh = dveh, dp._vehicle
+    local oldEvent, oldSample, oldShould = MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.shouldSample
+    local oldSand = SandboxVars
+    local oldIsClient = isClient
+    local oldSafeAllow = SafeHouse.isSafehouseAllowTrepass
+
+    local events, tokSeq = {}, 0
+    MDADDiagnostics.sample = function() return true end
+    MDADDiagnostics.shouldSample = function() return true end
+    MDADDiagnostics.event = function(_, name, a) events[#events + 1] = { name = name, a = a } end
+
+    local function lastLegEvent(phase)
+        for i = #events, 1, -1 do
+            if events[i].name == "leg" and events[i].a and events[i].a.phase == phase then
+                return events[i].a
+            end
+        end
+        return nil
+    end
+
+    local function putWallTile(x, y, name, flagName)
+        local flag = IsoFlagType[flagName or "collideW"]
+        local props = { has = function(_, k) return k == flag end, get = function() return nil end }
+        local sprite = {
+            shouldHaveCollision = function() return true end,
+            getProperties = function() return props end,
+        }
+        local sq = drive.world[x * 100000 + y] or drive.mkSquare(x, y)
+        sq._objs[#sq._objs + 1] = {
+            getSpriteName = function() return name or "walls_exterior_house_01_16" end,
+            getSprite = function() return sprite end,
+            getProperties = function() return props end,
+            getType = function() return nil end,
+        }
+    end
+
+    local function putOpenDoorLeaf(x, y, north, open, name)
+        local door = north and "doorN" or "doorW"
+        local dw = north and "DoorWallN" or "DoorWallW"
+        local props = { has = function(_, k) return k == door end, get = function() return nil end }
+        local sprite = {
+            shouldHaveCollision = function() return false end,
+            getProperties = function() return props end,
+        }
+        local sq = drive.world[x * 100000 + y] or drive.mkSquare(x, y)
+        sq._flags[door] = true
+        sq._flags[dw] = true
+        sq._flags.open = open == true or nil
+        sq._objs[#sq._objs + 1] = {
+            _class = "IsoDoor",
+            getSpriteName = function() return name or (open and "fixtures_doors_fences_01_39" or "fixtures_doors_fences_01_34") end,
+            getSprite = function() return sprite end,
+            getProperties = function() return props end,
+            getType = function() return nil end,
+        }
+    end
+
+    -- 建 Riverside Motel 中門真實幾何（ev3）：
+    -- 主路 y=5278..5287 (10 格柏油)，中門通道 x=6219..6222 y=5252..5277 (4 格柏油)，
+    -- 兩側為自然草地；(6219,5274) 帶開門葉片＋西磚柱東立面牆（硬格），(6222,5274..5275) 帶開門葉片；
+    -- 真正淨空柏油為 6220..6222（精確 3.00m 寬，中心 x=6221.5）。
+    local function buildMidGateWorld(opts)
+        opts = opts or {}
+        drive.fillWorld(6195, 6250, 5248, 5294)
+        for _, sq in pairs(drive.world) do
+            sq._floor = drive.floorObj("blends_natural_01_21", false)
+            sq.isOutside = function() return true end
+            sq.getRoom = function() return nil end
+        end
+        drive.putRoad(6195, 6250, 5278, 5287)
+        if opts.southGrass then
+            for x = 6195, 6250 do
+                drive.world[x * 100000 + 5288]._floor = drive.floorObj("blends_natural_01_39", false)
+            end
+        end
+        if opts.eastGate then
+            drive.putRoad(6219, 6222, 5252, 5277)
+        else
+            drive.putRoad(6219, 6222, 5252, 5277)
+            if not opts.noWall then
+                local wallX = opts.eastPost and 6222 or 6219
+                local otherX = opts.eastPost and 6219 or 6222
+                putOpenDoorLeaf(wallX, 5274, false, true, "fixtures_doors_fences_01_39")
+                putWallTile(wallX, 5274, "walls_exterior_house_01_16", "collideW")
+                putOpenDoorLeaf(wallX, 5275, false, true, "fixtures_doors_fences_01_38")
+                putOpenDoorLeaf(otherX, 5274, false, true, "fixtures_doors_fences_01_47")
+                putOpenDoorLeaf(otherX, 5275, false, true, "fixtures_doors_fences_01_46")
+            end
+        end
+    end
+
+    local function runCase(cfg)
+        Dr.stop(0, nil)
+        events = {}
+        local veh = newVehicle({
+            battery = newItem("Base.CarBattery", { uses = 0.8 }),
+            navItem = newItem(GPS_T, { uses = 0.9, useDelta = 0.006 }),
+            autoItem = newItem(AUTO_T),
+            engineRunning = true, profileFull = true, mass = 1200, speed = 0,
+            bodyW = cfg.bodyW or 1.62, bodyL = cfg.bodyL or 4.74,
+            x = cfg.startX, y = cfg.startY, stopped = true,
+            scriptName = cfg.scriptName or "Base.CarNormal",
+        })
+        veh._driver = dp
+        dp._vehicle, dp._dead, dp._local = veh, false, true
+        setHeading(veh, cfg.heading or 0)
+
+        tokSeq = tokSeq + 1
+        local state = {
+            token = "dg#" .. tokSeq, claimed = false, phase = "navigating", status = "pending",
+            tx = cfg.tx, ty = cfg.ty, ex = cfg.ex, ey = cfg.ey,
+            proofCalls = 0, lastPad = nil,
+            route = {
+                pts = cfg.routePts,
+                len = cfg.routeLen or 21, cost = cfg.routeLen or 21, snapDist = 0,
+                segSurface = { "paved" }, segWidth = { 10 },
+            },
+        }
+        local api = {
+            navApiVersion = cfg.navVersion or 15,
+            registerNavGate = function() return true end,
+            getNavTarget = function() return state.tx, state.ty end,
+            requestRoute = function() return state.route, "ok" end,
+            getNavItinerary = function()
+                return { revision = 1, phase = state.phase, claimed = state.claimed, count = 1,
+                    stops = { { id = 1, x = state.tx, y = state.ty, status = state.status } } }
+            end,
+            getNavLeg = function()
+                if state.phase ~= "navigating" then return nil, nil, nil, nil, state.phase, 1 end
+                return state.token, 1, state.tx, state.ty, state.phase, 1
+            end,
+            startNavItinerary = function() return state.token, "ok" end,
+            claimNavLeg = function(_, _, expected)
+                if expected ~= state.token then return nil, "stale" end
+                state.claimed = true
+                return state.token, "ok"
+            end,
+            releaseNavLeg = function(_, _, tok, why)
+                if tok == state.token then
+                    state.claimed = false
+                    state.phase = (why == "handback") and "paused" or "navigating"
+                end
+                return true, "released"
+            end,
+            reportNavArrival = function(_, _, tok)
+                if tok ~= state.token then return false, "stale" end
+                local dx, dy = veh._x - state.tx, veh._y - state.ty
+                local near = dx * dx + dy * dy <= 25
+                state.claimed = false
+                if near then
+                    state.status = "arrived"
+                    state.phase = "completed"
+                    return true, "arrived"
+                end
+                state.phase = "approach"
+                return true, "road_end"
+            end,
+            isNavLegReached = function()
+                local dx, dy = veh._x - state.tx, veh._y - state.ty
+                return dx * dx + dy * dy <= 25
+            end,
+            canApproachNavLeg = cfg.canApproach or function(_, ex, ey, tx, ty, pad, proof)
+                state.proofCalls = state.proofCalls + 1
+                state.lastPad = pad
+                if pad <= 8 then return true, proof or { ex = ex, ey = ey, tx = tx, ty = ty, pad = pad } end
+                return false
+            end,
+        }
+        MinidoracatMiniMapAPI = api
+
+        local function pump(dtMs)
+            nowMs = nowMs + (dtMs or 260)
+            driveTick(dp, veh)
+        end
+
+        checkTrue(Dr.start(dp), cfg.tag .. " 啟動自駕")
+        for _ = 1, 3 do pump(50) end
+        local s = Dr.debugSession(0)
+        if s then s.diag = true end
+        -- 模擬停在道路終錨前的實機停車點（進入 arrive 後觸發 tryDriveway）
+        veh._x, veh._y, veh._speed, veh._stopped = cfg.stopX, cfg.stopY, 0, true
+        setHeading(veh, cfg.heading or 0)
+        pump(260)
+        pump(260)
+        return s, veh, state, api, pump
+    end
+
+    -- 1. (midgate-ev3) 精確重建 ev3 Riverside Motel 中門：CarNormal (1.62x4.74) 在 (6217.26, 5285.48) 朝東
+    buildMidGateWorld({ southGrass = true })
+    do
+        local s, veh, st, _, pump = runCase({
+            tag = "(midgate-ev3)",
+            bodyW = 1.62, bodyL = 4.74, scriptName = "Base.CarNormal",
+            routePts = { 6200, 5283, 6221, 5283 }, routeLen = 21,
+            ex = 6221, ey = 5283, tx = 6221, ty = 5256.5,
+            startX = 6208, startY = 5285.48, stopX = 6217.26, stopY = 5285.48, heading = 0,
+        })
+        checkTrue(s ~= nil and s.driveway ~= nil and s.driveway.alignAt ~= nil,
+            "(midgate-ev3) 中門開門三格淨空應進對正段 align（非停主路差 29.2m）")
+        local evA = lastLegEvent("driveway")
+        checkTrue(evA ~= nil and evA.kind == "align" and evA.why == "clear"
+                and evA.shift == 0.5 and math.abs((evA.w or 0) - 1.41) < 1e-6,
+            "(midgate-ev3) align 診斷帶 shift=0.5、w=1.41（實得 kind=" .. tostring(evA and evA.kind)
+            .. " why=" .. tostring(evA and evA.why) .. " shift=" .. tostring(evA and evA.shift)
+            .. " w=" .. tostring(evA and evA.w) .. "）")
+        checkTrue(st.lastPad ~= nil and st.lastPad > 7.5 and st.lastPad <= 8.0,
+            "(midgate-ev3) 不偷縮授權寬度 pad（實得 " .. tostring(st.lastPad) .. "）")
+        if s and s.driveway and s.driveway.nextLeg then
+            local turnX, turnY = s.driveway.nextLeg.pts[1], s.driveway.nextLeg.pts[2]
+            checkNear(turnX, 6221.5, 1e-6, "(midgate-ev3) 轉點對準三格淨空中心 x=6221.5")
+            checkNear(s.driveway.drift or 0, 0.45, 1e-6, "(midgate-ev3) CarNormal 走檔 2 緊縮 drift=0.45")
+            -- 沿主路開到對正點並停穩
+            veh._x, veh._y, veh._speed, veh._stopped = turnX, turnY, 3, false
+            pump(260)
+            checkTrue(s.mode == "arrive" and s.driveway.aligned == true, "(midgate-ev3) 到對正點進 arrive 等待停妥")
+            veh._speed, veh._stopped = 0, true
+            pump(260)
+            pump(260)
+            checkTrue(s.mode == "follow" and s.driveway ~= nil and s.driveway.alignAt == nil,
+                "(midgate-ev3) 停妥切換至 nextLeg 駛入中門")
+            -- 模擬原地轉朝北且略漂 0.40m（實機轉向漂移）並沿 6221.5 穿過 5274 門洞
+            veh._x, veh._y = 6221.5 + 0.40, turnY + 0.35
+            setHeading(veh, -math.pi / 2)
+            veh._speed, veh._stopped = 8, false
+            pump(260)
+            checkTrue(s.mode == "follow" and not s.driveway.abort, "(midgate-ev3) 原地轉 0.4m 漂移內安全通過")
+            veh._x, veh._y = 6221.5, 5274.5
+            pump(260)
+            checkTrue(s.mode == "follow" and not s.driveway.abort, "(midgate-ev3) 通過門洞 (6221.5,5274.5) 不誤停")
+            veh._x, veh._y, veh._speed, veh._stopped = 6221.5, 5259.5, 0, true
+            for _ = 1, 6 do
+                pump(260)
+                if not Dr.isActive(0) then break end
+            end
+            checkEq(st.status, "arrived", "(midgate-ev3) 抵達目標並消耗站點")
+        end
+    end
+
+    -- 2. (midgate-west-frac) 西行 + 非整數 tx=6220.7 + 1.76m 轎車（檔 2 drift=0.45）與緊漂移守門
+    buildMidGateWorld({})
+    do
+        local s, veh, st, _, pump = runCase({
+            tag = "(midgate-west-frac)",
+            bodyW = 1.76, bodyL = 4.40, scriptName = "Base.CarLuxury",
+            routePts = { 6245, 5283, 6220.7, 5283 }, routeLen = 24.3,
+            ex = 6220.7, ey = 5283, tx = 6220.7, ty = 5256.5,
+            startX = 6235, startY = 5280.5, stopX = 6224.2, stopY = 5280.5, heading = math.pi,
+        })
+        checkTrue(s ~= nil and s.driveway ~= nil and s.driveway.alignAt ~= nil,
+            "(midgate-west-frac) 西行＋非整數目標＋1.76m 車進檔 2 對正段")
+        if s and s.driveway and s.driveway.nextLeg then
+            checkNear(s.driveway.nextLeg.pts[1], 6221.5, 1e-6, "(midgate-west-frac) 非整數 tx=6220.7 自動對準格心 6221.5")
+            checkNear(s.driveway.drift or 0, 0.45, 1e-6, "(midgate-west-frac) 1.76m 車檔 2 鎖緊 drift=0.45")
+            checkNear(s.driveway.segWidth[1] / 2, 1.48, 1e-6, "(midgate-west-frac) 檔 2 直行帶半寬 1.48m")
+            -- 測完緊漂移：進 nextLeg 後橫偏 0.48m（>0.45 但 <0.55）必以 deviation 煞停！
+            local turnX, turnY = s.driveway.nextLeg.pts[1], s.driveway.nextLeg.pts[2]
+            veh._x, veh._y, veh._speed, veh._stopped = turnX, turnY, 3, false
+            pump(260)
+            veh._speed, veh._stopped = 0, true
+            pump(260); pump(260)
+            checkTrue(s.mode == "follow" and s.driveway and s.driveway.alignAt == nil, "(midgate-west-frac) 切入 nextLeg")
+            veh._x, veh._y, veh._speed, veh._stopped = 6221.5 + 0.48, 5276, 8, false
+            setHeading(veh, -math.pi / 2)
+            pump(260)
+            local evStop = lastLegEvent("driveway-stop")
+            checkTrue(evStop ~= nil and evStop.why == "deviation" and s.mode == "arrive",
+                "(midgate-west-frac) 檔 2 橫偏 0.48m (>0.45) 必觸發 deviation 煞停（實得 "
+                .. tostring(evStop and evStop.why) .. " mode=" .. tostring(s.mode) .. "）")
+            veh._speed, veh._stopped = 0, true
+            pump(260)
+            checkTrue(not Dr.isActive(0) and st.status == "pending", "(midgate-west-frac) 橫偏中止不消耗站點")
+        end
+    end
+
+    -- 3. (midgate-sym-east-post) 對稱方向：硬柱在東側 6222，淨空為 6219..6221（中心 6220.5）
+    buildMidGateWorld({ eastPost = true })
+    do
+        local s = runCase({
+            tag = "(midgate-sym-east-post)",
+            bodyW = 1.62, bodyL = 4.74,
+            routePts = { 6200, 5283, 6221, 5283 }, routeLen = 21,
+            ex = 6221, ey = 5283, tx = 6221, ty = 5256.5,
+            startX = 6208, startY = 5285.48, stopX = 6217.26, stopY = 5285.48, heading = 0,
+        })
+        checkTrue(s ~= nil and s.driveway ~= nil and s.driveway.nextLeg ~= nil
+                and math.abs(s.driveway.nextLeg.pts[1] - 6220.5) < 1e-6,
+            "(midgate-sym-east-post) 東側有柱時對稱對齊 x=6220.5（實得 "
+            .. tostring(s and s.driveway and s.driveway.nextLeg and s.driveway.nextLeg.pts[1]) .. "）")
+    end
+
+    -- 4. (midgate-straight) 車已面北停在三格入口正前方：免轉彎直接用窄帶進入
+    buildMidGateWorld({})
+    drive.putRoad(6218, 6224, 5280, 5305)
+    for x = 6218, 6224 do
+        for y = 5280, 5305 do
+            local sq = drive.world[x * 100000 + y]
+            sq.isOutside = function() return true end
+            sq.getRoom = function() return nil end
+        end
+    end
+    do
+        local s = runCase({
+            tag = "(midgate-straight)",
+            bodyW = 1.62, bodyL = 4.74,
+            routePts = { 6221.5, 5302, 6221.5, 5283 }, routeLen = 19,
+            ex = 6221.5, ey = 5283, tx = 6221.5, ty = 5256.5,
+            startX = 6221.5, startY = 5296, stopX = 6221.5, stopY = 5284.5, heading = -math.pi / 2,
+        })
+        checkTrue(s ~= nil and s.driveway ~= nil and s.driveway.alignAt == nil
+                and math.abs(s.driveway.segWidth[1] / 2 - 1.41) < 1e-6,
+            "(midgate-straight) 已面對三格入口正前方直接走窄帶直入（w="
+            .. tostring(s and s.driveway and s.driveway.segWidth[1] / 2) .. "）")
+    end
+
+    -- 5. (eastgate-regress) 東口四格純柏油：必須仍走檔 1 寬帶（shift=0, w=1.75）不破壞現有行為
+    buildMidGateWorld({ eastGate = true })
+    do
+        local s = runCase({
+            tag = "(eastgate-regress)",
+            bodyW = 1.62, bodyL = 4.74,
+            routePts = { 6200, 5283, 6221, 5283 }, routeLen = 21,
+            ex = 6221, ey = 5283, tx = 6221, ty = 5256.5,
+            startX = 6208, startY = 5285.48, stopX = 6217.26, stopY = 5285.48, heading = 0,
+        })
+        local evE = lastLegEvent("driveway")
+        checkTrue(s ~= nil and s.driveway ~= nil and s.driveway.alignAt ~= nil
+                and evE ~= nil and evE.shift == 0 and math.abs((evE.w or 0) - 1.75) < 1e-6,
+            "(eastgate-regress) 東口四格純柏油維持檔 1 寬帶 shift=0, w=1.75（實得 shift="
+            .. tostring(evE and evE.shift) .. " w=" .. tostring(evE and evE.w) .. "）")
+    end
+
+    -- 6. (gate-flip) 門翻轉：對齊途中關門 & 駛入途中關門都必須即時煞停並帶 hard/door 診斷
+    for _, stage in ipairs({ "align", "in" }) do
+        buildMidGateWorld({})
+        local s, veh, st, _, pump = runCase({
+            tag = "(gate-flip-" .. stage .. ")",
+            bodyW = 1.62, bodyL = 4.74,
+            routePts = { 6200, 5283, 6221, 5283 }, routeLen = 21,
+            ex = 6221, ey = 5283, tx = 6221, ty = 5256.5,
+            startX = 6208, startY = 5285.48, stopX = 6217.26, stopY = 5285.48, heading = 0,
+        })
+        checkTrue(s ~= nil and s.driveway ~= nil, "(gate-flip-" .. stage .. ") 初始進場成功")
+        if s and s.driveway and s.driveway.nextLeg then
+            if stage == "in" then
+                local tx0, ty0 = s.driveway.nextLeg.pts[1], s.driveway.nextLeg.pts[2]
+                veh._x, veh._y, veh._speed, veh._stopped = tx0, ty0, 3, false
+                pump(260)
+                veh._speed, veh._stopped = 0, true
+                pump(260); pump(260)
+                setHeading(veh, -math.pi / 2)
+                pump(260) -- 在轉點完成原地旋轉，再駛進車道
+                veh._x, veh._y, veh._speed, veh._stopped = 6221.5, 5280, 6, false
+            else
+                veh._x, veh._y, veh._speed, veh._stopped = 6218.5, 5285.2, 6, false
+            end
+            putOpenDoorLeaf(6221, 5274, true, false, "fixtures_doors_fences_01_34")
+            pump(260)
+            local evStop = lastLegEvent("driveway-stop")
+            checkTrue(s.mode == "arrive" and evStop ~= nil and evStop.why == "hard"
+                    and evStop.detail == "door" and evStop.hx == 6221.5 and evStop.hy == 5274.5,
+                "(gate-flip-" .. stage .. ") 門中途關上立刻煞停並報 hard/door@(6221.5,5274.5)（實得 why="
+                .. tostring(evStop and evStop.why) .. " detail=" .. tostring(evStop and evStop.detail)
+                .. " hx=" .. tostring(evStop and evStop.hx) .. "," .. tostring(evStop and evStop.hy) .. "）")
+            veh._speed, veh._stopped = 0, true
+            pump(260)
+            checkTrue(not Dr.isActive(0) and st.status == "pending", "(gate-flip-" .. stage .. ") 安全交還不消耗站點")
+        end
+    end
+
+    -- 7. 安全拒絕集合（全部必停主路、不設 driveway、不消耗站點，且回報精準診斷）
+    local function expectReject(tag, setup, cfgExtra, wantWhy, wantDetail)
+        buildMidGateWorld({ southGrass = true })
+        if setup then setup() end
+        local cfg = {
+            tag = tag, bodyW = 1.62, bodyL = 4.74,
+            routePts = { 6200, 5283, 6221, 5283 }, routeLen = 21,
+            ex = 6221, ey = 5283, tx = 6221, ty = 5256.5,
+            startX = 6208, startY = 5285.48, stopX = 6217.26, stopY = 5285.48, heading = 0,
+        }
+        if cfgExtra then for k, v in pairs(cfgExtra) do cfg[k] = v end end
+        local s, _, st = runCase(cfg)
+        checkTrue(not Dr.isActive(0) and st.phase == "approach" and st.status == "pending"
+                and (s == nil or s.driveway == nil),
+            tag .. " 必須安全停主路、不進 driveway（active=" .. tostring(Dr.isActive(0)) .. " phase=" .. tostring(st.phase) .. "）")
+        if wantWhy then
+            local ev = lastLegEvent("driveway")
+            checkTrue(ev ~= nil and ev.why == wantWhy and (wantDetail == nil or ev.detail == wantDetail),
+                tag .. " 診斷精準（期望 " .. tostring(wantWhy) .. "/" .. tostring(wantDetail)
+                .. " 實得 " .. tostring(ev and ev.why) .. "/" .. tostring(ev and ev.detail)
+                .. " hx=" .. tostring(ev and ev.hx) .. "," .. tostring(ev and ev.hy) .. "）")
+        end
+        return lastLegEvent("driveway")
+    end
+
+    -- (reject-v14) 舊 v14 不得進入
+    expectReject("(reject-v14)", nil, { navVersion = 14 }, nil, nil)
+    -- (reject-closed-both) 雙門全關
+    expectReject("(reject-closed-both)", function()
+        for gx = 6219, 6222 do putOpenDoorLeaf(gx, 5274, true, false, "fixtures_doors_fences_01_34") end
+    end, nil, "hard", "door")
+    -- (reject-closed-half) 單扇關門（只剩兩格 6221..6222）
+    expectReject("(reject-closed-half)", function()
+        putOpenDoorLeaf(6220, 5274, true, false, "fixtures_doors_fences_01_34")
+    end, nil, "hard", "door")
+    -- (reject-wall-2tile) 門洞內真牆縮到兩格
+    do
+        local evW = expectReject("(reject-wall-2tile)", function()
+            putWallTile(6220, 5274, "walls_exterior_house_01_16", "collideW")
+        end, nil, "hard", "wall")
+        checkTrue(evW ~= nil and evW.hx == 6220.5 and evW.hy == 5274.5,
+            "(reject-wall-2tile) 命中點精準指門洞牆 (6220.5,5274.5) 而非主路草地（實得 "
+            .. tostring(evW and evW.hx) .. "," .. tostring(evW and evW.hy) .. "）")
+    end
+    -- (reject-thumpable) 門洞建造物縮到兩格
+    expectReject("(reject-thumpable)", function()
+        drive.putThumpable(6220, 5274, "carpentry_01_0", true, true)
+    end, nil, "hard", "thumpable")
+    -- (reject-wide-car) 寬車 1.96m（hw=0.98 → 檔 2 半寬 1.58m > 1.50m）絕不可硬鑽，且 d 不被汙染
+    do
+        local evWide = expectReject("(reject-wide-car)", nil, { bodyW = 1.96, bodyL = 4.80 }, "hard", "wall")
+        checkTrue(evWide ~= nil and evWide.hx == 6219.5 and evWide.hy == 5274.5,
+            "(reject-wide-car) 寬車命中點指回門柱 (6219.5,5274.5)（實得 "
+            .. tostring(evWide and evWide.hx) .. "," .. tostring(evWide and evWide.hy) .. "）")
+        local rawD = math.sqrt((6221 - 6217.26) ^ 2 + (5256.5 - 5285.48) ^ 2)
+        checkNear(evWide and evWide.d or 0, rawD, 1e-4, "(reject-wide-car) 失敗不汙染原 line.len")
+    end
+    -- (reject-unloaded) 門洞未載入格
+    expectReject("(reject-unloaded)", function()
+        drive.world[6221 * 100000 + 5270] = nil
+    end, nil, "gridSquare", "unloaded")
+    -- (reject-surfaces) 自然草地 / 碎石 / 人行道 / 水 / 無地板 全部拒絕
+    expectReject("(reject-grass)", function()
+        drive.world[6221 * 100000 + 5268]._floor = drive.floorObj("blends_natural_01_21", false)
+    end, nil, "surface", "blends_natural_01_21")
+    expectReject("(reject-gravel)", function()
+        drive.world[6221 * 100000 + 5268]._floor = drive.floorObj("blends_street_01_48", false)
+    end, nil, "surface", "blends_street_01_48")
+    expectReject("(reject-sidewalk)", function()
+        drive.world[6221 * 100000 + 5268]._floor = drive.floorObj("floors_exterior_tilesandstone_01_0", false)
+    end, nil, "surface", "floors_exterior_tilesandstone_01_0")
+    expectReject("(reject-water)", function()
+        drive.world[6221 * 100000 + 5268]._floor = drive.floorObj("blends_natural_02_1", true)
+    end, nil, "water", "water")
+    expectReject("(reject-nil-floor)", function()
+        drive.world[6221 * 100000 + 5268]._floor = nil
+    end, nil, "surface", "none")
+    -- (reject-proof-deny) v15 拒絕授權
+    expectReject("(reject-proof-deny)", nil, { canApproach = function() return false end }, "road", nil)
+    -- (reject-proof-outside) 車停在離終錨極近（offset=0.5 → room=0.55），+0.5 平移終點超出 proof 不可偷繞
+    expectReject("(reject-proof-outside)", nil, {
+        routePts = { 6200, 5283, 6221, 5283 }, ex = 6221, ey = 5283,
+        tx = 6221, ty = 5256.5, startX = 6208, startY = 5283, stopX = 6220.5, stopY = 5283,
+    }, nil, nil)
+
+    Dr.stop(0, nil)
+    MinidoracatMiniMapAPI = oldApi
+    dveh, dp._vehicle = oldVeh, oldPlayerVeh
+    MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.shouldSample = oldEvent, oldSample, oldShould
+    SandboxVars = oldSand
+    isClient = oldIsClient
+    SafeHouse.isSafehouseAllowTrepass = oldSafeAllow
+end
+drive.scenarioDrivewayGate()
+
+-- 1214 Swing A（ev4/ad14-xzcorner、dn14-baselinexzcorner）：右彎小圓角（arcSign > 0，彎內＝+l 靠右側）車體剛體幾何內切留邊。
+--   (swing-xz)         重現 CarNormal（halfW 0.81、halfL 2.37）進 R 5.674 右轉弧（25.7 km/h）、彎內方塊 bh 0.50、gap 0.633＞CLEAR 0.6：
+--                      舊碼 shyBudget 對右彎回 0 不收（target 1.0）；新碼依 halfL 弦矢高留邊，keepRightShy 收到 0、200 輪 EMA 單調收斂，且不寫 keepArc／alat／arcRaw。
+--   (swing-entry-exit) 弧口前 1.5m（＜halfL）照收；弧尾後 5m（＞halfL）不收。
+--   (swing-narrow)     直路窄通道（w 4m、SEG_LINE）與無弧折點：不觸發右彎內切（分辨窄通道與小圓角）。
+--   (swing-big-r)      高速大右彎（R 97、85 km/h）由離心外漂抵消回 0；低速大右彎（R 50、25 km/h）弦矢高極小不亂收寬距物。
+--   (swing-tow-far)    50–75m 預收彎內硬物，拖車、直路、exitArcRoom／arcBandCap 右彎維持原契約。
+--   (swing-long)       長車（halfL 3.49）在 R 10 右彎預算高於普通車、並夾在 KEEP_RIGHT_RAMP_M。
+function drive.scenarioSwingArcIn()
+    scenario("1214 Swing A 右彎彎內側車體幾何留邊")
+    local Dr, tune, ARC = MDAD.Drive, MDAD.Drive.debugTune(), MDADDynamics.SEG_ARC
+    local function mkProf(pieces, vKmh, R)
+        local p = { ready = true, s = { 0 }, x = { 0 }, y = { 0 }, segH = {}, segKind = {}, filletRadius = {}, v = {} }
+        local x, y, h, sAcc, k = 0, 0, 0, 0, 1
+        for _, pc in ipairs(pieces) do
+            local step = pc[3] or 1
+            local rad = pc[4] or R
+            for _ = 1, math.floor(pc[1] / step + 0.5) do
+                local hc = h + (pc[2] ~= 0 and (pc[2] * step * 0.5 / rad) or 0)
+                x, y = x + step * math.cos(hc), y + step * math.sin(hc)
+                p.segH[k], p.segKind[k] = hc, pc[2] ~= 0 and ARC or MDADDynamics.SEG_LINE
+                p.filletRadius[k] = pc[2] ~= 0 and rad or nil
+                h = h + (pc[2] ~= 0 and (pc[2] * step / rad) or 0)
+                sAcc = sAcc + step
+                k = k + 1
+                p.s[k], p.x[k], p.y[k] = sAcc, x, y
+            end
+        end
+        p.n = k
+        for i = 1, k do p.v[i] = (vKmh or 25.7) / 3.6 end
+        return p
+    end
+    local function addClampRoom(p, rR)
+        p.laneRoomL, p.laneRoomR, p.laneRunStart, p.laneRunEnd = {}, {}, {}, {}
+        for i = 1, p.n - 1 do
+            p.laneRoomL[i], p.laneRoomR[i] = rR, rR
+            p.laneRunStart[i], p.laneRunEnd[i] = 1, p.n - 1
+        end
+    end
+    local function mkSess(p, hs, l, lane, halfW, halfL, bh, r, sNow)
+        local j = MDADFollower.segIndexAt(p, hs)
+        local hh, ds = p.segH[j], hs - p.s[j]
+        local bx, by = p.x[j] + ds * math.cos(hh), p.y[j] + ds * math.sin(hh)
+        return {
+            sensor = { ready = true, hardN = 1, hardS = { hs }, hardL = { l },
+                hardX = { bx - l * math.sin(hh) }, hardY = { by + l * math.cos(hh) },
+                hardR = { r or 0.70 }, hardB = { bh or 0 } },
+            profile = p,
+            vehicleProfile = { halfW = halfW, halfL = halfL },
+            lastSNow = sNow or (hs - 20), roadBias = 0, sandBias = lane,
+        }
+    end
+    -- (swing-xz) 重現 ad14-xzcorner：R=5.674 右轉 90°（弧長 ≈8.91m）、w=4（rR=0.79 → laneHere=0.19）、CarNormal（halfW=0.81, halfL=2.37）
+    local rXz = 5.674
+    local xzP = mkProf({ { 40, 0, 1 }, { 9, 1, 0.5, rXz }, { 30, 0, 1 } }, 25.7, rXz)
+    addClampRoom(xzP, 0.79)
+    local hsXz = 42.0 -- 進弧 2m
+    local jXz = MDADFollower.segIndexAt(xzP, hsXz)
+    local lHereXz = MDADFollower.laneBiasAt(xzP, 1.0, jXz, hsXz)
+    local hhXz = xzP.segH[jXz]
+    local radXz = 0.50 * (math.abs(math.sin(hhXz)) + math.abs(math.cos(hhXz)))
+    local lXz = lHereXz + 0.81 + 0.633 + radXz
+    local sxz = mkSess(xzP, hsXz, lXz, 1.0, 0.81, 2.37, 0.50, 0.70, 22.0)
+    local gotXz = Dr.keepRightShy(sxz, 1.0)
+    checkNear(gotXz, 0, 1e-6, "(swing-xz) R=5.67 右彎彎內 gap=0.633 方塊硬物：keepRightShy 收到中線 0（實得 " .. tostring(gotXz) .. "）")
+    checkNil(sxz.keepArc, "(swing-xz) 右彎幾何留邊不寫左彎外漂 s.keepArc（kra）")
+    local exXz, arcXz, alatXz, _, rawXz = Dr.shyBudget(xzP, jXz, hsXz, 1.0, false, false, nil, lHereXz, 2.37)
+    local reffXz = rXz - lHereXz
+    local expGeom = reffXz - math.sqrt(reffXz * reffXz - 2.37 * 2.37)
+    checkNear(exXz, expGeom, 1e-6, "(swing-xz) shyBudget 右彎幾何內切＝Reff−sqrt(Reff²−halfL²)")
+    checkTrue(arcXz == 0 and alatXz == nil and rawXz == 0, "(swing-xz) 右彎不動左彎專用回傳（arc/alat/arcRaw）")
+    local sMono = mkSess(xzP, hsXz, lXz, 1.0, 0.81, 2.37, 0.50, 0.70, 22.0)
+    local prevB, monoOk = 1.0, true
+    for _ = 1, 200 do
+        local tgt = Dr.keepRightShy(sMono, 1.0)
+        sMono.sandBias = sMono.sandBias + (tgt - sMono.sandBias) * tune.ROAD_EMA
+        if sMono.sandBias > prevB + 1e-12 then monoOk = false end
+        prevB = sMono.sandBias
+    end
+    checkTrue(monoOk and sMono.sandBias < 0.01, "(swing-xz) 200 輪 EMA 單調收斂至 0（實得 " .. string.format("%.4f", sMono.sandBias) .. "）")
+    -- (swing-entry-exit) 弧口前 1.5m（＜halfL 2.37）照收；弧尾後 5m（＞halfL）不收
+    local sPre = mkSess(xzP, 38.5, lHereXz + 0.81 + 0.633 + 0.50, 1.0, 0.81, 2.37, 0.50, 0.70, 20.0)
+    checkNear(Dr.keepRightShy(sPre, 1.0), 0, 1e-6, "(swing-entry-exit) 右彎弧口前 1.5m（＜halfL）：車身跨弧口仍收線")
+    local sPost = mkSess(xzP, 54.0, lHereXz + 0.81 + 0.633 + 0.50, 1.0, 0.81, 2.37, 0.50, 0.70, 35.0)
+    checkNear(Dr.keepRightShy(sPost, 1.0), 1.0, 1e-12, "(swing-entry-exit) 右彎弧尾後 5m（＞halfL）：不再套右彎內切")
+    -- (swing-narrow) 直路窄通道（w=4、SEG_LINE）：同樣 gap=0.633 不觸發右彎內切
+    local narrowP = mkProf({ { 80, 0, 1 } }, 25.7, rXz)
+    addClampRoom(narrowP, 0.79)
+    local sNar = mkSess(narrowP, 42.0, lHereXz + 0.81 + 0.633 + 0.50, 1.0, 0.81, 2.37, 0.50, 0.70, 22.0)
+    checkNear(Dr.keepRightShy(sNar, 1.0), 1.0, 1e-12, "(swing-narrow) 直路窄通道 gap=0.633：不收（分辨窄通道與右轉小圓角）")
+    -- (swing-big-r) 高速大右彎（R=97、85 km/h）：離心外漂抵消幾何內切＝0；低速大右彎（R=50、25 km/h）弦矢高極小不亂收寬距物
+    local bigFast = mkProf({ { 40, 0, 2 }, { 60, 1, 2, 97 }, { 40, 0, 2 } }, 85, 97)
+    local sBF = mkSess(bigFast, 70.0, 1.98 + 1.0 + 0.63 + 0.15, 1.98, 1.0, 3.0, 0, 0.15, 35.0)
+    checkNear(Dr.keepRightShy(sBF, 1.98), 1.98, 1e-12, "(swing-big-r) 高速 R=97 右彎（85 km/h）：外漂抵消內切，靠右不動")
+    local bigSlow = mkProf({ { 40, 0, 2 }, { 60, 1, 2, 50 }, { 40, 0, 2 } }, 25, 50)
+    local sBS = mkSess(bigSlow, 70.0, 1.5 + 0.81 + 0.70 + 0.15, 1.5, 0.81, 2.37, 0, 0.15, 35.0)
+    checkNear(Dr.keepRightShy(sBS, 1.5), 1.5, 1e-12, "(swing-big-r) 低速 R=50 右彎 gap=0.70：弦矢高約 0.06m，不無端收寬距路邊物")
+    -- 遠距只收弧預算，仍不更動左彎外漂與拖車契約。
+    local sTow = mkSess(xzP, hsXz, lXz, 1.0, 0.81, 2.37, 0.50, 0.70, 22.0)
+    sTow.tow = {}
+    checkNear(Dr.keepRightShy(sTow, 1.0), 1.0, 1e-12, "(swing-tow-far) 拖車右彎：不加右彎內切預算")
+    local sFar = mkSess(xzP, hsXz, lXz, 1.0, 0.81, 2.37, 0.50, 0.70, -20.0)
+    checkNear(Dr.keepRightShy(sFar, 1.0), 0, 1e-6, "(swing-tow-far) 62m 外的急右彎預先收線，讓靠右量有時間退回")
+    sFar.lastSNow = -34.0
+    checkNear(Dr.keepRightShy(sFar, 1.0), 1.0, 1e-12, "(swing-tow-far) 76m 外仍不收")
+    local straightFar = mkSess(narrowP, 42, lHereXz + 0.81 + 0.48 + 0.50, 1.0, 0.81, 2.37, 0.50, 0.70, -20)
+    checkNear(Dr.keepRightShy(straightFar, 1.0), 1.0, 1e-12, "(swing-tow-far) 62m 外直路 gap < CLEAR 仍不收")
+    checkNear(Dr.exitArcRoom(sxz, 35.0, 20.0, 1.5, 0.2), 20.0, 1e-12, "(swing-tow-far) exitArcRoom 右彎：維持原樣（左彎專用）")
+    checkNil(Dr.arcBandCap(sxz, sxz.sensor, 1, hsXz, 0.2, 2.0), "(swing-tow-far) arcBandCap 右彎：維持 nil（左彎外漂專用）")
+    -- (swing-long) 長車（halfL 3.49）在 R=10 右彎預算高於普通車（halfL 2.37）且夾 KEEP_RIGHT_RAMP_M
+    local r10P = mkProf({ { 30, 0, 1 }, { 16, 1, 1, 10 }, { 30, 0, 1 } }, 25, 10)
+    local j10 = MDADFollower.segIndexAt(r10P, 38)
+    local exNorm = Dr.shyBudget(r10P, j10, 38, 1.0, false, false, nil, 1.0, 2.37)
+    local exLong = Dr.shyBudget(r10P, j10, 38, 1.0, false, false, nil, 1.0, 3.49)
+    checkTrue(exLong > exNorm and exLong <= tune.KEEP_RIGHT_RAMP_M,
+        string.format("(swing-long) R=10 右彎長車幾何內切 %.3f ＞ 普通車 %.3f 且 ≤ RAMP_M", exLong, exNorm))
+    -- (swing-xz-real) 真 MDADFollower.begin 建出 ad14-xzcorner 實機 90° 右轉剖面（w=4→8）＋真硬點 (10859.5, 9980.5) bh=0.50
+    local realRoute = {
+        pts = { 10856.68, 10055, 10857, 10055, 10857, 10016.5, 10857, 9976, 10870, 9976, 10870, 9900 },
+        segWidth = { 8, 4, 4, 8, 4 },
+        segSurface = { "paved", "paved", "paved", "paved", "paved" },
+        len = 168.32,
+    }
+    local realVp = { valid = true, geometryValid = true, halfW = 0.81, halfL = 2.37, wheelbase = 2.66,
+        rMin = 3.033, delta0Safe = 0.6, deltaVSafe = 0.25, maxSpeed = 120, lookScale = 1.404 }
+    local realProf = MDADFollower.begin(realRoute, 90, 14, realVp, "brisk")
+    while not realProf.ready do MDADFollower.stepBuild(realProf, 512) end
+    local sReal = {
+        sensor = { ready = true, hardN = 1, hardS = { 75.58 }, hardL = { 2.001 },
+            hardX = { 10859.5 }, hardY = { 9980.5 }, hardR = { 0.70 }, hardB = { 0.50 } },
+        profile = realProf, vehicleProfile = realVp, lastSNow = 60.0, roadBias = 0, sandBias = 1.0,
+    }
+    local gotReal = Dr.keepRightShy(sReal, 1.0)
+    checkNear(gotReal, 0, 1e-6, "(swing-xz-real) 真 Follower.begin 建出的 xzcorner 90° 右彎：(10859.5,9980.5) bh=0.50 收到中線 0（實得 " .. tostring(gotReal) .. "）")
+    sReal.lastSNow = 10
+    checkNear(Dr.keepRightShy(sReal, 1.0), 0, 1e-6, "(swing-xz-real) 距右彎硬點 65.58m 就開始收線")
+end
+drive.scenarioSwingArcIn()
+
+-- 1214 Swing B1：非拖車、非耦力、無指定半徑的急折，以實際縱速防止側滑正回授。
+--   (hp-slip-esc)      spd=20.2、vl=10.5、rMin=4.777、yr=-2.2：只有使用縱速才會收光，單幀讀一次。
+--   (hp-noslip)        無側滑（vl=spd=10.8）保留一般 ESC 的轉向餘裕。
+--   (hp-zero-fwd)      純橫滑前進速 0：不 NaN、收光。
+--   (hp-fail-read)     forwardKmh 讀失敗：不崩、單幀只試讀一次、退回原路 |speedKmh|。
+--   (hp-counter)       反打（steer * yr <= 0）：不受限。
+--   (hp-normal-small)  直線小角／一般彎（kinkExitS nil）與 ≤90° 折點（kinkTurnR 非 nil）：完全走原路，不讀 forwardKmh、不改 av。
+--   (hp-tow)           拖車（s.tow 非 nil）：不進 B1，維持原路。
+--   (hp-coupled-rot)   耦力原地調頭（coupled=true）：不進 B1、不讀 forwardKmh；ROTATE 行進中門檻 135°/100° 與 stepFollow 接線驗證。
+function drive.scenarioSwingHairpinSlip()
+    scenario("1214 Swing B1 急折側滑限速與出彎轉向餘裕")
+    local Dr = MDAD.Drive
+    local function mkVeh(vlKmh, vtKmh, failRead)
+        local calls = 0
+        local v = {
+            getLinearVelocity = function(_, out)
+                calls = calls + 1
+                if failRead then error("vel unavailable") end
+                return out:set((vlKmh or 0) / 3.6, 0, (vtKmh or 0) / 3.6)
+            end,
+            addImpulse = function() end,
+        }
+        return v, function() return calls end
+    end
+    local function mkSession(rMin, kinkExitS, kinkTurnR, tow)
+        return {
+            tow = tow,
+            runtimeMass = 2500,
+            rearArm = 2.0,
+            parity = 1,
+            safeLat = 7.0,
+            escScale = 1,
+            vehicleProfile = { rMin = rMin or 4.777, halfW = 0.9, halfL = 3.49 },
+            fstate = { kinkExitS = kinkExitS, kinkTurnR = kinkTurnR, yawGain = 0.6, ffSteer = 0 },
+        }
+    end
+    local function primeYaw(s, yawRate, t0)
+        Dr.yawGovern(s, 0, 0, 10, t0)
+        Dr.yawGovern(s, 0, yawRate * 0.05, 10, t0 + 50)
+        return yawRate * 0.05, t0 + 50
+    end
+    -- 同一角速度只依車速表判定會保留約八成轉向；縱速較小時應收光。
+    local sRaw = mkSession(4.777, 171.37, nil, nil)
+    local hR, tR = primeYaw(sRaw, -2.2, 500)
+    local stRaw = Dr.yawGovern(sRaw, -2.0, hR, 20.2, tR + 10, 10.5)
+    checkTrue(sRaw.escScale < 0.05 and math.abs(stRaw) < 0.1,
+        string.format("(hp-slip-esc) yawGovern 急折側滑 yr=-2.2（vl=10.5、rMin=4.777）：壓制（esc=%.3f st=%.3f）", sRaw.escScale, stRaw))
+    local hasHelper = checkTrue(type(Dr.applyGovernedSteer) == "function", "(hp-slip-esc) 具備 Drive.applyGovernedSteer 單幀沿用入口")
+    if hasHelper then
+        local fwd = BaseVehicle.allocVector3f()
+        local sSlip = mkSession(4.777, 171.37, nil, nil)
+        local h1, t1 = primeYaw(sSlip, -2.2, 1000)
+        local vSlip, callsSlip = mkVeh(10.5, -17.2, false)
+        local stOut = Dr.applyGovernedSteer(sSlip, vSlip, fwd, 1, 0, -2.0, -1.5, h1, 20.2, t1 + 10, 0.8, false, 0)
+        checkTrue(sSlip.escScale < 0.05 and math.abs(stOut) < 0.1 and callsSlip() == 1,
+            string.format("(hp-slip-esc) 急折側滑：單幀只讀 1 次 forwardKmh 且 ESC 壓制（calls=%d esc=%.3f st=%.3f）", callsSlip(), sSlip.escScale, stOut))
+        local sAvSlip = mkSession(4.777, 171.37, nil, nil)
+        local hAv, tAv = primeYaw(sAvSlip, -0.50, 2000)
+        local vAvSlip, callsAvSlip = mkVeh(10.5, -17.2, false)
+        local stAv1, fAvSlip = Dr.applyGovernedSteer(sAvSlip, vAvSlip, fwd, 1, 0, -1.0, -0.5, hAv, 20.2, tAv + 10, 0.8, false, 0)
+        local sAvFull = mkSession(4.777, 171.37, nil, nil)
+        local hAv2, tAv2 = primeYaw(sAvFull, -0.50, 2000)
+        local vAvFull, callsAvFull = mkVeh(20.2, 0, false)
+        local stAv2, fAvFull = Dr.applyGovernedSteer(sAvFull, vAvFull, fwd, 1, 0, -1.0, -0.5, hAv2, 20.2, tAv2 + 10, 0.8, false, 0)
+        checkTrue(math.abs(stAv1 - stAv2) < 1e-9 and math.abs(fAvSlip) < math.abs(fAvFull) * 0.96,
+            string.format("(hp-slip-esc) 側滑時 av 沿用 vl=10.5：同 steer 下衝量 %.1f ＜ 無側滑 20.2 的 %.1f", math.abs(fAvSlip), math.abs(fAvFull)))
+        checkTrue(callsAvSlip() == 1 and callsAvFull() == 1, "(hp-slip-esc) av 沿用同樣單幀最多讀 1 次 forwardKmh")
+        local sNo = mkSession(4.777, 171.37, nil, nil)
+        local hNo, tNo = primeYaw(sNo, -0.50, 3000)
+        local vNo, callsNo = mkVeh(10.8, 0, false)
+        local stNo1 = Dr.applyGovernedSteer(sNo, vNo, fwd, 1, 0, -1.0, -0.5, hNo, 10.8, tNo + 10, 0.8, false, 0)
+        checkTrue(sNo.escScale == 1 and math.abs(stNo1 - (-1.0)) < 1e-9 and callsNo() == 1,
+            "(hp-noslip) 無側滑 yr=-0.50 ≤ v/rMin=0.628：不誤壓且只讀 1 次（低速縮放亦沿用）")
+        local hNo2, tNo2 = primeYaw(sNo, -0.80, 3200)
+        local stNo2 = Dr.applyGovernedSteer(sNo, vNo, fwd, 1, 0, -1.0, -0.5, hNo2, 10.8, tNo2 + 10, 0.8, false, 0)
+        checkTrue(sNo.escScale == 1 and stNo2 == -1, "(hp-noslip) 無側滑 yr=-0.80，未到一般 ESC 上限仍能轉彎")
+        local sZero = mkSession(4.777, 171.37, nil, nil)
+        local hZ, tZ = primeYaw(sZero, -1.0, 3500)
+        local vZero = mkVeh(0, -15.0, false)
+        local stZ, fZ = Dr.applyGovernedSteer(sZero, vZero, fwd, 1, 0, -1.5, -1.0, hZ, 15.0, tZ + 10, 0.8, false, 0)
+        checkTrue(sZero.escScale == 0 and stZ == 0 and fZ == 0 and stZ == stZ, "(hp-zero-fwd) 前進速 0 純橫滑：不 NaN、收光")
+        local sFail = mkSession(4.777, 171.37, nil, nil)
+        local hF, tF = primeYaw(sFail, -0.50, 4000)
+        local vFail, callsFail = mkVeh(0, 0, true)
+        local stFail, fFail = Dr.applyGovernedSteer(sFail, vFail, fwd, 1, 0, -1.0, -0.5, hF, 12.0, tF + 10, 0.8, false, 0)
+        local sOk12 = mkSession(4.777, 171.37, nil, nil)
+        local h12, t12 = primeYaw(sOk12, -0.50, 4000)
+        local vOk12 = mkVeh(12.0, 0, false)
+        local _, fOk12 = Dr.applyGovernedSteer(sOk12, vOk12, fwd, 1, 0, -1.0, -0.5, h12, 12.0, t12 + 10, 0.8, false, 0)
+        checkTrue(callsFail() == 1 and math.abs(stFail - (-1.0)) < 1e-9 and math.abs(fFail - fOk12) < 1e-6,
+            string.format("(hp-fail-read) forwardKmh 讀失敗：只試 1 次（%d）且退回原路 |spd|（f=%.1f vs %.1f）", callsFail(), fFail, fOk12))
+        local sCtr = mkSession(4.777, 171.37, nil, nil)
+        local hC, tC = primeYaw(sCtr, -2.5, 5000)
+        local vCtr = mkVeh(10.5, -17.2, false)
+        local stCtr = Dr.applyGovernedSteer(sCtr, vCtr, fwd, 1, 0, 1.5, 1.0, hC, 20.2, tC + 10, 0.8, false, 0)
+        checkTrue(sCtr.escScale == 1 and math.abs(stCtr - 1.5) < 1e-9,
+            "(hp-counter) 反打（yr=-2.5、steer=+1.5）：完全不壓（esc=" .. tostring(sCtr.escScale) .. " st=" .. tostring(stCtr) .. "）")
+        local sNorm = mkSession(4.777, nil, nil, nil)
+        local hN, tN = primeYaw(sNorm, -0.75, 6000)
+        local vNorm, callsNorm = mkVeh(10.5, -17.2, false)
+        local stNorm, fNorm = Dr.applyGovernedSteer(sNorm, vNorm, fwd, 1, 0, -1.0, -0.5, hN, 20.2, tN + 10, 0.8, false, 0)
+        checkTrue(callsNorm() == 0 and sNorm.escScale == 1 and math.abs(stNorm - (-1.0)) < 1e-9 and math.abs(fNorm - fAvFull) < 1e-6,
+            string.format("(hp-normal-small) 一般行駛／直線小角（kinkExitS nil）：不讀 forwardKmh（%d）、不改 av、不誤壓", callsNorm()))
+        local sKink90 = mkSession(4.777, 50.0, 6.0, nil)
+        local hK, tK = primeYaw(sKink90, -0.75, 6500)
+        local vKink90, callsKink90 = mkVeh(10.5, -17.2, false)
+        local stK90, fK90 = Dr.applyGovernedSteer(sKink90, vKink90, fwd, 1, 0, -1.0, -0.5, hK, 20.2, tK + 10, 0.8, false, 0)
+        checkTrue(callsKink90() == 0 and sKink90.escScale == 1 and math.abs(stK90 - (-1.0)) < 1e-9 and math.abs(fK90 - fAvFull) < 1e-6,
+            string.format("(hp-normal-small) ≤90° 折點（kinkTurnR=6）：不讀 forwardKmh（%d）、維持原 kinkTurnR 與 av", callsKink90()))
+        local sTow = mkSession(4.777, 171.37, nil, { L2 = 4.0 })
+        local hT, tT = primeYaw(sTow, -0.75, 7000)
+        local vTow, callsTow = mkVeh(15.0, -26.0, false)
+        local stTow = Dr.applyGovernedSteer(sTow, vTow, fwd, 1, 0, -1.0, -0.5, hT, 30.0, tT + 10, 0.8, false, 0)
+        checkEq(callsTow(), 0, "(hp-tow) 拖車不進 B1（spd=30 不讀 forwardKmh）")
+        checkTrue(sTow.escScale == 1 and math.abs(stTow - (-1.0)) < 1e-9, "(hp-tow) 拖車維持原 towTurnR（v/R=30/3.6/5.66=1.47＞0.75 不誤壓）")
+        local sCpl = mkSession(4.777, 171.37, nil, nil)
+        local hP, tP = primeYaw(sCpl, -2.5, 7500)
+        local vCpl, callsCpl = mkVeh(2.0, -10.0, false)
+        local stCpl = Dr.applyGovernedSteer(sCpl, vCpl, fwd, 1, 0, -2.0, -2.5, hP, 10.0, tP + 10, 0.8, true, 0)
+        checkTrue(callsCpl() == 0 and math.abs(stCpl - (-2.0)) < 1e-9 and sCpl.lastCoupled == true,
+            "(hp-coupled-rot) 耦力調頭不讀 forwardKmh、不經 B1（calls=" .. callsCpl() .. " st=" .. tostring(stCpl) .. "）")
+        -- (hp-hardbrake) hardBrake 不鎖輪帶轉向時同走 B1 單幀只讀 1 次；steer==nil（調頭前煞停）不讀 forwardKmh
+        local sHb = mkSession(4.777, 171.37, nil, nil)
+        local hHb, tHb = primeYaw(sHb, -2.2, 8000)
+        local vHb, callsHb = mkVeh(10.5, -17.2, false)
+        Dr.hardBrake(sHb, vHb, tHb + 10, "curve", 20.2, 0.8, -2.0, hHb, fwd, 1, 0)
+        checkTrue(callsHb() == 1 and sHb.escScale < 0.05,
+            string.format("(hp-hardbrake) hardBrake(curve) 帶轉向急折側滑：單幀讀 1 次且 B1 壓制（calls=%d esc=%.3f）", callsHb(), sHb.escScale))
+        local sHbNil = mkSession(4.777, 171.37, nil, nil)
+        local hHb0, tHb0 = primeYaw(sHbNil, -0.75, 8200)
+        local vHb0, callsHb0 = mkVeh(10.5, -17.2, false)
+        Dr.hardBrake(sHbNil, vHb0, tHb0 + 10, "rotate", 30.0, 0.8, nil, hHb0, fwd, 1, 0)
+        checkEq(callsHb0(), 0, "(hp-hardbrake) hardBrake(rotate, steer=nil)：不讀 forwardKmh")
+        BaseVehicle.releaseVector3f(fwd)
+    end
+    local hpProf = MDADFollower.begin({ pts = { 0, 0, 80, 0 }, segWidth = { 8 }, segSurface = { "paved" }, len = 80 }, 60, 14)
+    while not hpProf.ready do MDADFollower.stepBuild(hpProf, 64) end
+    local fsR = MDADFollower.newState()
+    MDADFollower.control(hpProf, fsR, 10, 0, math.rad(130), 10, 0.1)
+    checkFalse(fsR.rotating, "(hp-coupled-rot) 行進中 130° ＜ 135°：不進 ROTATE（門檻未降）")
+    MDADFollower.control(hpProf, fsR, 10, 0, math.rad(140), 10, 0.1)
+    checkTrue(fsR.rotating, "(hp-coupled-rot) 行進中 140° ＞ 135°：正常進 ROTATE")
+    MDADFollower.control(hpProf, fsR, 10, 0, math.rad(105), 10, 0.1)
+    checkTrue(fsR.rotating, "(hp-coupled-rot) 遲滯 105° ＞ 100°：維持 ROTATE")
+    MDADFollower.control(hpProf, fsR, 10, 0, math.rad(95), 10, 0.1)
+    checkFalse(fsR.rotating, "(hp-coupled-rot) 95° ＜ 100°：正常出 ROTATE")
+    -- (hp-step-wire) 經真 stepFollow（driveTick）接線：急折側滑幀只讀 1 次 getLinearVelocity 並由 B1 ESC 壓制
+    local oldSand, oldApiTable = SandboxVars, MinidoracatMiniMapAPI
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 60,
+        ObstaclePolicy = 1, RightLaneBias = 0 })
+    players[0], players[1], players[2], players[3] = dp, nil, nil, nil
+    installNavApi(2)
+    drive.fillWorld(-10, 70, -7, 7)
+    local wired = checkTrue(armDrive(), "(hp-step-wire) 啟動 stepFollow 接線驗證")
+    if wired then
+        local st = Dr.debugSession(0)
+        st.fstate.kinkExitS, st.fstate.kinkTurnR = 50, nil
+        st.vehicleProfile.rMin = 4.777
+        st.safeLat = 7.0
+        local origVel = dveh.getLinearVelocity
+        local wireCalls = 0
+        dveh._speed = 20.2
+        dveh.getLinearVelocity = function(self, out)
+            wireCalls = wireCalls + 1
+            local vl, vt = 10.5 / 3.6, -17.2 / 3.6
+            return out:set(self._fwdX * vl - self._fwdY * vt, 0, self._fwdY * vl + self._fwdX * vt)
+        end
+        local hw = 0.6
+        setHeading(dveh, hw)
+        nowMs = nowMs + 30
+        driveTick(dp, dveh)
+        wireCalls = 0
+        hw = hw - 2.2 * 0.04
+        setHeading(dveh, hw)
+        nowMs = nowMs + 40
+        driveTick(dp, dveh)
+        local escWire, callsWire = st.escScale, wireCalls
+        dveh.getLinearVelocity = origVel
+        -- 車周由擋轉清，偏心貨車車尾仍貼近硬點；要先讓大弧走出淨空再恢復耦力。
+        st.uturn, st.uturnStart = { name = "gentle" }, false
+        st.rotProbeClear, st.rotProbeMs, st.uturnRoomTried = false, 0, true
+        st.vehicleProfile.centerOfMassX, st.vehicleProfile.centerOfMassZ = 0, -0.57
+        st.probeR, st.frontClearX, st.frontClearY = 4.604, 0, 1
+        st.actualClearance, st.footprintHitX, st.footprintHitY = 0.61, 0, -4.61
+        Dr.rotateProbe(st, 0, dveh, nowMs, 3)
+        checkFalse(st.rotProbeClear, "(hp-room) 瞬時淨距 0.61 m，但車尾轉過去會掃到 4.61 m 處的牌")
+        dveh._y = 0.7
+        st.frontClearY = 0
+        Dr.rotateProbe(st, 0, dveh, nowMs + 510, 3)
+        checkTrue(st.rotProbeClear, "(hp-room-resume) 餘裕拉開後恢復原地轉")
+        st.uturn = nil
+        Dr.stop(0, nil)
+        checkTrue(callsWire == 1 and escWire < 0.05,
+            string.format("(hp-step-wire) stepFollow 單幀只讀 1 次 forwardKmh 且 B1 ESC 壓制（calls=%d esc=%.3f）", callsWire, escWire))
+    end
+    MinidoracatMiniMapAPI = oldApiTable
+    SandboxVars = oldSand
+end
+drive.scenarioSwingHairpinSlip()
+
 -- =====================================================================
 -- 總結
+
 -- =====================================================================
 closeScenario()
 print()

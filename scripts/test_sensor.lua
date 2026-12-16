@@ -1426,9 +1426,241 @@ local function scenarioTiltedOutline()
 end
 
 -- =====================================================================
+-- GH#9：driveway 專用的 probeSide 精準直行帶與硬物／鋪面診斷 detail
+-- =====================================================================
+local function scenarioDrivewayProbe()
+    scenario("GH#9 driveway probeSide：中門三格淨空、牆與開門同格、各類硬物與鋪面 detail、非 driveway 不變")
+    resetWorld()
+    local oldBaseVehicle, oldIsClient, oldSafeHouse = BaseVehicle, isClient, SafeHouse
+    BaseVehicle = {
+        allocVector3f = function()
+            local v = { _x = 0, _y = 0, _z = 0 }
+            function v:set(x, y, z) self._x, self._y, self._z = x, y, z or 0 return self end
+            function v:x() return self._x end
+            function v:y() return self._y end
+            function v:z() return self._z end
+            return v
+        end,
+        releaseVector3f = function() end,
+    }
+    local clientMode, allowSafe = false, true
+    isClient = function() return clientMode end
+    SafeHouse = { isSafehouseAllowTrepass = function() return allowSafe end }
+
+    local function propsOf(flags)
+        return {
+            has = function(_, k) return flags[k] ~= nil end,
+            get = function(_, k) return flags[k] end,
+        }
+    end
+    local function spriteOf(flags, solid)
+        local pr = propsOf(flags)
+        return {
+            shouldHaveCollision = function() return solid == true end,
+            getProperties = function() return pr end,
+        }
+    end
+    local function floorObj(name, water)
+        local fl = { [IsoFlagType.solidfloor] = true }
+        if water then
+            fl[IsoFlagType.water] = true
+            fl[IsoFlagType.solidtrans] = true
+        end
+        local sp = spriteOf(fl, water == true)
+        return {
+            getSpriteName = function() return name end,
+            getSprite = function() return sp end,
+            getProperties = function() return sp:getProperties() end,
+            getType = function() return nil end,
+        }
+    end
+    local function mkTile(gx, gy, floorName, outside, room, water)
+        local sq = newSquare()
+        sq._flags = {}
+        sq._outside = outside ~= false
+        sq._room = room
+        sq.isOutside = function(self) return self._outside end
+        sq.getRoom = function(self) return self._room end
+        sq.getProperties = function(self) return propsOf(self._flags) end
+        if floorName then
+            local f = floorObj(floorName, water)
+            sq._floor = f
+            sq._objs:add(f)
+        end
+        W.sq[key(gx, gy)] = sq
+        return sq
+    end
+    local function addDoor(sq, north, open, name)
+        local dFlag = north and IsoFlagType.doorN or IsoFlagType.doorW
+        local dwFlag = north and IsoFlagType.DoorWallN or IsoFlagType.DoorWallW
+        sq._flags[dFlag] = true
+        sq._flags[dwFlag] = true
+        sq._flags[IsoFlagType.open] = open and true or nil
+        local sp = spriteOf({ [dFlag] = true }, false)
+        sq._objs:add({
+            _class = "IsoDoor",
+            getSpriteName = function() return name or (open and "fixtures_doors_fences_01_39" or "fixtures_doors_fences_01_34") end,
+            getSprite = function() return sp end,
+            getProperties = function() return sp:getProperties() end,
+            getType = function() return nil end,
+        })
+    end
+    local function addWall(sq, name, wallFlag)
+        local fl = { [wallFlag or IsoFlagType.WallW] = true, [IsoFlagType.collideW] = true }
+        local sp = spriteOf(fl, true)
+        sq._objs:add({
+            getSpriteName = function() return name or "walls_exterior_house_01_16" end,
+            getSprite = function() return sp end,
+            getProperties = function() return sp:getProperties() end,
+            getType = function() return nil end,
+        })
+    end
+
+    local pcell = {
+        _vehs = {},
+        getGridSquare = function(_, gx, gy, _)
+            return W.sq[key(gx, gy)]
+        end,
+        getVehicles = function(self)
+            local i, list = 0, self._vehs
+            return {
+                iterator = function()
+                    return {
+                        hasNext = function() return i < #list end,
+                        next = function() i = i + 1 return list[i] end,
+                    }
+                end,
+            }
+        end,
+    }
+    local player = { _class = "IsoPlayer" }
+    local st = MDADSensor.newState()
+
+    -- (midgate) 重建 Riverside Motel 中門：6218/6223 草地，6219 柏油＋開門（排前）＋西磚柱東面牆，6220..6222 三格淨空柏油（6222 帶開門）
+    for gx = 6218, 6223 do
+        for gy = 5260, 5280 do
+            local fl = (gx >= 6219 and gx <= 6222) and "blends_street_01_96" or "blends_natural_01_21"
+            mkTile(gx, gy, fl, true, nil, false)
+        end
+    end
+    local sqWallDoor = W.sq[key(6219, 5274)]
+    addDoor(sqWallDoor, false, true, "fixtures_doors_fences_01_39") -- 開門故意排在牆前面
+    addWall(sqWallDoor, "walls_exterior_house_01_16", IsoFlagType.WallW)
+    addDoor(W.sq[key(6219, 5275)], false, true, "fixtures_doors_fences_01_38")
+    addDoor(W.sq[key(6222, 5274)], false, true, "fixtures_doors_fences_01_47")
+    addDoor(W.sq[key(6222, 5275)], false, true, "fixtures_doors_fences_01_46")
+
+    -- 舊寬帶 halfN=1.75 走 x=6221.5：撞到 6219 牆，且 detail 報 wall（開門不得蓋過牆）
+    local s1, hx1, hy1, k1, d1 = MDADSensor.probeSide(st, VEH, pcell, 6221.5, 5270, 0, -1, 1, 0, 8, 1.75, player)
+    check(s1 == "hard" and hx1 == 6219.5 and hy1 == 5274.5 and k1 == "hard" and d1 == "wall",
+        "(midgate-1.75) 舊寬帶 1.75m 命中 (6219,5274) 牆（got "
+        .. tostring(s1) .. "," .. tostring(hx1) .. "," .. tostring(hy1) .. "," .. tostring(k1) .. "," .. tostring(d1) .. "）")
+    -- 窄帶 halfN=1.46 (CarNormal squeeze+0.55) 與 halfN=1.45 (1.80m squeeze+0.45)：精準通過 6220..6222
+    local s2 = MDADSensor.probeSide(st, VEH, pcell, 6221.5, 5270, 0, -1, 1, 0, 8, 1.46, player)
+    checkEq(s2, "clear", "(midgate-1.46) CarNormal 窄帶 1.46m 精準通過 3 格門洞不碰 6219/6223")
+    local s3 = MDADSensor.probeSide(st, VEH, pcell, 6221.5, 5270, 0, -1, 1, 0, 8, 1.45, player)
+    checkEq(s3, "clear", "(midgate-1.45) 1.80m 緊窄帶 1.45m 精準通過 3 格門洞")
+    -- 寬車邊界相切 halfN=1.50：必命中 6219（不可把相切判 clear）
+    local s4, hx4, hy4, k4, d4 = MDADSensor.probeSide(st, VEH, pcell, 6221.5, 5270, 0, -1, 1, 0, 8, 1.50, player)
+    check(s4 == "hard" and hx4 == 6219.5 and hy4 == 5274.5 and k4 == "hard" and d4 == "wall",
+        "(midgate-1.50-tangent) 邊界相切 1.50m 必命中硬格牆（got " .. tostring(s4) .. "/" .. tostring(d4) .. "）")
+
+    -- (closed-door) 單格關門：報 hard / door
+    addDoor(W.sq[key(6221, 5274)], true, false, "fixtures_doors_fences_01_34")
+    local sd, hxd, hyd, kd, dd = MDADSensor.probeSide(st, VEH, pcell, 6221.5, 5270, 0, -1, 1, 0, 8, 1.45, player)
+    check(sd == "hard" and hxd == 6221.5 and hyd == 5274.5 and kd == "hard" and dd == "door",
+        "(closed-door) 關門命中回 hard/door（got " .. tostring(sd) .. "/" .. tostring(kd) .. "/" .. tostring(dd) .. "）")
+
+    -- (non-driveway) 非 driveway 呼叫（最後參數 nil）：行為與修前逐位元相同，detail 為 nil，且草地不判 hard
+    local ns, nhx, nhy, nk, nd = MDADSensor.probeSide(st, VEH, pcell, 6219.5, 5274.5, 0, -1, 1, 0, 0.2, 0.2, nil)
+    check(ns == "hard" and nhx == 6219.5 and nhy == 5274.5 and nk == "hard" and nd == nil,
+        "(non-driveway-hard) 非 driveway 呼叫 detail 保持 nil（got " .. tostring(ns) .. "/" .. tostring(nk) .. "/" .. tostring(nd) .. "）")
+    local ng, _, _, _, ngd = MDADSensor.probeSide(st, VEH, pcell, 6218.5, 5270.5, 0, -1, 1, 0, 0.2, 0.2, nil)
+    check(ng == "clear" and ngd == nil, "(non-driveway-grass) 非 driveway 呼叫不擋草地")
+
+    -- (details) 逐一驗證硬物／水／鋪面／室內／未載入／安全屋／步行玩家／他車的 detail
+    local function probeOne(gx, gy)
+        return MDADSensor.probeSide(st, VEH, pcell, gx + 0.5, gy + 0.5, 1, 0, 0, 1, 0.2, 0.2, player)
+    end
+    local gx0, gy0 = 7000, 7000
+    -- thumpable
+    local sqT = mkTile(gx0 + 1, gy0, "blends_street_01_16", true, nil, false)
+    local thSp = spriteOf({ BlocksPlacement = "" }, false)
+    local thObj = { _class = "IsoThumpable", getSpriteName = function() return "carpentry_wall_01" end,
+        getSprite = function() return thSp end, getProperties = function() return thSp:getProperties() end,
+        getType = function() return nil end, isBlockAllTheSquare = function() return true end }
+    sqT._objs:add(thObj); sqT._spec:add(thObj)
+    local a, _, _, b, c = probeOne(gx0 + 1, gy0)
+    check(a == "hard" and b == "hard" and c == "thumpable", "(detail-thumpable) got " .. tostring(a) .. "/" .. tostring(b) .. "/" .. tostring(c))
+    -- tree
+    local sqTr = mkTile(gx0 + 2, gy0, "blends_street_01_16", true, nil, false)
+    local trSp = spriteOf({}, false)
+    sqTr._objs:add({ _class = "IsoTree", getSpriteName = function() return "e_americanholly_1_1" end,
+        getSprite = function() return trSp end, getProperties = function() return trSp:getProperties() end, getType = function() return nil end })
+    a, _, _, b, c = probeOne(gx0 + 2, gy0)
+    check(a == "hard" and b == "hardThin" and c == "tree", "(detail-tree) got " .. tostring(a) .. "/" .. tostring(b) .. "/" .. tostring(c))
+    -- thin post
+    local sqP = mkTile(gx0 + 3, gy0, "blends_street_01_16", true, nil, false)
+    local pSp = spriteOf({ HitByCar = "" }, false)
+    sqP._objs:add({ getSpriteName = function() return "fencing_01_19" end,
+        getSprite = function() return pSp end, getProperties = function() return pSp:getProperties() end, getType = function() return nil end })
+    a, _, _, b, c = probeOne(gx0 + 3, gy0)
+    check(a == "hard" and b == "hardThin" and c == "thin", "(detail-thin) got " .. tostring(a) .. "/" .. tostring(b) .. "/" .. tostring(c))
+    -- plain solid
+    local sqS = mkTile(gx0 + 4, gy0, "blends_street_01_16", true, nil, false)
+    local sSp = spriteOf({ [IsoFlagType.solid] = true }, true)
+    sqS._objs:add({ getSpriteName = function() return "industry_01_0" end,
+        getSprite = function() return sSp end, getProperties = function() return sSp:getProperties() end, getType = function() return nil end })
+    a, _, _, b, c = probeOne(gx0 + 4, gy0)
+    check(a == "hard" and b == "hard" and c == "solid", "(detail-solid) got " .. tostring(a) .. "/" .. tostring(b) .. "/" .. tostring(c))
+    -- water
+    mkTile(gx0 + 5, gy0, "blends_natural_02_1", true, nil, true)
+    a, _, _, b, c = probeOne(gx0 + 5, gy0)
+    check(a == "hard" and b == "water" and c == "water", "(detail-water) got " .. tostring(a) .. "/" .. tostring(b) .. "/" .. tostring(c))
+    -- grass / gravel / sidewalk / nil floor
+    mkTile(gx0 + 6, gy0, "blends_natural_01_21", true, nil, false)
+    a, _, _, b, c = probeOne(gx0 + 6, gy0)
+    check(a == "hard" and b == "surface" and c == "blends_natural_01_21", "(detail-grass) got " .. tostring(b) .. "/" .. tostring(c))
+    mkTile(gx0 + 7, gy0, "blends_street_01_48", true, nil, false)
+    a, _, _, b, c = probeOne(gx0 + 7, gy0)
+    check(a == "hard" and b == "surface" and c == "blends_street_01_48", "(detail-gravel) got " .. tostring(b) .. "/" .. tostring(c))
+    mkTile(gx0 + 8, gy0, "floors_exterior_tilesandstone_01_0", true, nil, false)
+    a, _, _, b, c = probeOne(gx0 + 8, gy0)
+    check(a == "hard" and b == "surface" and c == "floors_exterior_tilesandstone_01_0", "(detail-sidewalk) got " .. tostring(b) .. "/" .. tostring(c))
+    mkTile(gx0 + 9, gy0, nil, true, nil, false)
+    a, _, _, b, c = probeOne(gx0 + 9, gy0)
+    check(a == "hard" and b == "surface" and c == "none", "(detail-nil-floor) got " .. tostring(b) .. "/" .. tostring(c))
+    -- indoor & room
+    mkTile(gx0 + 10, gy0, "blends_street_01_16", false, nil, false)
+    a, _, _, b, c = probeOne(gx0 + 10, gy0)
+    check(a == "hard" and b == "indoor" and c == "indoor", "(detail-indoor) got " .. tostring(b) .. "/" .. tostring(c))
+    mkTile(gx0 + 11, gy0, "blends_street_01_16", true, {}, false)
+    a, _, _, b, c = probeOne(gx0 + 11, gy0)
+    check(a == "hard" and b == "indoor" and c == "room", "(detail-room) got " .. tostring(b) .. "/" .. tostring(c))
+    -- unloaded
+    a, _, _, b, c = probeOne(gx0 + 12, gy0)
+    check(a == "unloaded" and b == "gridSquare" and c == "unloaded", "(detail-unloaded) got " .. tostring(a) .. "/" .. tostring(b) .. "/" .. tostring(c))
+    -- safehouse
+    mkTile(gx0 + 13, gy0, "blends_street_01_16", true, nil, false)
+    clientMode, allowSafe = true, false
+    a, _, _, b, c = probeOne(gx0 + 13, gy0)
+    check(a == "hard" and b == "safehouse" and c == "safehouse", "(detail-safehouse) got " .. tostring(b) .. "/" .. tostring(c))
+    clientMode, allowSafe = false, true
+    -- walking player
+    local sqPl = mkTile(gx0 + 14, gy0, "blends_street_01_16", true, nil, false)
+    sqPl._mov:add({ _class = "IsoPlayer", isDead = function() return false end, getVehicle = function() return nil end })
+    a, _, _, b, c = probeOne(gx0 + 14, gy0)
+    check(a == "hard" and b == "player" and c == "player", "(detail-player) got " .. tostring(b) .. "/" .. tostring(c))
+
+    BaseVehicle, isClient, SafeHouse = oldBaseVehicle, oldIsClient, oldSafeHouse
+    resetWorld()
+end
+
+-- =====================================================================
 scenarioCorpseAxis()
 scenarioCorpseBands()
 scenarioFullRange()
+
 scenarioFrameAdaptation()
 scenarioAffordableShrink()
 scenarioUnloadedFrontier()
@@ -1441,7 +1673,62 @@ scenarioAnimalsPlayers()
 scenarioHardSprite()
 scenarioThinPosts()
 scenarioSolidThumpable()
+scenario("極端限速物只作單格留邊提示，不變成牆或一般軟障礙")
+do
+    resetWorld()
+    local st = newSensor(80, 4, 0)
+    local function slow(dx, factor, dy)
+        local p = { has = function(_, k) return k == "CarSlowFactor" end,
+            get = function(_, k) if k == "CarSlowFactor" then return factor end end }
+        local sp = { getProperties = function() return p end, shouldHaveCollision = function() return false end }
+        squareAt(X0 + dx, Y0 + (dy or 3))._objs:add({ getSpriteName = function() return "floor_" .. factor end,
+            getSprite = function() return sp end, getType = function() return false end })
+    end
+    slow(10, "10", -2)
+    slow(12, "10", 5)
+    slow(24, "9")
+    slow(25, "10")
+    slow(63, "10") -- 同一輪內還有另一個相距 38 m 的極慢格，不算連續地板
+    check(runRound(st) and st.slowX == X0 + 25 and st.slowY == Y0 + 3 and st.hardN == 0 and st.softN == 0,
+        "(slow-one) 只留 10 的格心，不擋路")
+    slow(26, "10")
+    check(runRound(st) and st.slowX == nil and st.slowY == nil and st.hardN == 0,
+        "(slow-row) 成排不動方向，不殘留上輪提示")
+    resetWorld()
+    slow(16, "10")
+    check(runRound(st) and st.slowX == X0 + 16, "(slow-new) 換場景後重算")
+    MDADSensor.reset(st)
+    check(st.slowX == nil and st.slowY == nil, "(slow-reset) 路線失效同步清除")
+end
+scenario("斜台只降速：認有物理網格的坡面地板，普通橋面、側邊斜台不影響行車")
+do
+    resetWorld()
+    local st = newSensor(80, 4, 0)
+    local function tile(dx, dy, name, flags)
+        local p = { has = function(_, k) return flags[k] == true end }
+        local sp = { getProperties = function() return p end, shouldHaveCollision = function() return false end }
+        squareAt(X0 + dx, Y0 + dy)._objs:add({ getSpriteName = function() return name end,
+            getSprite = function() return sp end, getType = function() return nil end })
+    end
+    local ramp = { solidfloor = true, PhysicsMesh = true, SlopedSurfaceDirection = true }
+    tile(12, 0, "mesh", { solidfloor = true, PhysicsMesh = true })
+    tile(14, 0, "paint", { solidfloor = true, SlopedSurfaceDirection = true })
+    tile(16, 0, "object", { PhysicsMesh = true, SlopedSurfaceDirection = true })
+    tile(18, 5, "custom_ramp", ramp)
+    check(runRound(st) and st.rampNearS == nil, "(ramp-clear) 無車道內實體斜面")
+    tile(30, 0, "custom_ramp", ramp)
+    tile(40, 0, "custom_ramp", ramp)
+    check(runRound(st) and st.rampNearS == 30 and st.hardN == 0 and st.softN == 0,
+        "(ramp-first) 只對最近一段坡面減速，不進障礙物點雲")
+    resetWorld()
+    check(runRound(st) and st.rampNearS == nil, "(ramp-pass) 過坡後解除")
+    tile(25, 0, "custom_ramp", ramp)
+    check(runRound(st) and st.rampNearS == 25, "(ramp-next) 下一座斜台重算")
+    MDADSensor.reset(st)
+    check(st.rampNearS == nil, "(ramp-reset) 路線失效清除")
+end
 scenarioTiltedOutline()
+scenarioDrivewayProbe()
 
 closeScenario()
 print()

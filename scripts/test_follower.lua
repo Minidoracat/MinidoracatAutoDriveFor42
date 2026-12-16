@@ -5757,6 +5757,485 @@ do
         string.format("弧上切線追蹤轉進前饋斜率（err %s／%s）", tostring(e0), tostring(e1)))
 end
 
+-- =====================================================================
+-- 1214 自訂路反折與 ≥150° 急折防護：不刪點取捷徑，從投影／前視／切線追蹤治本，
+-- 同時保護真髮夾（KY79 不削草地溪）、合法 180° 回轉（靠右不死鎖、盡頭不超跑）與窄路髮夾。
+-- =====================================================================
+scenario("1214 自訂路反折防線單元契約：kinkRelease 守界、findArcInWindow 不跨急折、≥150° 鉗制與遲滯、adjustArm 對稱仲裁、kinkExitS 切線閘")
+do
+    -- 違規證明（temp/mdad1214/fold_dd36_vp/）：分別拔除 (a) kinkRelease 守界、(b) findArcInWindow 遇急折停止、
+    -- (c) ≥150° 頂點鉗制／rotating 遲滯／單趟不跳雙折點、(d) adjustArm 對稱前跳與防退臂、(e) kinkExitS 切線閘，
+    -- 對應斷言逐一轉紅。
+    local D = MDADDynamics
+    local CAR = { valid = true, geometryValid = true, halfW = 0.81, halfL = 2.37, rMin = 3.03, wheelbase = 2.66,
+        delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 90, lookScale = math.sqrt(2.66 / 1.35) }
+    local F350 = { valid = true, geometryValid = true, halfW = 0.95, halfL = 3.1, rMin = 4.32, wheelbase = 3.6,
+        delta0Safe = 0.65, deltaVSafe = 0.20, maxSpeed = 80, lookScale = math.sqrt(3.6 / 1.35) }
+    local VOLVO = { valid = true, geometryValid = true, halfW = 0.76, halfL = 2.23, rMin = 2.76, wheelbase = 2.42,
+        delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 80, lookScale = math.sqrt(2.42 / 1.35) }
+    local function wrap(a)
+        while a > math.pi do a = a - 2 * math.pi end
+        while a < -math.pi do a = a + 2 * math.pi end
+        return a
+    end
+    local function mkCustom(coords, widths, custom)
+        local pts, sw, ss, sc = {}, {}, {}, {}
+        for i = 1, #coords do
+            pts[#pts + 1] = coords[i][1]
+            pts[#pts + 1] = coords[i][2]
+            if i > 1 then
+                sw[i - 1] = type(widths) == "table" and widths[i - 1] or widths
+                ss[i - 1] = "paved"
+                sc[i - 1] = custom == true
+            end
+        end
+        return { pts = pts, segWidth = sw, segSurface = ss, segCustom = sc }
+    end
+    local function buildVp(route, vp)
+        local p = assert(F.begin(F.despikeRoute(route), vp.maxSpeed, 4, vp))
+        p.lookScale = vp.lookScale
+        while not p.ready do F.stepBuild(p, 4096) end
+        return p
+    end
+
+    -- (1) kinkRelease 守界：短臂 148.1°（Case 4 w=16 b=3）不炸 laneExtra=+21m；176° 反折（Case 3）不炸交接圓心
+    local r4e = mkCustom({
+        { 7121, 3505.5 }, { 7120.5, 3460.5 }, { 7119.5, 3449.5 },
+        { 7116, 3448.5 }, { 7119.5, 3447.5 }, { 7180, 3447.5 },
+    }, { 9, 9, 16, 16, 16 }, true)
+    local p4e = buildVp(r4e, CAR)
+    local st4 = F.newState()
+    F.setLaneBias(st4, 3.0)
+    st4.idx, st4.needsProjection = 3, false
+    F.control(p4e, st4, 7118.0, 3449.0, p4e.segH[3], 12, DT)
+    checkTrue(st4.sTarget - st4.projS < 10, string.format(
+        "(1a) 短臂 148.1° w=16 b=3：sTarget 不爆衝（sT−sNow %.2f < 10；未守界為 +27m）", st4.sTarget - st4.projS))
+
+    local r3 = mkCustom({
+        { 7051.5, 3559.5 }, { 7042.5, 3574.5 }, { 7045, 3576.5 }, { 7044, 3583 },
+        { 7045, 3571 }, { 7036.5, 3569 }, { 7036.5, 3565.5 },
+    }, 10, true)
+    local p3 = buildVp(r3, CAR)
+    local st3 = F.newState()
+    F.setLaneBias(st3, 2.5)
+    st3.idx, st3.needsProjection = 3, false -- seg 3->4 是 +176° 反折
+    F.control(p3, st3, 7043.0, 3581.0, p3.segH[4], 5, DT) -- 在頂點 (7044,3583) 2.2m 內、靠右入臂側、車頭已朝出臂
+    checkEq(st3.idx, 4, "(1b) 176° 反折靠右調頭後：交接圓心不炸飛，投影順利交接到出臂 seg 4")
+
+    -- (2) findArcInWindow：前視跨過非弧急折／反折時不偷開下游圓弧切線追蹤；過折點後正常進弧
+    local st3a = F.newState()
+    F.setLaneBias(st3a, 2.5)
+    st3a.idx, st3a.needsProjection = 3, false
+    local _, _, _, _, err3a = F.control(p3, st3a, 7044.8, 3578.0, p3.segH[3], 12, DT)
+    checkNil(F.findArcInWindow(p3, 3, 6), "(2a) findArcInWindow 遇 176° 非弧反折即停，不摸下游 SEG_ARC")
+    checkFalse(st3a.laneTangent, "(2b) 反折入臂未跨過反折點：不偷開 laneTangent")
+    checkTrue(math.abs(err3a) < math.rad(45) and not st3a.rotating,
+        string.format("(2c) 反折入臂航向誤差正常（|err| %.1f° < 45°、不誤進調頭）", math.deg(math.abs(err3a))))
+    local firstArc3
+    for i = 4, p3.n - 1 do if p3.segKind[i] == D.SEG_ARC then firstArc3 = i break end end
+    checkEq(F.findArcInWindow(p3, 4, firstArc3), firstArc3,
+        "(2d) 反面：已在出臂 seg 4、中間無急折時 findArcInWindow 照常找到下游圓弧")
+
+    -- (3) ≥150° 頂點鉗制、rotating 放行遲滯、與單趟不跳過兩個 >90° 折點
+    local rU = mkCustom({ { 0, 0 }, { 50, 0 }, { 0, 0.5 } }, 8, false)
+    local pU = buildVp(rU, CAR)
+    local stU = F.newState()
+    stU.idx, stU.needsProjection = 1, false
+    F.setRuntimeLimits(stU, 2.5, 6.0, 6.0, 2.5)
+    local _, tgtU6, _, _, errU6 = F.control(pU, stU, 44, 0, 0, 12, DT) -- 距頂點 6m（> foldReleaseDist 3.03m）
+    checkTrue(stU.kinkHeld ~= nil and math.abs(stU.kinkHeld - pU.s[2]) < 1e-6 and stU.sTarget <= pU.s[2] + 1e-6,
+        string.format("(3a) 180° 頂點前 6m：鉗在頂點不提前跳到對向臂（sT=%.2f / sV=%.2f）", stU.sTarget, pU.s[2]))
+    checkTrue(math.abs(errU6) < math.rad(10) and not stU.rotating,
+        "(3b) 180° 頂點前 6m：直開向頂點、不提早切彎或誤進調頭")
+    local stUfast = F.newState()
+    stUfast.idx, stUfast.needsProjection = 1, false
+    F.setRuntimeLimits(stUfast, 2.5, 6.0, 6.0, 2.5)
+    local _, tgtU4 = F.control(pU, stUfast, 46, 0, 0, 30, DT) -- 距頂點 4.0m（距放行點 0.97m）
+    checkTrue(tgtU4 < 22 and stUfast.profileWhy == "look", string.format(
+        "(3c) arcLookaheadMs 同步在 ≥150° 放行點前壓速（%.1f < 22 km/h，why=%s；未壓為 ~30）",
+        tgtU4, tostring(stUfast.profileWhy)))
+
+    -- 放行遲滯：剛進 rotating 時微退 0.25m 不被折點重鉗
+    local stH = F.newState()
+    stH.idx, stH.needsProjection = 1, false
+    local relU = F.foldReleaseDist(pU, stH) -- rotating=false -> 3.03m
+    stH.rotating = true
+    local relUrot = F.foldReleaseDist(pU, stH)
+    checkTrue(relUrot > relU + 1.0, string.format("(3d) foldReleaseDist 在 rotating 時帶遲滯（%.2f -> %.2f）", relU, relUrot))
+    F.control(pU, stH, 50 - relU - 0.25, 0, 0, 3, DT)
+    checkNil(stH.kinkHeld, "(3e) 正在 rotating 微退 0.25m：不重鉗頂點（防邊界震盪 4x UTURN）")
+
+    -- 單趟不跳過兩個 >90° 折點（Case 2：-166° 緊接 +113.8°）
+    local r2 = mkCustom({
+        { 10018.5, 4955 }, { 9964.5, 4956 }, { 9962.5, 4954 },
+        { 9964, 4956.5 }, { 9960, 4957 }, { 9952.5, 4963 },
+    }, 9, true)
+    local p2v = buildVp(r2, VOLVO)
+    local foldIdx2
+    for i = 1, p2v.n - 2 do
+        if math.abs(wrap(p2v.segH[i + 1] - p2v.segH[i])) > math.rad(150) then foldIdx2 = i break end
+    end
+    checkTrue(foldIdx2 ~= nil, "(3f) 前提：Case 2 Volvo 剖面保留 -166° 反折頂點")
+    if foldIdx2 then
+        local st2 = F.newState()
+        F.setLaneBias(st2, 2.25)
+        st2.idx, st2.needsProjection = foldIdx2, false
+        local mx = (p2v.x[foldIdx2] + p2v.x[foldIdx2 + 1]) * 0.5
+        local my = (p2v.y[foldIdx2] + p2v.y[foldIdx2 + 1]) * 0.5
+        F.control(p2v, st2, mx, my, p2v.segH[foldIdx2], 12, DT)
+        checkTrue(st2.kinkHeld ~= nil and math.abs(st2.kinkHeld - p2v.s[foldIdx2 + 2]) < 1e-6,
+            string.format("(3g) Case 2 單趟不連跳兩急折：放行 -166° 後仍鉗在下一個 +113.8° 頂點（kh=%s）", tostring(st2.kinkHeld)))
+    end
+
+    -- (4) adjustArm 對稱前跳與防退臂（含安全邊界反面斷言）
+    local stU1 = F.newState()
+    F.setLaneBias(stU1, 2.0)
+    stU1.idx, stU1.needsProjection = 1, false
+    -- 車在頂點前 2m、靠右 +2m（離入臂 y=0 比離出臂 y=0.5 遠/近？反轉看 y=-1.5：離入臂 1.5 < 離出臂 2.0）
+    F.control(pU, stU1, 48, -1.5, math.pi, 3, DT)
+    checkEq(stU1.idx, 2, "(4a) 180° 靠側調頭（離入臂較近但車頭已朝出臂且在交接圓內）：主動交接到出臂")
+
+    -- 反面 1：還在入臂（已有上幀行進歷史）、車頭仍朝入臂，即使在交接圓內且靠出臂側也不提前跳臂
+    local stU2 = F.newState()
+    F.setLaneBias(stU2, 2.0)
+    stU2.idx, stU2.needsProjection = 1, false
+    stU2.projS, stU2.projX, stU2.projY = 46.8, 46.8, 2.0
+    F.control(pU, stU2, 47, 2.0, 0, 12, DT)
+    checkEq(stU2.idx, 1, "(4b) 反面：入臂頂點前 3m 車頭仍朝入臂，不得提前跳到出臂")
+
+    -- 反面 2：離頂點 20m（交接圓外），即使車頭朝出臂也不遠距跳臂
+    local stU3 = F.newState()
+    F.setLaneBias(stU3, 2.0)
+    stU3.idx, stU3.needsProjection = 1, false
+    stU3.projS, stU3.projX, stU3.projY = 30.1, 30.1, -1.5
+    F.control(pU, stU3, 30, -1.5, math.pi, 3, DT)
+    checkEq(stU3.idx, 1, "(4c) 反面：交接圓外（距頂點 20m）即使反向也不遠距跳到出臂")
+
+    -- 113.8° 髮夾對稱防乒乓（Case 2 Volvo seg foldIdx2+1 -> foldIdx2+2）
+    if foldIdx2 then
+        local stP = F.newState()
+        F.setLaneBias(stP, 2.25)
+        stP.idx, stP.needsProjection = foldIdx2 + 1, false
+        F.control(p2v, stP, 9961.73, 4954.50, math.rad(138.1), 12, DT)
+        checkEq(stP.idx, foldIdx2 + 2, "(4d) 113.8° 髮夾交接圓內已轉向出臂（離出臂 35°）：主動交接到出臂")
+        F.control(p2v, stP, 9961.64, 4954.57, math.rad(140.5), 12, DT)
+        checkEq(stP.idx, foldIdx2 + 2, "(4e) 對稱防退臂：次幀同位置穩留出臂，不與入臂打乒乓")
+    end
+
+    -- 反面 3：needsProjection=true（讓位恢復）不套對稱前跳，照舊定位真實車位段
+    local stNP = F.newState()
+    F.setLaneBias(stNP, 2.0)
+    stNP.idx, stNP.needsProjection = 1, true
+    F.control(pU, stNP, 48, -1.5, math.pi, 0, DT)
+    checkEq(stNP.idx, 1, "(4f) 反面：needsProjection 明確重定位不套前跳交接")
+
+    -- (5) kinkExitS ~= nil 期間不開非 ov 的 laneTangent（防大外甩被下游圓弧切線帶飛）
+    local p3f = buildVp(r3, F350)
+    local stKE = F.newState()
+    F.setLaneBias(stKE, 2.5)
+    stKE.idx, stKE.needsProjection = 4, false
+    stKE.kinkExitS = p3f.s[4] -- 仍在 176° 折點收正期
+    F.control(p3f, stKE, 7050.8, 3579.2, math.rad(-80), 12, DT)
+    checkFalse(stKE.laneTangent, "(5a) 急折點收正期（kinkExitS~=nil）大橫偏靠近下游圓弧：不開非 ov laneTangent")
+    stKE.kinkExitS = nil
+    F.control(p3f, stKE, 7050.8, 3579.2, math.rad(-80), 12, DT)
+    checkTrue(stKE.laneTangent, "(5b) 反面：收正完成（kinkExitS==nil）後同位置正常開啓 laneTangent")
+end
+
+scenario("1214 四條匿名自訂路折返閉環回歸：不發 4x UTURN、不卡死、despikeRoute 不放寬取捷徑")
+do
+    local D = MDADDynamics
+    local VOLVO = { valid = true, geometryValid = true, halfW = 0.76, halfL = 2.23, rMin = 2.76, wheelbase = 2.42,
+        delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 80, lookScale = math.sqrt(2.42 / 1.35) }
+    local CAR = { valid = true, geometryValid = true, halfW = 0.81, halfL = 2.37, rMin = 3.03, wheelbase = 2.66,
+        delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 90, lookScale = math.sqrt(2.66 / 1.35) }
+    local F350 = { valid = true, geometryValid = true, halfW = 0.95, halfL = 3.1, rMin = 4.32, wheelbase = 3.6,
+        delta0Safe = 0.65, deltaVSafe = 0.20, maxSpeed = 80, lookScale = math.sqrt(3.6 / 1.35) }
+    local function wrap(a)
+        while a > math.pi do a = a - 2 * math.pi end
+        while a < -math.pi do a = a + 2 * math.pi end
+        return a
+    end
+    local function mkRoute(name, coords, widths)
+        local pts, sw, ss, sc = {}, {}, {}, {}
+        for i = 1, #coords do
+            pts[#pts + 1] = coords[i][1]
+            pts[#pts + 1] = coords[i][2]
+            if i > 1 then
+                sw[i - 1] = type(widths) == "table" and widths[i - 1] or widths
+                ss[i - 1] = "paved"
+                sc[i - 1] = true
+            end
+        end
+        return { name = name, pts = pts, segWidth = sw, segSurface = ss, segCustom = sc }
+    end
+    local function minDistToRaw(x, y, pts)
+        local best = math.huge
+        for i = 1, #pts / 2 - 1 do
+            local d2 = D.distanceToSegmentSq(x, y, pts[i * 2 - 1], pts[i * 2], pts[i * 2 + 1], pts[i * 2 + 2])
+            if d2 < best then best = d2 end
+        end
+        return math.sqrt(best)
+    end
+    local function runLoop(route, vp, biasScale, rotMode)
+        local p = assert(F.begin(F.despikeRoute(route), vp.maxSpeed, 4, vp))
+        p.lookScale = vp.lookScale
+        while not p.ready do F.stepBuild(p, 4096) end
+        local st = F.newState()
+        F.setRuntimeLimits(st, 2.5, 6.0, 6.0, 2.5)
+        local x, y, h, v, dt = p.x[1], p.y[1], p.segH[1], 0, 1 / 30
+        local uturns, wasRot, rotArmed, maxD = 0, false, false, 0
+        for _ = 1, 5000 do
+            local d = minDistToRaw(x, y, route.pts)
+            if d > maxD then maxD = d end
+            local b = biasScale > 0 and math.min(3.0, (p.segWidth[st.idx or 1] or 8) * 0.25 * biasScale) or 0
+            F.setLaneBias(st, b)
+            local steer, tgtKmh, _, reached, err, _, latS = F.control(p, st, x, y, h, v * KMH, dt)
+            if reached then return "REACHED", uturns, maxD end
+            if st.rotating and not wasRot then
+                rotArmed = false
+                uturns = uturns + 1
+                if uturns >= 4 then return "4xUTURN", uturns, maxD end
+            end
+            wasRot = st.rotating
+            if st.rotating then
+                if rotMode == "block" then
+                    local tgt = 3 / KMH
+                    if v < tgt then v = math.min(tgt, v + 2 * dt) else v = math.max(tgt, v - 5 * dt) end
+                    h = wrap(h + (err >= 0 and 1 or -1) * 0.2 * dt)
+                elseif rotMode == "jiggle" then
+                    if not rotArmed then
+                        v = math.max(-0.5, v - 14 * dt)
+                        if v <= -0.45 then rotArmed = true; v = 0 end
+                    else
+                        v = 0
+                        h = wrap(h + (err >= 0 and 1 or -1) * 1.8 * dt)
+                    end
+                else
+                    if not rotArmed and v * KMH <= 8 then rotArmed = true end
+                    if not rotArmed or v * KMH > 5 then v = math.max(0, v - 12 * dt)
+                    else v = math.max(0, v - 6 * dt); h = wrap(h + (err >= 0 and 1 or -1) * 1.8 * dt) end
+                end
+            else
+                local tgt = tgtKmh / KMH
+                if v < tgt then v = math.min(tgt, v + 2.5 * dt) else v = math.max(tgt, v - 8.5 * dt) end
+                local latDev = latS - F.laneBiasAt(p, b, st.idx, st.projS)
+                local xg, xm = D.crossTrackGains(false, false, st.curveHardActive, st.kinkExitS ~= nil, false, latDev, st)
+                local ct = (v * KMH >= 3) and D.crossTrackSteer(latDev, v * KMH, nil, xg, xm) or 0
+                local cmd = math.max(-5, math.min(5, steer - ct))
+                local yaw = math.max(-v / vp.rMin, math.min(v / vp.rMin, cmd * 0.4 * math.min(1, (v * KMH) / 12)))
+                h = wrap(h + yaw * dt)
+            end
+            x = x + math.cos(h) * v * dt
+            y = y + math.sin(h) * v * dt
+        end
+        return "TIMEOUT", uturns, maxD
+    end
+
+    local c1 = mkRoute("Case1_W7", {
+        { 9973.5, 3986.5 }, { 9967.5, 3994 }, { 9964.5, 3994.5 }, { 9964, 3990.5 },
+        { 9963.5, 3992 }, { 9965.5, 3994.5 }, { 9958, 4004.5 }, { 9958, 4200 },
+    }, 7)
+    local c2 = mkRoute("Case2_W9", {
+        { 10018.5, 4955 }, { 9964.5, 4956 }, { 9962.5, 4954 },
+        { 9964, 4956.5 }, { 9960, 4957 }, { 9952.5, 4963 },
+    }, 9)
+    local c3 = mkRoute("Case3_W10", {
+        { 7051.5, 3559.5 }, { 7042.5, 3574.5 }, { 7045, 3576.5 }, { 7044, 3583 },
+        { 7045, 3571 }, { 7036.5, 3569 }, { 7036.5, 3565.5 },
+    }, 10)
+    local c4 = mkRoute("Case4_W9_16", {
+        { 7121, 3505.5 }, { 7120.5, 3460.5 }, { 7119.5, 3449.5 },
+        { 7116, 3448.5 }, { 7119.5, 3447.5 },
+    }, { 9, 9, 16, 16 })
+    local c4n = mkRoute("Case4_extN", {
+        { 7121, 3505.5 }, { 7120.5, 3460.5 }, { 7119.5, 3449.5 },
+        { 7116, 3448.5 }, { 7119.5, 3447.5 }, { 7119.5, 3400 },
+    }, { 9, 9, 16, 16, 9 })
+
+    -- 反面防捷徑：despikeRoute 不放寬（僅 Case 1 刪既有的 1.58m < SPIKE_M=2 殘點，其餘完整保留原折返頂點）
+    checkEq(F.despikeRoute(c1).despiked, 1, "防捷徑：Case 1 只刪 <2m 單殘點，保留 2.69m/3.20m 163.1° 反折")
+    checkNil(F.despikeRoute(c2).despiked, "防捷徑：Case 2 不刪 2.83m/2.92m 反折（保留給世界障礙驗證）")
+    checkNil(F.despikeRoute(c3).despiked, "防捷徑：Case 3 不刪 6.58m/12.04m 反折（保留給世界障礙驗證）")
+    checkNil(F.despikeRoute(c4).despiked, "防捷徑：Case 4 不刪 3.64m/3.64m 148.1° 折返（保留給世界障礙驗證）")
+
+    for _, r in ipairs({ c1, c2, c3, c4, c4n }) do
+        for _, tc in ipairs({
+            { "Volvo b=1", VOLVO, 1, "spin" },
+            { "Car b=0", CAR, 0, "spin" },
+            { "Car b=1", CAR, 1, "spin" },
+            { "Car jiggle", CAR, 1, "jiggle" },
+            { "Car block", CAR, 1, "block" },
+            { "F350 b=1", F350, 1, "spin" },
+        }) do
+            local res, u, maxD = runLoop(r, tc[2], tc[3], tc[4])
+            checkTrue(res == "REACHED" and u < 4, string.format(
+                "%s %s => %s（uturn=%d, maxRawDist=%.2fm）", r.name, tc[1], res, u, maxD))
+        end
+    end
+end
+
+scenario("1214 真髮夾 KY79、合法 180° 回轉與窄路髮夾保護：不削草地溪、不死鎖、不超跑死路盡頭")
+do
+    local D = MDADDynamics
+    local VOLVO = { valid = true, geometryValid = true, halfW = 0.76, halfL = 2.23, rMin = 2.76, wheelbase = 2.42,
+        delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 80, lookScale = math.sqrt(2.42 / 1.35) }
+    local CAR = { valid = true, geometryValid = true, halfW = 0.81, halfL = 2.37, rMin = 3.03, wheelbase = 2.66,
+        delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 90, lookScale = math.sqrt(2.66 / 1.35) }
+    local F350 = { valid = true, geometryValid = true, halfW = 0.95, halfL = 3.1, rMin = 4.32, wheelbase = 3.6,
+        delta0Safe = 0.65, deltaVSafe = 0.20, maxSpeed = 80, lookScale = math.sqrt(3.6 / 1.35) }
+    local function wrap(a)
+        while a > math.pi do a = a - 2 * math.pi end
+        while a < -math.pi do a = a + 2 * math.pi end
+        return a
+    end
+    local function mkRoute(coords, widths)
+        local pts, sw, ss = {}, {}, {}
+        for i = 1, #coords do
+            pts[#pts + 1] = coords[i][1]
+            pts[#pts + 1] = coords[i][2]
+            if i > 1 then
+                sw[i - 1] = type(widths) == "table" and widths[i - 1] or widths
+                ss[i - 1] = "paved"
+            end
+        end
+        return { pts = pts, segWidth = sw, segSurface = ss }
+    end
+    local function minDistToRaw(x, y, pts)
+        local best = math.huge
+        for i = 1, #pts / 2 - 1 do
+            local d2 = D.distanceToSegmentSq(x, y, pts[i * 2 - 1], pts[i * 2], pts[i * 2 + 1], pts[i * 2 + 2])
+            if d2 < best then best = d2 end
+        end
+        return math.sqrt(best)
+    end
+    local function runGuard(route, vp, biasScale, apexX, apexY)
+        local p = assert(F.begin(F.despikeRoute(route), vp.maxSpeed, 4, vp))
+        p.lookScale = vp.lookScale
+        while not p.ready do F.stepBuild(p, 4096) end
+        local st = F.newState()
+        F.setRuntimeLimits(st, 2.5, 6.0, 6.0, 2.5)
+        local x, y, h, v, dt = p.x[1], p.y[1], p.segH[1], 0, 1 / 30
+        local uturns, wasRot, rotArmed, maxD, minApex, maxX = 0, false, false, 0, math.huge, -math.huge
+        for _ = 1, 5000 do
+            local d = minDistToRaw(x, y, route.pts)
+            if d > maxD then maxD = d end
+            if x > maxX then maxX = x end
+            if apexX then
+                local da = math.sqrt((x - apexX) ^ 2 + (y - apexY) ^ 2)
+                if da < minApex then minApex = da end
+            end
+            local b = biasScale > 0 and math.min(3.0, (p.segWidth[st.idx or 1] or 8) * 0.25 * biasScale) or 0
+            F.setLaneBias(st, b)
+            local steer, tgtKmh, _, reached, err, _, latS = F.control(p, st, x, y, h, v * KMH, dt)
+            if reached then return "REACHED", uturns, maxD, minApex, maxX end
+            if st.rotating and not wasRot then
+                rotArmed = false
+                uturns = uturns + 1
+                if uturns >= 4 then return "4xUTURN", uturns, maxD, minApex, maxX end
+            end
+            wasRot = st.rotating
+            if st.rotating then
+                if not rotArmed and v * KMH <= 8 then rotArmed = true end
+                if not rotArmed or v * KMH > 5 then v = math.max(0, v - 12 * dt)
+                else v = math.max(0, v - 6 * dt); h = wrap(h + (err >= 0 and 1 or -1) * 1.8 * dt) end
+            else
+                local tgt = tgtKmh / KMH
+                if v < tgt then v = math.min(tgt, v + 2.5 * dt) else v = math.max(tgt, v - 8.5 * dt) end
+                local latDev = latS - F.laneBiasAt(p, b, st.idx, st.projS)
+                local xg, xm = D.crossTrackGains(false, false, st.curveHardActive, st.kinkExitS ~= nil, false, latDev, st)
+                local ct = (v * KMH >= 3) and D.crossTrackSteer(latDev, v * KMH, nil, xg, xm) or 0
+                local cmd = math.max(-5, math.min(5, steer - ct))
+                local yaw = math.max(-v / vp.rMin, math.min(v / vp.rMin, cmd * 0.4 * math.min(1, (v * KMH) / 12)))
+                h = wrap(h + yaw * dt)
+            end
+            x = x + math.cos(h) * v * dt
+            y = y + math.sin(h) * v * dt
+        end
+        return "TIMEOUT", uturns, maxD, minApex, maxX
+    end
+
+    -- (1) 真髮夾 KY79（152.8°，寬 8→6）：保留頂點、正反兩向貼路不削過草地溪
+    local kyFwd = mkRoute({
+        { 6418.5, 14617 }, { 6418.5, 14610 }, { 6592.0122, 14608.0895 },
+        { 6493, 14558.5 }, { 6334, 14400 },
+    }, { 8, 8, 6, 6 })
+    local kyRev = mkRoute({
+        { 6334, 14400 }, { 6493, 14558.5 }, { 6592.0122, 14608.0895 },
+        { 6418.5, 14610 }, { 6418.5, 14617 },
+    }, { 6, 6, 8, 8 })
+    checkNil(F.despikeRoute(kyFwd).despiked, "KY79 正向：despikeRoute 不刪頂點")
+    checkNil(F.despikeRoute(kyRev).despiked, "KY79 反向：despikeRoute 不刪頂點")
+    for _, spec in ipairs({ { "KY79_fwd", kyFwd }, { "KY79_rev", kyRev } }) do
+        for _, tc in ipairs({ { "Volvo b=1", VOLVO, 1, 4.0 }, { "Car b=0", CAR, 0, 4.0 }, { "Car b=1", CAR, 1, 4.0 }, { "F350 b=1", F350, 1, 6.0 } }) do
+            local res, u, maxD, minA = runGuard(spec[2], tc[2], tc[3], 6592.0122, 14608.0895)
+            checkTrue(res == "REACHED" and u < 4 and maxD <= tc[4] and minA <= 4.5, string.format(
+                "%s %s => %s（u=%d, maxRawDist=%.2f<=%.1f, minApex=%.2f<=4.5，不削草地溪）",
+                spec[1], tc[1], res, u, maxD, tc[4], minA))
+        end
+    end
+
+    -- (2) 合法 180° 死路回轉（寬 8m／寬 5m）：不刪點、靠右一次調頭抵達不死鎖、盡頭不超跑
+    for _, w in ipairs({ 8, 5 }) do
+        local rU = mkRoute({ { 0, 0 }, { 50, 0 }, { 0, 0.5 } }, w)
+        checkNil(F.despikeRoute(rU).despiked, "合法 180° W=" .. w .. "：不刪點（雖弦在路寬內但屬合法折返）")
+        for _, tc in ipairs({ { "Volvo b=1", VOLVO, 1 }, { "Car b=0", CAR, 0 }, { "Car b=1", CAR, 1 }, { "F350 b=1", F350, 1 } }) do
+            local res, u, maxD, _, maxX = runGuard(rU, tc[2], tc[3], 50, 0)
+            checkTrue(res == "REACHED" and u == 1 and maxX <= 50.5, string.format(
+                "合法 180° W=%d %s => %s（u=%d, maxRawDist=%.2f, maxX=%.2f<=50.5 不超跑）",
+                w, tc[1], res, u, maxD, maxX))
+        end
+    end
+
+    -- (3) 窄路 4m 髮夾（160°／143°）：不刪點、貼路不切內衝出窄路
+    local rN160 = mkRoute({ { 0, 0 }, { 50, 0 }, { 50 + 40 * math.cos(math.rad(160)), 40 * math.sin(math.rad(160)) } }, 4)
+    local rN143 = mkRoute({ { 0, 0 }, { 50, 0 }, { 50 + 40 * math.cos(math.rad(143)), 40 * math.sin(math.rad(143)) } }, 4)
+    checkNil(F.despikeRoute(rN160).despiked, "窄路 4m 160°：不刪頂點")
+    checkNil(F.despikeRoute(rN143).despiked, "窄路 4m 143°：不刪頂點")
+    for _, tc in ipairs({ { "Volvo b=1", VOLVO, 1 }, { "Car b=0", CAR, 0 }, { "Car b=1", CAR, 1 } }) do
+        local res1, u1, d1, _, mx1 = runGuard(rN160, tc[2], tc[3], 50, 0)
+        checkTrue(res1 == "REACHED" and u1 <= 1 and d1 <= 4.0 and mx1 <= 50.5, string.format(
+            "窄路 4m 160° %s => %s（u=%d, maxRawDist=%.2f<=4.0, maxX=%.2f<=50.5）", tc[1], res1, u1, d1, mx1))
+        local res2, u2, d2 = runGuard(rN143, tc[2], tc[3], 50, 0)
+        checkTrue(res2 == "REACHED" and u2 <= 1 and d2 <= 3.0, string.format(
+            "窄路 4m 143° %s => %s（u=%d, maxRawDist=%.2f<=3.0）", tc[1], res2, u2, d2))
+    end
+end
+
+scenario("KY-79 長軸車：反折後才開始繞行，交接時轉向不可瞄回入臂")
+do
+    local p = F.begin({
+        pts = {6420.60855,14609.97678, 6592.01221,14608.08950, 6493,14558.5, 6439.67857,14505.32230},
+        segWidth = {6, 8, 8}, segSurface = {"unknown", "unknown", "unknown"},
+    }, 80, 14, {valid = true, geometryValid = true, halfW = 0.90, halfL = 3.49, wheelbase = 4.19,
+        rMin = 4.77733, delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 80}, "brisk")
+    p.lookScale = 1.5
+    while not p.ready do F.stepBuild(p, 64) end
+    local x, y = {}, {}
+    local a, b, c, d = 171.91404, 182.46385, 186.96385, 193.94388
+    local n, s0, _, s1 = F.buildOffsetLine(p, 106.65928, a, b, c, d, 1.25, 2.45847, x, y, nil, nil, nil, 1.09605)
+    local function approach()
+        local st = F.newState()
+        F.setLaneBias(st, 0.85348)
+        assert(F.setOffset(st, a, b, c, d, 1.25, x, y, n, s0, s1))
+        st.foldTangent, st.trackTangent, st.kinkFold, st.kinkExitS = true, true, true, p.s[2]
+        st.idx, st.needsProjection = 1, false
+        local _, _, _, _, err = F.control(p, st, 6589.062, 14609.766, -1.558, 4.90, DT)
+        checkTrue(st.idx == 1 and err < -0.5, "(fold-in) 入臂已朝出臂左轉")
+        return st
+    end
+    for _, at in ipairs({ {6588.98,14609.69,-1.587}, {6589.148,14608.828,-1.594}, {6589.10,14608.80,-1.590} }) do
+        local st = approach()
+        local _, _, _, _, err, _, _, lat = F.control(p, st, at[1], at[2], at[3], 3.71, DT)
+        checkTrue(st.idx == 2 and err < -0.5 and lat and lat > 0.5,
+            string.format("(fold-out) 交接後續左轉、期望線在出臂右側 (err=%.3f lat=%.2f)", err, lat or -99))
+        local _, _, _, _, nextErr = F.control(p, st, 6589.508, 14608.641, -1.411, 10.01, DT)
+        checkTrue(st.idx == 2 and nextErr < -0.5, "(fold-hold) 仍在出臂不反打")
+        F.control(p, st, 6585, 14608.5, 0, -3, DT)
+        checkEq(st.idx, 1, "(fold-back) 真倒車且車頭朝入臂仍可退回")
+    end
+end
+
 closeScenario()
 print()
 print("情境 " .. scenarios .. " 個、斷言 " .. assertions .. " 項")

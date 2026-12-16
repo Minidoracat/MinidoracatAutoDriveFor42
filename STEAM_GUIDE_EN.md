@@ -87,7 +87,8 @@ Plus a screwdriver.
 [/list]
 [h3]Arrival, no skipping[/h3]
 [list]
-[*] [b]Road ends short of the target[/b]: not arrival, and it never skips the target; you are told to walk there (or skip it in MiniMap).
+[*] [b]Short, straight driveways[/b]: If the target is within 40 tiles of the road end and you are not towing, the car stops first. It lines up and drives in slowly only if MiniMap confirms access and the entrance and outdoor paved strip have enough room.
+[*] [b]Road ends short of the target[/b]: A closed gate, missing pavement, a gap, insufficient turning room or an older MiniMap can prevent entry. The car stops without marking the target as reached. Walk there or skip it in MiniMap.
 [*] [b]Target on the road[/b]: stopping in the lane beside it counts as arrived.
 [/list]
 [h3]Editing and Go home[/h3]
@@ -234,6 +235,8 @@ Plus a screwdriver.
 [h3]Keep right and dodge[/h3]
 [list]
 [*] [b]Keep right[/b]: so oncoming traffic separates (server-adjustable).
+[*] [b]Following[/b]: The car waits when the vehicle ahead stops briefly or backs up. It can still pass a vehicle that remains parked if there is room.
+[*] [b]Ramps[/b]: The car slows before raised ramps and accelerates again once the rear clears the slope.
 [*] [b]Far-away traffic[/b] (multiplayer): the server relays driven vehicles within about 300 tiles, so oncoming cars are seen beyond the game's sync range ("Share far-away traffic with auto-drive", on by default).
 [*] [b]Obstacles[/b]: passes parked vehicles or obstacles through a gap, then returns to its lane; if its lane is blocked again right after and the dodge line ahead is clear, it stays on the dodge line until its lane is free.
 [*] [b]Fences[/b]: broken fence planks, burnt fence debris and stumps that the game itself lets cars through are driven over; fences that actually stop a car are still avoided.

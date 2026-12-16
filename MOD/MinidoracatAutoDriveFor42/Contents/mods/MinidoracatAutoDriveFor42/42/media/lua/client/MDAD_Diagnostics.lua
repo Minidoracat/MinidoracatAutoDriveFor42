@@ -109,6 +109,7 @@ local EK = {
     "crawl", "tight", "tier", "rs", "span", "hitS", "hitX", "hitY", "hitPhase", "clearance", "shape",
     "blocker", "thin", -- thin（1004f）：dodge commit 時換縫找更寬記下的最窄候選物理淨距
     "preA", -- preA（1005）：dodge commit 時承諾線 pre-a 段（起點→a）的最小物理淨距
+    "le", -- 繞停妥前車的進入段提前量（m）；fell＝提前掃不過，退回原線
     "kin", -- kin（1006）：dodge commit／blocked 時本輪被進入段運動學證明（Drive.kinProof）拒收的候選數
     "fold", -- fold（1006）：dodge commit／blocked 時本輪被掛車折角預檢（Drive.towFold）拒收的候選中最大預估折角（°）
     "band", -- band（1006）：dodge commit／defer／blocked 時本輪落在一般帶沒掃過那一側被拒收的候選數（sweepLine 橫向覆蓋）
@@ -181,10 +182,11 @@ local EK = {
     -- 2026-10-10 遙測補強：
     -- blocked plan／wide 的候選鏈摘要：本次 replan 掃掠失敗在 p1..p4 段的次數、本次 replan 第一個掃掠失敗（主候選）的
     -- tag／段／命中點；steep＝blockSteepM（倒車補跑道的差額 m）；exit-room 判堵的出口可用長度與折點弧長
-    "p1", "p2", "p3", "p4", "tag0", "ph0", "hx0", "hy0", "steep", "avail", "foldS",
+    "p1", "p2", "p3", "p4", "tag0", "ph0", "hx0", "hy0", "ol0", "hl0", "steep", "avail", "foldS",
     -- contact（footprint 接觸上升緣）與 impact：命中物 sprite 名、分類（hard／thin／tree／door／wall；他車＝vehicle）、
     -- sprite 格心到命中點（impact：車頭）的距離 m、命中硬點的膨脹半徑；impact 另帶區域等待旗標 awt
     "sprite", "scost", "hardD", "hitR", "awt",
+    "floor", "slowSprite", "slowFactor", "under", "groundFail",
     -- detour 避讓圈圓心；zombie plan 選縫視窗 [sFrom, sTo]（弧長）；tow lost 掛車 id／script；
     -- progress suspect 與前一個跟線幀的牆鐘間隔 ms（幀時用既有 fdt）；policy change 的殭屍／屍體減速與 AnimalSlowdown
     "ax", "ay", "sFrom", "sTo", "vid", "script", "gap", "zslow", "cslow", "aslow",
@@ -227,7 +229,7 @@ local EK = {
     -- 最大折角變化率（rad/s）與最後一幀 st；unstick rear=rope 的繩索兩掛點相碰距（m，hd 沿用上面的鍵）
     "kMax", "kNeed", "phiMax", "phiRate", "st", "hdMin", -- 1017e
     -- 1026g T10 tow lost alive=true：脫開那一步兩掛點距的變化 m（帶號）、距上一次掛點距跳動 >JUMP_M 的 ms（MDADTrailer.jumpAt）
-    "tj", "tps",
+    "tj", "tps", "jhd", "jms",
     -- 1014b dodge commit／extend／release（exit、end、done）：出口回的 lane s.dodgeBaseL（Drive.dodgeHomeL，承諾時凍結）
     "dbl", -- 1014b
     -- 1026g T13 dodge commit：dbl 是哪一種 lane（Drive.dodgeHomeSrc：ret／chain／trans／zombie／traffic／tow／keep／center／other）；
@@ -1125,6 +1127,10 @@ local function encodeSensor(s, sensor, force)
     if finite(sensor.vehNearS) then bits = bits .. ',"vehNearS":' .. tostring(sensor.vehNearS) end
     if finite(sensor.corpseNearS) then
         bits = bits .. ',"corpseNearS":' .. tostring(sensor.corpseNearS)
+    end
+    if finite(sensor.rampNearS) then bits = bits .. ',"rampNearS":' .. tostring(sensor.rampNearS) end
+    if finite(sensor.slowX) and finite(sensor.slowY) then
+        bits = bits .. ',"slowX":' .. tostring(sensor.slowX) .. ',"slowY":' .. tostring(sensor.slowY)
     end
     if finite(sensor.softNearS) then
         bits = bits .. ',"softNearS":' .. tostring(sensor.softNearS)
@@ -2205,6 +2211,42 @@ local function sampleWouldEnqueue(s, now, mode, err, critical)
     return true, crit
 end
 
+-- 只在急降速上升緣查車底。這是同位置的候選物，不等於撞因，不能送進硬撞分類。
+function D.impactGround(pn, x, y, h, hl, hw)
+    local cell, v = getCell(), D.ownVehicle(pn)
+    local z = math.floor(v:getZ())
+    local sq = cell:getGridSquare(math.floor(x), math.floor(y), z)
+    local ground = sq and sq:getFloor()
+    local floorName = ground and ground:getSpriteName()
+    local ch, sh = math.cos(h), math.sin(h)
+    local a, b = math.min(hl or 2.5, 5) + 0.3, math.min(hw or 1, 2) + 0.3
+    local rx, ry = a * math.abs(ch) + b * math.abs(sh), a * math.abs(sh) + b * math.abs(ch)
+    local slow, factor, other, nearest
+    for gx = math.floor(x - rx), math.floor(x + rx) do
+        for gy = math.floor(y - ry), math.floor(y + ry) do
+            local dx, dy = gx + 0.5 - x, gy + 0.5 - y
+            if math.abs(dx * ch + dy * sh) <= a and math.abs(dy * ch - dx * sh) <= b then
+                local tile = cell:getGridSquare(gx, gy, z)
+                local objs = tile and tile:getObjects()
+                local floor = objs and tile:getFloor()
+                for i = 0, (objs and objs:size() or 0) - 1 do
+                    local obj = objs:get(i)
+                    local sp = obj:getSprite()
+                    local props = sp and sp:getProperties()
+                    local k = props and props:has("CarSlowFactor") and tonumber(props:get("CarSlowFactor"))
+                    if k and (not factor or k > factor) then slow, factor = obj:getSpriteName(), k end
+                    local d = dx * dx + dy * dy
+                    if not k and obj ~= floor and (not nearest or d < nearest) then
+                        local nm = obj:getSpriteName()
+                        if nm then nearest, other = d, nm end
+                    end
+                end
+            end
+        end
+    end
+    return floorName, slow, factor, other
+end
+
 -- 撞擊上升緣車頭附近最近的靜態硬物（2026-10-10；只在上升緣掃一次、全 pcall、不進熱路徑）：車頭點（車心沿航向 halfL）
 -- 方圓 IMPACT_HARD_R 格內 MDADSensor.hardSpriteNear 的結果——帶外撞到路邊物時 near 是空的，至少知道車頭旁是什麼。
 -- 回 sprite 名、分類、車頭點到該格格心的距離 m；讀不到全 nil。
@@ -2353,8 +2395,16 @@ function D.sample(pn, now, x, y, heading, speed, target, remaining, lat, err,
             -- 1021h：分類的輸入（icv＝分類器版本，有這鍵＝客戶端已分 tow-slack／small-animal，upload_report 不再推回）：
             -- tkg＝掛車 |km/h| 增量、akg＝貼車動物最重 kg（1e9＝讀不到體重）、bz＝殭屍／玩家／他車貼車（判不了缺）
             icv = 1, tkg = round1(g.edgeTkm), akg = finite(g.edgeAkg) and math.floor(g.edgeAkg * 100 + 0.5) / 100 or nil,
-            bz = g.edgeBz,
+            bz = g.edgeBz, moved = round1(g.edgeMoved),
         }
+        local profile = s and s.profile or u
+        local ok, floor, sprite, factor, other = pcall(D.impactGround, pn, x, y, heading,
+            profile and profile.halfL, profile and profile.halfW)
+        if ok then
+            a.floor, a.slowSprite, a.slowFactor, a.under = floor, sprite, factor, other
+        else
+            a.groundFail = true
+        end
         -- 1017：檔位、引擎煞車（下車煞車＝tn 0、ib true、fbl 0）、跟車 lead 車距／速度（車對車追撞）
         if type(phys) == "table" then
             a.tn, a.ib, a.tlg, a.tlv = phys.transmissionNumber, phys.isBraking, round1(phys.trfLeadGap), round1(phys.trfLeadV)

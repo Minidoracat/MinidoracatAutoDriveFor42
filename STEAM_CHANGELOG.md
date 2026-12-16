@@ -1,39 +1,29 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.41.1[/h1]
-[i]2026-12-15[/i]
-
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.42.0[/h1]
+[i]2026-12-17[/i]
 [b]English summary[/b]
 [list]
-[*] Requires Project Zomboid 42.23.0 or later; older game versions can't load this update.
-[*] In the full HUD panels, the status area now has two lines: a large status on top, with the reason, trip and stop below. The start button stays top-right.
-[*] Options are split into four groups: Driving, Voice & pauses, Display, and Diagnostics. Your existing settings are kept.
-[*] Diagnostic logs are still found after upgrading to 42.23, and turning off diagnostics sharing mid-drive now stops collection at once.
-[*] Finishing a trip now pops just one "Trip complete" notice and shows a green "Trip complete" status instead of a red "can't autodrive" line.
+[*] Cars without trailers can enter short, straight driveways when MiniMap confirms access. Closed gates and blocked entrances still stop the car. (#9)
+[*] Changing the destination while parking no longer counts the old stop as the new arrival.
+[*] Autodrive leaves more room at low speeds and waits before passing a car that stops briefly, backs up, or swerves.
+[*] Cars slow down before raised ramps, and trailers get more room on tight bends.
 [/list]
-
-[h3]🔄 主要變更[/h3]
+[h3]從路口到目的地[/h3]
 [list]
-[*] [b]需要 Project Zomboid 42.23.0 以上[/b]：42.22 以前的遊戲無法載入這一版。
-[*] [b]HUD 狀態區改成兩行（「金屬擬物」「簡約半透明」完整面板）[/b]：第一行是大字狀態，第二行寫原因、行程與第幾站。「啟動自動駕駛」固定在右上角：綠色可以啟動、紅色是自駕中、灰色是按不下去。
-[*] [b]被迫停下的原因太長時自動展開[/b]：不必移動滑鼠就能讀完，恢復自駕後面板縮回原高。
-[*] [b]設定分成四組[/b]：ESC 的 MOD 選項與小地圖齒輪都分成駕駛、語音與暫停、顯示與外觀、診斷與回報。原本的設定都會保留。
-[*] [b]FSD 卡片（坐 Tesla Collection 的車時）重新排版[/b]：右半邊由上到下是狀態、說明、預計抵達、按鈕；右下角多了位置鈕，點了直接選卡片放哪裡。
-[*] [b]速度明細先寫答案[/b]：最上面寫目前的目標車速和主要原因。
+[*] 短直車道（#9）：未拖掛的車會先在路口停穩。目的地離道路終點不超過 40 格、小地圖確認可進入，且整段室外鋪面夠寬才會慢速駛入。
+[*] 遇到窄門時，車身與轉向都要有足夠空間才會通過。門關著、路不通或小地圖尚未支援時，會停車並保留目的地。
+[*] 快停妥時更改目的地，不再把上一站當作新站回報抵達。
 [/list]
-
-[h3]🔧 修正[/h3]
+[h3]跟車、彎道與路面[/h3]
 [list]
-[*] [b]升級到 42.23 後仍找得到診斷紀錄[/b]：複製路徑和匯出會指向實際檔案。伺服器無法確認上傳的資料完整時會先暫停收集，不影響自駕。
-[*] [b]中途關掉「分享診斷」會立刻生效[/b]：關掉的當下就停止收集，還沒送出的也一併丟掉。
-[*] [b]整份行程走完只提示一次[/b]：只跳「行程完成」，不再同時跳「已抵達」；狀態也改成綠色的「行程完成」，不再用紅字寫無法自動駕駛。
-[*] [b]側掛雙翼在窄畫面不再壓到儀表板[/b]：放不下時先收起右翼，或改用金屬版面並提示原因。
-[*] [b]Tesla 抵達後直接換車，主按鈕不再失靈[/b]：以前抵達後沒按「完成」就改坐一般車，「啟動自動駕駛」按了沒反應；現在換車後照常啟動。
-[*] [b]「航線指揮條」儀表的航線進度條會跟著前進[/b]：以前一直停在起點。
-[*] [b]FSD 卡片的按鈕不再重疊[/b]：放不下時先縮小間距、把策略鍵收成方鈕；主按鈕放得下就顯示完整文字，不再卡在縮寫。
-[*] [b]MOD 選項的下拉文字不再被截掉[/b]：九種語言改用較短的寫法，原本的設定照舊保留。
+[*] 低速跟車時多留一點距離。前車短停、倒退或暫時偏到旁邊時，不會急著加速超車。
+[*] 改善髮夾彎出口有樹或路牌時，車還沒進彎就停下來的情況。
+[*] 長車在急彎調頭後，較不會突然轉回原路或急降車速。
+[*] 拖掛過彎時，路寬與前後直路足夠就多留內側空間給掛車。
+[*] 遇到突起的斜坡會提早減速，等車尾下坡後再加速。
+[*] 靠右時遇到會拖慢車速的一小塊地面，有空間就往路中收一點；右轉也會多留內側空間。
+[*] 改善自訂道路急轉後，車又回頭追上一段路而反覆調頭的情況。
 [/list]
-
-[h3]✨ 其他[/h3]
+[h3]多人遊戲[/h3]
 [list]
-[*] [b]圖示統一[/b]：屍體按鈕改成躺平的人形，新儀表的殭屍改成側臉，不再用骷髏。
-[*] [b]提示更清楚[/b]：策略按鈕的提示第一行寫「名稱：開／關」；語音音量拉桿滑過時會顯示目前音量。
+[*] 改善多人同時分享診斷片段時，伺服器控管儲存容量的方式。
 [/list]
