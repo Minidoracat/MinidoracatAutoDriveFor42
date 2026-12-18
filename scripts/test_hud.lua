@@ -487,6 +487,7 @@ MDAD_VOICE_STUB = { play = function(event, pn) voiceCalls[#voiceCalls + 1] = eve
 local nowMs = 1000
 function getTimestampMs() return nowMs end
 function isServer() return false end
+function isClient() return false end
 function getDebug() return false end
 function instanceof(object, name) return object and object._class == name end
 local activePlayers = 1
@@ -3183,6 +3184,15 @@ state.stopKey = "UI_MinidoracatAutoDrive_BrakeFault"
 panel:refresh(nowMs)
 check(panel._statusText == "STOP BRAKES" and panel.statusTip.tooltip == "BRAKE SENTENCE\nJUST NOW",
     "brake fault: a near-zero braking force handback shows its own label and the full sentence ("
+        .. tostring(panel._statusText) .. " / " .. tostring(panel.statusTip.tooltip) .. ")")
+-- 1218 終點到不了（Driver Drive.KEY_END_STOP）：自己的短標籤與完整句（不退 other、不跟 stuck 共用）。
+-- 違規證明：HUD.STOP_KEYS 拿掉 StopEndUnreachable 那列＝紅。
+texts.UI_MinidoracatAutoDrive_HUDStatusStop_end = "STOP END"
+texts.UI_MinidoracatAutoDrive_StopEndUnreachable = "END SENTENCE"
+state.stopKey = "UI_MinidoracatAutoDrive_StopEndUnreachable"
+panel:refresh(nowMs)
+check(panel._statusText == "STOP END" and panel.statusTip.tooltip == "END SENTENCE\nJUST NOW",
+    "end unreachable: the handback shows its own label and the full sentence ("
         .. tostring(panel._statusText) .. " / " .. tostring(panel.statusTip.tooltip) .. ")")
 state.stopKey, state.stopAgoMs = nil, nil
 state.startReason = "UI_MinidoracatAutoDrive_NeedGPSOrWatch"
@@ -6788,6 +6798,125 @@ do
         MDAD.Drive.REV, MDAD.Drive.isActive, MDAD.BUILD, vehicle.getScriptName, vehicle.getVehicleTowing, MDADDiagExport =
         saved[1], saved[2], saved[3], saved[4], saved[5], saved[6], saved[7], saved[8], saved[9], saved[10], saved[11],
         saved[12], saved[13], saved[14], saved[15], saved[16], saved[17], saved[18], saved[19], saved[20], saved[21]
+end
+
+-- OI-495：MP 重登後角色 modData 換成伺服器那份（實機：三收合 true、明細框 257,143 → false/false/false/nil/nil）。
+-- MP 存本機私根檔、重登讀回 modData；SP 照舊只存 modData。
+do
+    local savedMd, savedClient, savedFsd = player._md, isClient, panel._fsd
+    local savedMd2 = player2._md
+    local FILE = "MinidoracatAutoDrive/hud-prefs-0.txt"
+    local fs = dofile("scripts/storage_fixture.lua")("C:/Users/u/Zomboid")
+    local reads, writes = 0, 0
+    local rawReader, rawWriter = fs.reader, fs.writer
+    function fs:reader(p) reads = reads + 1; return rawReader(self, p) end
+    function fs:writer(p, a) writes = writes + 1; return rawWriter(self, p, a) end
+    -- 重登＝新 Lua 場（快取清空）＋伺服器給的 modData＋新面板第一次讀收合狀態
+    local function relog(md)
+        MDAD.HUD.prefs = {}
+        player._md = md or {}
+        panel._collapseLoaded = false
+        panel:loadCollapsed(player)
+    end
+    local function state() return panel._collapsed, panel._wingL, panel._wingR, player._md.MDADHudSpeedBoxX,
+        player._md.MDADHudSpeedBoxY end
+
+    -- 舊版單機存檔：modData 照讀照寫，完全不碰檔
+    isClient = function() return false end
+    panel._fsd = nil
+    relog({ MDADHudCollapsed = true, MDADHudWingL = true, MDADHudSpeedBoxX = 40, MDADHudSpeedBoxY = 30 })
+    check(panel._collapsed == true and panel._wingL == true and panel._wingR == false,
+        "(prefs-sp) a legacy SP save still restores fold states from modData")
+    panel:setWing("right", true)
+    panel:saveSpeedBox(41, 31)
+    check(player._md.MDADHudWingR == true and player._md.MDADHudSpeedBoxX == 41 and reads == 0 and writes == 0
+        and fs.new[FILE] == nil, "(prefs-sp) SP keeps storing in modData only and never touches the local file")
+
+    -- MP 沒有本機檔：沿用舊 modData，讀了不寫；第一次變更才把七格整行寫出
+    isClient = function() return true end
+    relog({ MDADHudCollapsed = true, MDADHudSpeedBoxX = 40, MDADHudSpeedBoxY = 30 })
+    check(panel._collapsed == true and panel._wingL == false and player._md.MDADHudSpeedBoxX == 40
+        and reads == 1 and writes == 0, "(prefs-mp) no local file falls back to the old modData without writing")
+    panel:setWing("left", true)
+    check(writes == 1 and fs.new[FILE] == "1 1 0 40.00 30.00 - -",
+        "(prefs-mp) the first change writes all seven values, old modData included (" .. tostring(fs.new[FILE]) .. ")")
+
+    -- 實機重現條件：左右翼、收合、一般明細框 257,143，FSD 明細框另一組；重登拿到空 modData
+    panel:setWing("right", true)
+    panel:setCollapsed(true)
+    panel:saveSpeedBox(257, 143)
+    panel._fsd = true
+    panel:saveSpeedBox(300, 200)
+    panel._fsd = nil
+    local w0 = writes
+    panel:setCollapsed(true)
+    panel:saveSpeedBox(257, 143)
+    panel:loadCollapsed(player)
+    check(writes == w0, "(prefs-mp) unchanged values and repeated loads do not rewrite the file")
+    relog({})
+    local c, l, r, x, y = state()
+    check(c == true and l == true and r == true and x == 257 and y == 143 and player._md.MDADHudSpeedBoxFsdX == 300
+        and player._md.MDADHudSpeedBoxFsdY == 200 and reads == 2,
+        "(prefs-mp) a rejoin with an empty server modData restores all three folds and both speed boxes ("
+            .. table.concat({ tostring(c), tostring(l), tostring(r), tostring(x), tostring(y) }, "/") .. ")")
+    -- 同一場換角色（死亡重生）：不再讀檔，本場生效值接到新 modData
+    panel:setWing("left", false)
+    player._md = {}
+    panel._collapseLoaded = false
+    panel:loadCollapsed(player)
+    check(reads == 2 and panel._wingL == false and panel._wingR == true and player._md.MDADHudSpeedBoxX == 257,
+        "(prefs-mp) a new character in the same session takes this session's values without rereading")
+
+    -- 殘缺檔：欄數不足、壞欄、多欄、讀檔丟錯都整檔不用，沿用 modData；下次變更整行重寫
+    for _, bad in ipairs({ "1 1", "1 1 1 257 abc - -", "1 1 1 257 143 - - 9", "2 1 1 257 143 - -", "" }) do
+        fs.new[FILE] = bad
+        relog({ MDADHudWingR = true, MDADHudSpeedBoxX = 12, MDADHudSpeedBoxY = 34 })
+        c, l, r, x, y = state()
+        check(c == false and l == false and r == true and x == 12 and y == 34,
+            "(prefs-mp) damaged file '" .. bad .. "' is ignored and modData is used")
+    end
+    fs.forbidden = FILE
+    relog({ MDADHudCollapsed = true })
+    check(panel._collapsed == true, "(prefs-mp) a reader error falls back to modData")
+    fs.forbidden = nil
+    panel:setWing("left", true)
+    check(fs.new[FILE] == "1 1 0 - - - -", "(prefs-mp) the next change replaces a damaged file whole ("
+        .. tostring(fs.new[FILE]) .. ")")
+
+    -- 寫失敗（拒開、丟錯）：本場偏好不丟（面板、modData、換角色都還在），同值再設會重試
+    fs.new[FILE] = "0 0 0 - - - -"
+    relog({})
+    fs.refuse = FILE
+    panel:setCollapsed(true)
+    fs.refuse, fs.forbidden = nil, FILE
+    panel:saveSpeedBox(257, 143)
+    fs.forbidden = nil
+    check(panel._collapsed == true and player._md.MDADHudCollapsed == true and player._md.MDADHudSpeedBoxX == 257
+        and fs.new[FILE] == "0 0 0 - - - -", "(prefs-mp) a failed write keeps this session's values in panel and modData")
+    player._md = {}
+    panel._collapseLoaded = false
+    panel:loadCollapsed(player)
+    check(panel._collapsed == true and player._md.MDADHudSpeedBoxX == 257,
+        "(prefs-mp) after a failed write the session values survive a respawn instead of the stale file")
+    panel:setCollapsed(true)
+    check(fs.new[FILE] == "1 0 0 257.00 143.00 - -", "(prefs-mp) setting the same value retries the unsaved write ("
+        .. tostring(fs.new[FILE]) .. ")")
+
+    -- 每位分割畫面玩家一檔
+    MDAD.HUD.prefs = {}
+    player2._md = {}
+    panel2._collapseLoaded = false
+    panel2:loadCollapsed(player2)
+    panel2:setCollapsed(true)
+    check(fs.new["MinidoracatAutoDrive/hud-prefs-1.txt"] == "1 0 0 - - - -" and fs.new[FILE] == "1 0 0 257.00 143.00 - -",
+        "(prefs-mp) each split-screen player number has its own file")
+    panel2:setCollapsed(false)
+    player2._md = savedMd2
+
+    fs.close()
+    isClient, player._md, panel._fsd = savedClient, savedMd, savedFsd
+    panel._collapseLoaded = false
+    panel:loadCollapsed(player)
 end
 
 print("HUD assertions " .. assertions .. ", failures " .. failures)

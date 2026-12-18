@@ -405,9 +405,12 @@ def load_summaries(root):
                     sys.exit(f"{f}:{n}：摘要損毀或不完整，請先核對原檔")
                 if not isinstance(o, dict) or o.get("t") != "sum" or not ln.endswith("\n"):
                     sys.exit(f"{f}:{n}：不是完整的摘要列，請先核對原檔")
-                if any(type(o.get(k, 0)) is not int or o.get(k, 0) < 0 for k in ("impact", "clips")):
-                    sys.exit(f"{f}:{n}：摘要計數不正確，請先核對原檔")
-                S[(o.get("u"), o.get("drive"))] = o
+                if any(type(o.get(k, 0)) is not int or o.get(k, 0) < 0 for k in ("impact", "clips", "srv")):
+                    sys.exit(f"{f}:{n}：摘要計數或收件時間不正確，請先核對原檔")
+                # 8 檔輪寫，檔名順序不是時間順序：同一趟留伺服器收件較晚的（缺 srv 的舊批次維持後蓋前）
+                k, srv = (o.get("u"), o.get("drive")), o.get("srv", -1)
+                if k not in S or srv >= S[k].get("srv", -1):
+                    S[k] = o
     return S
 
 
@@ -1383,6 +1386,8 @@ def self_test():
         put("pull.json", [{"since": 0}])
         check(len(load_summaries(d)) == 41, "舊批次沒有 complete 欄位也能讀")
         for name, text in (("pull.incomplete", ""), ("summary-4.log", '{"t":"sum","drive":'),
+                           *(("summary-4.log", json.dumps(dict(new[0], srv=x)) + "\n")
+                             for x in (None, True, "99", -1, 1.5)),
                            ("summary-4.log", json.dumps(new[0])), ("pull.json", '{"complete":false}')):
             path = os.path.join(d, name)
             with open(path, "w", encoding="utf-8", newline="") as fh:
@@ -1394,6 +1399,18 @@ def self_test():
             else:
                 check(False, f"{name}：未完成的批次不應產生報告")
             os.remove(path)
+        # 1215（agy Neon）：8 檔輪寫，檔名順序不是時間順序；同 (u, drive) 以伺服器收件時間 srv 較新者為準
+        for a, b, winner in ((200, 100, 1), (100, 200, 2), (100, 100, 2),
+                             (None, None, 2), (100, None, 1), (None, 100, 2)):
+            for pos, stamp in enumerate((a, b), 1):
+                item = sm("u0", T + 300, "b-2", impact=pos)
+                if stamp is not None:
+                    item["srv"] = stamp
+                put(f"summary-{pos + 4}.log", [item])
+            check(load_summaries(d)[("u0", T + 300)]["impact"] == winner,
+                  f"同趟收件時間 {a}、{b}：取時間較晚者，同時或都缺時後蓋前")
+        for name in ("summary-5.log", "summary-6.log"):
+            os.remove(os.path.join(d, name))
 
         def clip(u, slot, kind, trig, rows, evs, rev="2", drive=T, build="b-2"):
             put(f"{u}/clip-{slot:02d}.log", [dict(t="clip", kind=kind, trig=trig, drive=drive, at={"fbw": "blocked", "spd": 14}),

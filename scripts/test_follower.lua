@@ -2455,6 +2455,139 @@ do
 end
 
 -- =====================================================================
+-- 寬帶急入段的轉入半段（F3）：線比 rMin 追得上的還陡時，轉入半段不把領先往回拉
+-- =====================================================================
+scenario("寬帶急入段（F3 Raven 第二道門 1114k）：轉入半段讓出 cross-track、錄到的幾何不碰燈柱")
+do
+    -- 錄到的承諾（1114k car-a，RavenCutStep5 重播）：路線沿 +x、起步 s 123.62 l −0.03 靜止，a 124.6 b 131.1 c b+32
+    -- d b+60.6、offL −12.25（6.5m 塞 12.25m）；燈柱 lighting_outdoor_01_16 在 s 128.38 l −2.01，Corridor 當整格方塊
+    -- ＋FOOTPRINT_PAD 0.15 量（currentFootprintHit）。實機 t1.04–1.64 cross-track ×3 抵掉 0.6–1.06 的左轉（t1.34 st
+    -- 反打 +0.43），yaw 停在 1.06–1.14、前角 ac −0.04 → StopStuck。
+    -- plant：自行車＋一階 yaw 延遲；PZ 爬行有側推、實機起步 0.57m 轉 0.40 rad（κ≈0.7），曲率上限取 1.3 不夾 1/rMin
+    -- （夾 1/rMin 的純自行車在這條線上怎麼開都撞，不是這裡要鎖的機制）。速度 0.75 秒後 0→5 km/h、≥3 km/h 才進位置環
+    -- （同 Driver）。違規證明：拿掉讓出（或 steepTurnIn 恆回 0）＝car 擦柱、改善量 0＝紅。
+    local D = MDADDynamics
+    local VPS = {
+        car = { valid = true, geometryValid = true, halfW = 0.81, halfL = 2.37, rMin = 3.0328, wheelbase = 2.66,
+            delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 90, lookScale = 1.4037 },
+        van = { valid = true, geometryValid = true, halfW = 0.85, halfL = 2.12, rMin = 2.9188, wheelbase = 2.56,
+            delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 70, lookScale = 1.3771 } }
+    local a, b, offL, S0, L0, PS, PL = 124.6, 131.1, -12.25, 123.62, -0.03, 128.38, -2.01
+    local function clearance(vp, x, y, h) -- 整格方塊燈柱對車身 OBB 的淨距（同 currentFootprintHit 的外框＋pad）
+        local cv, sv = math.cos(h), math.sin(h)
+        local dx, dy = PS - x, PL - y
+        local u, v = dx * cv + dy * sv, -dx * sv + dy * cv
+        local ext = 0.5 * (math.abs(cv) + math.abs(sv))
+        local du, dv = math.max(math.abs(u) - vp.halfL - ext, 0), math.max(math.abs(v) - vp.halfW - ext, 0)
+        return math.sqrt(du * du + dv * dv) - 0.15
+    end
+    local function run(vp, yield)
+        local KPS, KMAX, TAU = 0.5, 1.3, 0.3
+        local p = F.begin({ pts = { 0, 0, 100, 0, 200, 0, 300, 0 }, segSurface = { "paved", "paved", "paved" },
+            segWidth = { 15, 15, 15 } }, vp.maxSpeed, 4, vp)
+        while not p.ready do F.stepBuild(p, 4096) end
+        local ox, oy = {}, {}
+        local n, s0, why, s1 = F.buildOffsetLine(p, S0, a, b, b + 32, b + 60.6, offL, 0, ox, oy, nil, nil, nil, 0)
+        assert(why == "ok", why)
+        local st = F.newState()
+        F.setLaneBias(st, 0)
+        F.setRuntimeLimits(st, 3, 6, 3.5, 1.2)
+        assert(F.setOffset(st, a, b, b + 32, b + 60.6, offL, ox, oy, n, s0, s1))
+        st.trackTangent = true
+        local car, kmh, t, prev, minC = { x = S0, y = L0, h = 0, w = 0 }, 0, 0, nil, 1e9
+        while t < 8 and car.x < b + 25 do
+            local steer, _, _, _, _, _, latS, lineLat = F.control(p, st, car.x, car.y, car.h, kmh, DT)
+            local latDev = lineLat and (latS - lineLat) or 0
+            local xt = 0
+            if kmh >= 3 then
+                local dLat = prev and (latDev - prev) / DT or nil
+                if dLat and (dLat > 5 or dLat < -5) then dLat = nil end
+                prev = latDev
+                xt = D.crossTrackSteer(latDev, kmh, dLat, D.CROSS_TRACK_DODGE_GAIN, D.CROSS_TRACK_DODGE_MAX)
+                if yield and xt * F.steepTurnIn(st, car.x, L0, vp.rMin) > 0 then xt = 0 end
+            else
+                prev = nil
+            end
+            local u = steer - xt
+            if u > F.STEER_MAX then u = F.STEER_MAX elseif u < -F.STEER_MAX then u = -F.STEER_MAX end
+            local k = u * KPS
+            if k > KMAX then k = KMAX elseif k < -KMAX then k = -KMAX end
+            local v = kmh / KMH
+            car.w = car.w + (k * v - car.w) * (DT / TAU)
+            car.h = car.h + car.w * DT
+            car.x = car.x + math.cos(car.h) * v * DT
+            car.y = car.y + math.sin(car.h) * v * DT
+            if t > 0.75 and kmh < 5 then kmh = math.min(5, kmh + 20 * DT) end
+            t = t + DT
+            local cc = clearance(vp, car.x, car.y, car.h)
+            if cc < minC then minC = cc end
+        end
+        return minC
+    end
+    local cOld, cNew = run(VPS.car, false), run(VPS.car, true)
+    checkTrue(cOld < 0, string.format("反例重現：不讓出時 car 前角掃進燈柱方塊（淨距 %.3f）", cOld))
+    checkTrue(cNew > 0.05 and cNew > cOld + 0.1,
+        string.format("轉入半段讓出：car 不碰燈柱、淨距多 0.1m 以上（%.3f → %.3f）", cOld, cNew))
+    local vOld, vNew = run(VPS.van, false), run(VPS.van, true)
+    checkTrue(vNew > 0.05 and vNew > vOld + 0.1,
+        string.format("同一條線 van：淨距多 0.1m 以上（%.3f → %.3f）", vOld, vNew))
+    -- 窗與條件：a−TANGENT_PREVIEW_M 起、反曲點 (a+b)/2 前、線比 rMin 陡；號＝offL 側
+    local st = F.newState()
+    checkEq(F.steepTurnIn(st, 125, 0, 3), 0, "無繞行線：0")
+    checkTrue(exactOffset(st, 20, 26.5, 40, 60, -12), "陡線建好")
+    checkEq(F.steepTurnIn(st, 20 - F.TANGENT_PREVIEW_M - 0.01, 0, 3), 0, "a−預視之前：0")
+    checkEq(F.steepTurnIn(st, 20 - F.TANGENT_PREVIEW_M, 0, 3), -1, "a−預視起：offL 側（−1）")
+    checkEq(F.steepTurnIn(st, 23.2, 0, 3), -1, "反曲點前：−1")
+    checkEq(F.steepTurnIn(st, 23.25, 0, 3), 0, "反曲點起照常修正：0")
+    checkEq(F.steepTurnIn(st, 22, -24, 3), 1, "起點在 offL 外側（往 +l 換 12m）：號跟 offL−startL")
+    checkEq(F.steepTurnIn(st, 22, 0, 0 / 0), 0, "rMin 非有限：0")
+    local sg = F.newState()
+    checkTrue(exactOffset(sg, 20, 36, 50, 70, -12), "緩線建好")
+    checkEq(F.steepTurnIn(sg, 22, 0, 3), 0, "進入段 16m（16² ≥ 6·12·3）：rMin 追得上，不讓")
+    -- 陡進入段情境（dixie9160，13m 塞 11.5m，也在窗內）同 plant 加上讓出：尾端落後與甩出線外仍在原門檻內
+    do
+        local ox, oy = {}, {}
+        local sa, sb = 2, 13.5
+        local KPS, KMAX, TAU = 0.16, 1 / 2.92, 0.35
+        local n5, s05, why5, s15 = F.buildOffsetLine(pLine, 0, sa, sb, sb + 5.8, sb + 63, -10, 3, ox, oy,
+            nil, nil, nil, 3)
+        checkEq(why5, "ok", "dixie 陡進入段承諾線建好")
+        local s5 = F.newState()
+        F.setLaneBias(s5, 3)
+        checkTrue(F.setOffset(s5, sa, sb, sb + 5.8, sb + 63, -10, ox, oy, n5, s05, s15), "dixie 陡進入段 setOffset")
+        s5.trackTangent = true
+        local car, prevLat, lagMax, overMax, yN = { x = 0, y = 3, h = 0, w = 0 }, nil, -99, 0, 0
+        local function lineY(sx)
+            if sx <= sa then return 3 elseif sx >= sb then return -10 end
+            local t = (sx - sa) / (sb - sa); t = t * t * (3 - 2 * t); return 3 - 13 * t
+        end
+        for _ = 1, 3000 do
+            if car.x > sb + 5.8 then break end
+            local speed = car.x < sb and 7 or 10
+            local steer, _, _, _, _, _, latS, lineLat = F.control(pLine, s5, car.x, car.y, car.h, speed, DT)
+            local latDev = latS - lineLat
+            local dLat = prevLat and (latDev - prevLat) / DT or nil
+            prevLat = latDev
+            local xt = D.crossTrackSteer(latDev, speed, dLat, D.CROSS_TRACK_DODGE_GAIN, D.CROSS_TRACK_DODGE_MAX)
+            if xt * F.steepTurnIn(s5, car.x, 3, 2.92) > 0 then xt, yN = 0, yN + 1 end
+            local u = steer - xt
+            if u > F.STEER_MAX then u = F.STEER_MAX elseif u < -F.STEER_MAX then u = -F.STEER_MAX end
+            local k = u * KPS
+            if k > KMAX then k = KMAX elseif k < -KMAX then k = -KMAX end
+            local v = speed / KMH
+            car.w = car.w + (k * v - car.w) * (DT / TAU)
+            car.h = car.h + car.w * DT
+            car.x = car.x + math.cos(car.h) * v * DT
+            car.y = car.y + math.sin(car.h) * v * DT
+            if car.x >= sb - 3 and car.x <= sb + 4 and car.y - lineY(car.x) > lagMax then lagMax = car.y - lineY(car.x) end
+            if car.x >= sb and lineY(car.x) - car.y > overMax then overMax = lineY(car.x) - car.y end
+        end
+        checkTrue(yN > 0 and lagMax < 0.25 and overMax < 0.45,
+            string.format("dixie 陡進入段加讓出：尾端落後 <0.25、甩出 <0.45（讓出 %d 幀；%.2f／%.2f）", yN, lagMax, overMax))
+    end
+end
+
+-- =====================================================================
 -- 情境二十五：弧段切線追蹤（0907b）——v4 圓角上誤差對「剖面在車前 1.5m 的切線」、
 -- 直路遠離弧照舊前視點、弧前 1.5m 外不提前轉入；閉環切內（含 Driver 同式弧段 ×2 位置環）
 -- =====================================================================

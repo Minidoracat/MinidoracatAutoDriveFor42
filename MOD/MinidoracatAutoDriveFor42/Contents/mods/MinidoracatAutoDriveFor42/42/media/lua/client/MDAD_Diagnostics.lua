@@ -101,6 +101,7 @@ local EK = {
     -- dyn（2026-09-04 issue #1）：dirty 來源與基準／線上值、重建耗時——舊 telemetry
     -- 只能從 confidence 歸零反推重建次數（下限），修後要能直接數。
     "cap", "safe", "ms",
+    "fixed", -- blocked：倒退也改變不了出彎間距、坡面或弧段
     "wms", "sweeps", -- blocked／dodge commit：replan 開始到發事件的牆鐘 ms（節流量測，沒量就缺）、本次 replan 的掃掠數
     -- dodge commit／defer／guard（2026-09-04 使用者裁定「玩家給的 telemetry 就要足夠，
     -- 不得依賴 console」）：console 的 commit 行 cap 分解、延後理由、守護判死點
@@ -495,6 +496,8 @@ local function writeText(path, text, expectedLast)
         closeWriter(writer)
         return false
     end
+    -- 私根沒落盤時 reader 會讀到舊根同名檔，末列巧合（manifest 空槽）就會假綠。
+    if not FS.exists(path, false) then return false end
     if expectedLast == nil then
         local line, read = readLine1(path)
         return read and line == nil

@@ -1,4 +1,5 @@
 """42.23 雙根上傳資料的離線合併：舊 0.41.0 在 42.23 跑過後，候選伺服器以 index-source 停寫，照這裡合併才恢復。
+首搬前私根 Uploads 已存在（殘留片段或空資料夾）時候選以 private-root-exists 停寫，也照這裡核對。
 
     python scripts/merge_upload_roots.py <舊根 Uploads> <私根 Uploads> <輸出目錄>
     python scripts/merge_upload_roots.py --self-test
@@ -8,7 +9,7 @@
 結束碼：0＝輸出完成或不必合併、2＝衝突（只寫 MERGE.txt，要人工裁定）、1＝用法、路徑或讀檔錯誤（含 index 不合伺服器規則）。
 候選只在第一筆有效上傳時檢查（不是開機），所以驗收要實際收一趟。
 
-為什麼只合併 summary：舊碼在 42.23 第一次開機就把完整索引 compact 進私根（之後的列都追加在私根），片段缺私檔時伺服器
+為什麼 index-source 分支只合併 summary：舊碼在 42.23 第一次開機就把完整索引 compact 進私根（之後的列都追加在私根），片段缺私檔時伺服器
 自己會讀舊根；只有舊根最後一個 S 指的 summary-N 被第一次追加遮住（appender 不複製舊根內容）。其他 summary-N
 兩根都有＝舊碼輪替時整檔覆寫過，舊根那份是上一輪、0.41.0 本來就會丟掉，留在 Lua/ 與備份。
 """
@@ -20,6 +21,8 @@ import re
 import shutil
 import sys
 import tempfile
+
+import upload_index as UI
 
 HEADER = "# type\tid\tserverTs\tfolder\tslot\tbytes\tkind\tpri\ttrig\trev\tveh\tx\ty\tuser\tdrive"
 SUM_FILES = 8
@@ -56,13 +59,13 @@ def int_in(s, lo, hi):
 
 
 def read_index(path):
-    """照伺服器 replay() 的規則驗每一列（比它嚴不比它鬆）；回傳 (C 列 id→整列, 最後 S)，檔案不存在回 None。"""
+    """照伺服器 replay() 的規則驗每一列（比它嚴不比它鬆）；回傳 (C 列 id→整列, 最後 S, 現存片段相對路徑→C 列)，檔案不存在回 None。"""
     lines = read_lines(path)
     if lines is None:
         return None
     if not lines or lines[0] != HEADER:
         raise ValueError(f"{path}：檔頭不符")
-    rows, last_s = {}, None
+    rows, last_s, live = {}, None, {}
     for no, line in enumerate(lines[1:], 2):
         t = line.split("\t")
         if t[0] == "C" and len(t) == 15:
@@ -74,16 +77,18 @@ def read_index(path):
             if not ok:
                 raise ValueError(f"{path}:{no}：C 列欄位不合伺服器規則 {line[:80]!r}")
             rows[t[1]] = line
+            live[(folder, int(t[4]))] = dict(zip(UI.COLS, t))
         elif t[0] == "X" and len(t) == 3:
             if not int_in(t[2], 1, SLOTS):
                 raise ValueError(f"{path}:{no}：X 列槽號不合 {line[:80]!r}")
+            live.pop((t[1], int(t[2])), None)
         elif t[0] == "S" and len(t) == 2 and int_in(t[1], 1, SUM_FILES):
             last_s = int(t[1])
         else:
             raise ValueError(f"{path}:{no}：無法辨識的列 {line[:80]!r}")
     if last_s is None:
         raise ValueError(f"{path}：沒有 S 列")
-    return rows, last_s
+    return rows, last_s, {f"{folder}/clip-{slot:02d}.log": clip for (folder, slot), clip in live.items()}
 
 
 def read_summary(path):
@@ -180,17 +185,44 @@ def plan(old_root, new_root):
             conflicts.append(f"私根沒有 index.txt 卻有 summary {sums(new_root)}：不是舊碼留下的狀態，要人工查")
         elif old_idx is not None:
             conflicts.extend(check_current(old_root, old_idx[1], "舊根"))
+            # 候選首搬時私根目錄已存在就停寫（private-root-exists）：引擎讀不到被私檔遮住的舊片段。這裡逐檔比對，
+            # 只有舊索引現存片段且兩根位元組相同才算重放；其餘留給人工，工具不刪檔。
+            for rel, clip in old_idx[2].items():
+                src = UI.clip_path(old_root, clip)
+                if os.path.islink(src) or os.path.islink(os.path.dirname(src)) or os.path.isjunction(os.path.dirname(src)):
+                    raise ValueError(f"{src}：舊片段必須是獨立檔案")
+                if os.path.isfile(src) and os.stat(src).st_size > CLIP_MAX * 4:
+                    raise ValueError(f"{src}：舊片段過大")
+                reason = UI.local_state(old_root, clip)
+                if reason:
+                    conflicts.append(f"舊根 {rel}：{reason}")
+            count = 0
+            for path in _walk(new_root):
+                count += 1
+                rel = os.path.relpath(path, new_root).replace(os.sep, "/")
+                old_path = os.path.join(old_root, rel)
+                if rel in old_idx[2] and os.path.isfile(old_path) and os.stat(path).st_nlink == 1:
+                    with open(old_path, "rb") as old, open(path, "rb") as new:
+                        if os.fstat(old.fileno()).st_size == os.fstat(new.fileno()).st_size and old.read() == new.read():
+                            continue
+                conflicts.append(f"私根殘留 {rel}：不是舊 index 現存片段的獨立同內容副本，候選會以 private-root-exists 停寫，要人工裁定")
             if not conflicts:
-                notes.append("私根沒有 index.txt：候選第一次收件時會自己從舊根搬移，不必合併")
+                notes.append(f"私根已核對 {count} 個片段：先複製 index 與列出的摘要，再放 ready")
+                with open(os.path.join(old_root, "index.txt"), encoding="utf-8", newline="") as fh:
+                    writes["index.txt"] = fh.read()
+                cur = read_summary(os.path.join(old_root, f"summary-{old_idx[1]}.log"))
+                if cur is not None:
+                    writes[f"summary-{old_idx[1]}.log"] = "".join(line + "\n" for _, _, line in cur)
+                writes["storage-state.txt"] = "ready\n"
         else:
             notes.append("兩根都沒有 index.txt：候選當新服，不必合併")
         return writes, notes, conflicts
-    new_rows, s_cur = new_idx
+    new_rows, s_cur, _ = new_idx
     if old_idx is None:
         notes.append("舊根沒有 index.txt：私根就是全部，只需寫 ready")
         s0 = None
     else:
-        old_rows, s0 = old_idx
+        old_rows, s0, _ = old_idx
         for cid in sorted(old_rows.keys() & new_rows.keys()):
             if old_rows[cid] != new_rows[cid]:
                 conflicts.append(f"index 同一片段 {cid} 兩根欄位不同")
@@ -264,7 +296,7 @@ def run(old_root, new_root, out):
             report += [f"{i}. 複製 {n} 到私根 Uploads/（覆蓋）。" for i, n in enumerate(copies, 2)]
             k = len(copies) + 2
             if "storage-state.txt" in writes:
-                report += [f"{k}. 最後複製 storage-state.txt（摘要都蓋好之後；先放 ready 會讓候選讀未合併的摘要）。"]
+                report += [f"{k}. 最後複製 storage-state.txt（上面列的檔案都到位後才能解除停寫）。"]
                 k += 1
         else:
             k = 1
@@ -282,8 +314,12 @@ def self_test():
     if not __debug__:
         print("self-test 要啟用 assert：不要帶 -O 或 PYTHONOPTIMIZE", file=sys.stderr)
         return 1
+    def clip(drive):
+        return '{"t":"clip","drive":%d,"trig":100}\n' % drive
+
     def row(cid, slot, ts, drive):
-        return "\t".join(["C", cid, str(ts), "Synth", str(slot), "23", "stuck", "2", "", "1209e", "Base.Car", "10", "20", "Synth", str(drive)])
+        return "\t".join(["C", cid, str(ts), "Synth", str(slot), str(units(clip(drive))), "stuck", "2", "100",
+                          "1209e", "Base.Car", "10", "20", "Synth", str(drive)])
 
     def s(srv, drive, extra=""):
         return '{"srv":%d,"u":"Synth","t":"sum","drive":%d%s}' % (srv, drive, extra)
@@ -358,8 +394,28 @@ def self_test():
     assert rc == 2 and set(got) == {"MERGE.txt"}, got
     rc, got = case(old, dict(new, **{"storage-state.txt": "ready\n"}))
     assert rc == 0 and set(got) == {"MERGE.txt"}, got
-    rc, got = case(old, {})
-    assert rc == 0 and set(got) == {"MERGE.txt"} and "自己從舊根搬移" in got["MERGE.txt"], got
+    # 1215（agy Neon）：私根目錄已存在、沒有 index／summary／狀態檔，候選會停寫；離線照它的首搬產出（不刪任何檔）
+    moved = {"index.txt": idx_old, "summary-2.log": old["summary-2.log"], "storage-state.txt": "ready\n"}
+    old_clips = dict(old, **{"Synth/clip-01.log": clip(1), "Synth/clip-02.log": clip(2)})
+    rc, got = case(old_clips, {})
+    assert rc == 0 and {n: got.get(n) for n in moved} == moved, got
+    same = {"Synth/clip-01.log": clip(1)}
+    rc, got = case(old_clips, same)
+    assert rc == 0 and {n: got.get(n) for n in moved} == moved, got
+    for invalid in (clip(1)[:-2], clip(5), clip(1).replace("100", "101")):
+        wrong = {"Synth/clip-01.log": invalid}
+        rc, got = case(dict(old_clips, **wrong), wrong)
+        assert rc == 2 and set(got) == {"MERGE.txt"} and "clip-01.log" in got["MERGE.txt"], got
+    rc, got = case({"index.txt": HEADER + "\nS\t1\n"}, {})
+    assert rc == 0 and set(got) == {"MERGE.txt", "index.txt", "storage-state.txt"}, got
+    rc, got = case(old, same)
+    assert rc == 2 and set(got) == {"MERGE.txt"} and "無檔" in got["MERGE.txt"], got
+    rc, got = case(dict(old_clips, **{"index.txt": idx_old + "X\tSynth\t1\n"}), same)
+    assert rc == 2 and set(got) == {"MERGE.txt"} and "clip-01.log" in got["MERGE.txt"], got
+    for private, why in (({"Synth/clip-01.log": "y\n"}, "同名異內容"), ({"Synth/clip-03.log": "y\n"}, "舊 index 沒有的槽"),
+                         ({"Other/clip-01.log": "y\n"}, "舊 index 沒有的玩家")):
+        rc, got = case(old_clips, private)
+        assert rc == 2 and set(got) == {"MERGE.txt"} and next(iter(private)) in got["MERGE.txt"], (why, got)
 
     big = "".join(s(1000 + i, 9, ',"pad":"' + "x" * 1000 + '"') + "\n" for i in range(1100))
     rc, got = case(old, dict(new, **{"summary-2.log": big}))
@@ -412,14 +468,42 @@ def self_test():
         rc = run(o, n, os.path.join(n, "storage-state.txt", "..", "..", "result"))
     assert rc == 0 and sorted(os.walk(n)) == before and os.path.isdir(os.path.join(tmp, "result")), "no dirs created in a root"
     shutil.rmtree(tmp)
-    print("merge_upload_roots self-test: 31 cases OK")
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory(prefix="mdad-mergetree-") as d:
+        o, n, out = (os.path.join(d, name) for name in ("old", "new", "out"))
+        tree(o, old_clips)
+        tree(n, {"Other/clip-01.log": clip(1)})
+        scan = os.scandir
+
+        def deny(path):
+            if path == os.path.join(n, "Other"):
+                raise PermissionError(path)
+            return scan(path)
+
+        with patch.object(os, "scandir", deny), contextlib.redirect_stderr(io.StringIO()):
+            assert run(o, n, out) == 1 and not os.path.lexists(out), "unreadable directory must not yield ready"
+        os.remove(os.path.join(n, "Other", "clip-01.log"))
+        os.makedirs(os.path.join(n, "Synth", "clip-01.log"))
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert run(o, n, out) == 1 and not os.path.lexists(out), "a directory must not shadow a legacy clip"
+    print("merge_upload_roots self-test: 43 cases OK")
     return 0
 
 
-def _walk(d):
-    for base, _, files in os.walk(d):
-        for f in files:
-            yield os.path.join(base, f)
+def _walk(d, nested=False):
+    # os.walk 預設忽略無法列舉的子目錄；少驗一檔就不能給 ready。
+    with os.scandir(d) as entries:
+        for item in entries:
+            if item.is_symlink() or item.is_junction():
+                raise ValueError(f"{item.path}：請使用沒有連結的備份目錄")
+            if item.is_dir():
+                if nested:
+                    raise ValueError(f"{item.path}：玩家目錄下不能有子目錄")
+                yield from _walk(item.path, True)
+            elif item.is_file():
+                yield item.path
+            else:
+                raise ValueError(f"{item.path}：不是一般檔案")
 
 
 if __name__ == "__main__":

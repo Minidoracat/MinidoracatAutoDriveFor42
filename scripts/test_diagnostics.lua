@@ -2264,6 +2264,44 @@ do
     fs.close()
 end
 closeScenario()
+-- 1215（agy Neon）：讀回私根缺檔會落到舊根，末列巧合（manifest 空槽 64\t0\t0\t0）不能當寫入成功。
+scenario("1215: a vanished private write is not confirmed by a matching legacy tail")
+do
+    resetFs()
+    local fs = dofile("scripts/storage_fixture.lua")("C:/Zomboid")
+    local manifest = {}
+    for i = 1, 64 do manifest[i] = i .. "\t0\t0\t0\n" end
+    fs.old[MANIFEST_PATH] = table.concat(manifest)
+    local writer = fs.writer
+    function fs:writer(path, append)
+        if path == MANIFEST_PATH then return { write = function() end, close = function() end } end
+        return writer(self, path, append)
+    end
+    loadProd()
+    nowMs, enabled, days = 300, true, 7
+    check(not MDADDiagnostics.start(0, nil, profile) and not fs.new[MANIFEST_PATH],
+        "vanished private manifest is a failed write even if the legacy tail matches")
+    fs.close()
+end
+scenario("a private truncate with unknown existence cannot hand off an expired slot")
+do
+    resetFs()
+    local fs = dofile("scripts/storage_fixture.lua")("C:/Zomboid")
+    local expired = sessionPath(1)
+    fs.old[expired] = '{"v":1,"t":"h","slot":1,"ts":100,"drive":100,"part":1}\n'
+    local exists = fileExists
+    function fileExists(path)
+        if path == fs.private .. expired and fs.new[expired] == "" then error("unavailable") end
+        return exists(path)
+    end
+    loadProd()
+    nowMs, enabled, days = DAY_MS + 1000, true, 1
+    check(MDADDiagnostics.start(0, nil, profile) and fs.new[expired] == "" and fs.new[sessionPath(2)]
+        and fs.new[INDEX_PATH]:find("session-001.log", 1, true), "uncertain truncate preserves history and uses next slot")
+    MDADDiagnostics.stop(0, "arrive")
+    fs.close()
+end
+closeScenario()
 print("scenarios " .. scenarios .. ", asserts " .. assertions)
 if failures > 0 then
     print(failures .. " failed")

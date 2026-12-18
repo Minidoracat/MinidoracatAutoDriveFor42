@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1217c"
+Drive.REV = "1218ab"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -161,6 +161,13 @@ TUNE.UTURN = {
 -- ＝已接近運動學最小迴轉半徑的上限（v/rMin），再推只會滑。夾的是 STEER_FULL 縮放後實際施出的值（遙測 ast）。
 TUNE.UTURN_BLOCKED_KMH = 3
 TUNE.UTURN_BLOCKED_STEER = 0.5
+-- 調頭雙阻（ut12197：uturn-blocked 倒車又 rear-blocked，大弧照爬 1.2–1.7 秒擦旁車；Drive.uturnArcCheck）：
+-- 每 ARC_MS 用實測車身運動外推 ARC_S 秒的車身姿態（車身半長／半寬各加 ARC_PAD），撞到就停住；
+-- 車速低於 ARC_SHAPE_MS（m/s）量不準轉向形狀，沿用上一次的。
+TUNE.UTURN_ARC_MS = 100
+TUNE.UTURN_ARC_S = 1.0
+TUNE.UTURN_ARC_PAD = 0.15
+TUNE.UTURN_ARC_SHAPE_MS = 0.2
 -- 調頭大弧卡住（Drive.rotateStall）：車周探測被擋（走大弧）又連續這麼久不動＝前方沒有大弧空間，倒車創造空間
 TUNE.ROTATE_STALL_MS = 2500
 -- 起步先原地轉（1012，2026-10-12 使用者裁定）：自駕開始後的第一段（含起步調頭）車頭對 Follower 的期望方向
@@ -696,10 +703,16 @@ TUNE.LAG_NOSE_HOLD_K = 2
 TUNE.TOW_MEM_AHEAD_M = 8
 TUNE.TOW_MEM_LAT_M = 2.5
 TUNE.TOW_MEM_N = 64
--- 掛車車身（落後守門的掛車判定、Drive.towFootprint 的實際掛車車身）的安全圈（m）：0＝只看硬點膨脹半徑 r（本身已含餘裕）。
+-- 掛車實際車身（Drive.towFootprint）的安全圈（m）：0＝只看硬點膨脹半徑 r（本身已含餘裕），不動真觸防。
 -- 減速改變不了掛車的幾何路徑（低速更貼 tractrix），只在真的會碰到時降撞擊速度；牽引車照舊 FOOTPRINT_PAD。
 -- 1013e E2E semi-corner：pad 0.15 時 W900 貨櫃擦進 r0.7＋pad 圈 0.04（實際離 r0.7 圈 0.11、base 也 0 接觸）卻 8 km/h 開 27m、慢 9 秒。
 TUNE.TOW_BODY_PAD = 0
+-- 落後守門掛車預測半寬（Drive.lagGuardScan 的 hwT）的額外餘裕（m）：只用於弧上掛車內切預測，不動 TOW_BODY_PAD、不否決、不影響直路。
+-- ad9qi 油罐掛車實測內切低估 0.07–0.22 m（弧上幾何與實車內輪差誤差），以 0.30 m 覆蓋低估提前壓速。
+TUNE.TOW_LAG_PAD = 0.3
+-- 拖車髮夾交還線外的群（1218，Drive.towCornerClear）：可達路段終點在轉角停車點車頭再多這麼遠；硬點離可達路段要多留這麼遠
+-- （車半寬＋硬點半徑之外；涵蓋常駐偏置、追線誤差與 guard 煞停超出）。取大＝較緊的髮夾退回舊判堵（安全、修不到）。
+TUNE.TOW_CORNER_REACH_PAD = 3
 local CORNER_NEAR = 8          -- sweep 失敗點離折點多近算「折點衝突」（BLOCKED_CORNER 判定）
 local CORNER_RETRY_DIST = 3    -- corner latch 撤銷距離：漸進接近讓車前進這麼多＝
                                -- 幾何已變、重新枚舉——實測「靠很近開導航就能繞」
@@ -741,6 +754,8 @@ TUNE.SOFT_CAP = 25             -- 走廊內有可輾過的軟障礙（家具／�
 TUNE.RAMP_CAP = 15             -- km/h；坡頂過得去，低底盤車仍可能在落地時受損
 TUNE.RAMP_LEAD_M = 16
 TUNE.RAMP_HOLD_M = 12          -- 前掃不再見到坡板後，留給後軸下坡
+TUNE.RAMP_LONG_M = 10          -- 車心至掛車尾；10.58 m 油罐與 12.38 m 貨櫃皆會托底
+TUNE.RAMP_TRACK_M = 0.30       -- 近坡格邊預留小幅跟線修正
 TUNE.CORPSE_CAP = 30           -- 走廊內有地面屍體（壓得過，但不減速輾過的體感就是撞擊）
 -- RETURN 進入門檻由 v4 segWidth 與實際車寬推導；v2/v3 width unknown 使用
 TUNE.RETURN_MAX_DEV = 12       -- RETURN 進入的偏差上限（m）。錨定＝掃描帶幾何：
@@ -1183,6 +1198,8 @@ Drive.KEY_SUNK = "UI_MinidoracatAutoDrive_VehicleSunk"
 Drive.KEY_OVERTURNED = "UI_MinidoracatAutoDrive_VehicleOverturned"
 -- 煞車力讀數接近零的拒絕／交還理由：沒裝煞車（啟動守門）、其他 MOD 接管煞車把讀數改到幾乎是零（safeBrake 下限）
 Drive.KEY_BRAKE = "UI_MinidoracatAutoDrive_BrakeFault"
+-- 終點到不了（1218，Drive.endLoopKey）：終點窗內的調頭迴圈照原預算交還時換用的原因（上傳仍歸 stuck）
+Drive.KEY_END_STOP = "UI_MinidoracatAutoDrive_StopEndUnreachable"
 
 -- 診斷輸出（只在 getDebug() 為真時存在）。實機回報「按了關閉但車還在跑」時，唯一能
 -- 分辨「session 沒關」與「只是慣性滑行」的證據就是這幾行；跟線那行必須節流，每幀
@@ -1323,6 +1340,7 @@ TRIP.RELEASE = {
     [KEY_STUCK] = "failed", [KEY_UNSUPPORTED] = "failed", [Drive.KEY_AREA_STOP] = "failed",
     [Drive.KEY_PLAYER_STOP] = "failed", [Drive.KEY_ANIMAL_STOP] = "failed",
     [Drive.KEY_SUNK] = "failed", [Drive.KEY_OVERTURNED] = "failed", [Drive.KEY_BRAKE] = "failed",
+    [Drive.KEY_END_STOP] = "failed",
 }
 -- playerNum → 開始／備路意圖（token=nil 時尚未 acquire；claim 前對車零控制輸出）
 TRIP.preps = {}
@@ -2074,6 +2092,8 @@ local function refreshPolicies(s, vehicle, playerNum)
     local corpseSlow = slowActive("CorpseSlowdown", playerNum, PREF_CORPSE_MD)
     -- 沙盒 AnimalSlowdown（1005 soft）：1 不為動物停等／2 大型動物（預設）／3 所有動物
     local animalSlow = MDAD.policy3("AnimalSlowdown", 2)
+    -- 拖掛撞小動物也可能脫鉤；只升減速的生效檔位，不改閃避偏好或明確關閉。
+    if (s.tow or s.rehitch) and animalSlow == 2 then animalSlow = 3 end
     local changed = zombieSlow ~= s.zombieSlow or corpseSlow ~= s.corpseSlow or animalSlow ~= s.animalSlow
     local first = not s.policySeen -- 出發第一次只是初值（header opts 已記 zslow／cslow／aslow）
     s.policySeen = true
@@ -2082,7 +2102,7 @@ local function refreshPolicies(s, vehicle, playerNum)
         if not first then Drive.policyNote(s, playerNum) end
         s.zombieLaneCap = -1
         if s.sensor and s.sensor.ready and s.profile.ready and MDADDynamics.finite(s.lastLatSigned)
-                and not s.driveway and not s.dodging and not s.returnActive and not s.laneChained
+                and not s.rehitch and not s.driveway and not s.dodging and not s.returnActive and not s.laneChained
                 and not s.fstate.rotating then
             local now = getTimestampMs()
             local resident = s.residentBias or (s.sandBias + s.roadBias)
@@ -2486,7 +2506,8 @@ function Drive.stop(playerNum, reasonKey, voiceEvent, diagWhy)
             else
                 haloBad(playerObj, reasonKey)
             end
-            if reasonKey == KEY_STUCK and not telemetryHinted[playerNum] and not diagEnabled() then
+            if (reasonKey == KEY_STUCK or reasonKey == Drive.KEY_END_STOP)
+                    and not telemetryHinted[playerNum] and not diagEnabled() then
                 telemetryHinted[playerNum] = true
                 -- addText(player, text)＝白字（HaloTextHelper.java:147-149；原版 forageClient.lua:73）
                 local hint = getText(KEY_TELEMETRY_HINT)
@@ -2498,8 +2519,8 @@ function Drive.stop(playerNum, reasonKey, voiceEvent, diagWhy)
     -- 停等預算耗盡的紅字交還說「無法通過，請手動駕駛」；玩家自己接手（voiceEvent＝
     -- "manual"）說「你來開吧，自駕關閉」；其餘（玩家關閉、引擎熄火…）一律
     -- 「已關閉，請接管方向盤」。
-    voice(voiceEvent or (reasonKey == KEY_STUCK and "handback" or "stop"), playerNum,
-        reasonKey == KEY_STUCK and "pauseOnStuck" or nil)
+    local stuck = reasonKey == KEY_STUCK or reasonKey == Drive.KEY_END_STOP
+    voice(voiceEvent or (stuck and "handback" or "stop"), playerNum, stuck and "pauseOnStuck" or nil)
     return true
 end
 
@@ -2620,7 +2641,15 @@ function Drive.anomTick(s, vehicle, now)
     local t0 = s.anomVT
     if t0 == nil or now - t0 >= 100 then
         local U = MDADUpload
-        if t0 and U and U.impactLike(s.anomV, v, now - t0, now < s.forceBrakeUntil, nil) then s.anomAt = now end
+        if t0 and U and U.impactLike(s.anomV, v, now - t0, now < s.forceBrakeUntil, nil) then
+            s.anomAt = now
+            if m == "follow" and s.tow and s.rampX and now >= s.forceBrakeUntil
+                    and not (s.blocked or s.currentBlocked or s.footprintBlocked) then
+                s.rampHitX, s.rampHitY = vehicle:getX(), vehicle:getY()
+                diagEvent(s, s.playerNum, "ramp", { phase = "hit", x = s.rampHitX, y = s.rampHitY,
+                    speed = v, dv = s.anomV - v, ms = now - t0 })
+            end
+        end
         s.anomV, s.anomVT = v, now
     end
 end
@@ -2669,6 +2698,9 @@ local function commitSession(playerObj, playerNum, s)
     -- 1024a：坐的是換掉原版儀表、會顯示 FSD 卡片的車（HUD.teslaRect 可見）＝hud "fsd"，復盤分得出玩家看的是哪種面板
     local hud = MDADFSD and MDAD.HUD and MDAD.HUD.teslaRect and MDAD.HUD.teslaRect(playerNum) and "fsd" or nil
     diagEvent(s, playerNum, "start", (s.gainSeeded or hud) and { seed = s.gainSeeded and s.gainKey or nil, hud = hud } or nil)
+    if s.tow and s.animalSlow == 3 and MDAD.policy3("AnimalSlowdown", 2) == 2 then
+        diagEvent(s, playerNum, "policy", { phase = "tow", aslow = s.animalSlow })
+    end
     if s.vehicleProfile.parkRaw then -- 1209c：啟動時 Trucksmith 駐車煞車抓著車，側寫煞車力換成它的腳煞車值（Drive.parkBrake）
         diagEvent(s, playerNum, "compat", { phase = "park", why = s.vehicleProfile.parkWhy, raw = s.vehicleProfile.parkRaw })
         if getDebug() then
@@ -2780,7 +2812,7 @@ local function startSession(playerObj, playerNum, stage, summon)
     end
     -- 拖車時剖面建在改寫過的路線上（外拉轉角）；剖面的 segSource 索引指向這條，證明帶也要用它
     local profileRoute, approachM = Drive.profileRouteOf(route, tow, vehicleProfile,
-        vehicle:getX(), vehicle:getY(), true, Drive.headingOf(vehicle))
+        vehicle:getX(), vehicle:getY(), true, Drive.headingOf(vehicle), nil, nil)
     local profile = Drive.beginAt(profileRoute, maxSpeed, api.navApiVersion, vehicleProfile,
         MDADFollower.STYLES[Drive.getStyle(playerNum)], tow or summon, vehicle:getX(), vehicle:getY())
     if not profile then return KEY_ROUTE end
@@ -3022,7 +3054,7 @@ local function startSession(playerObj, playerNum, stage, summon)
         gearCap = 0,        -- 檔位巡航上限快取（refreshPolicies 維護；>0 才生效）
         zombieSlow = true,  -- 政策×偏好合成快取：這位玩家要不要為殭屍減速
         corpseSlow = true,  -- 同上，地面屍體
-        animalSlow = 2,     -- 沙盒 AnimalSlowdown 快取（1 關／2 大型／3 全部）
+        animalSlow = 2,     -- 動物減速生效檔位（1 關／2 大型／3 全部；拖掛的 2 升成 3）
         softStopS = nil, softStopL = nil, softStopKind = nil, -- 本輪選定行駛線上閃不開的最近停等目標（Drive.softStopScan）
         softHoldKind = nil, -- 停等中的目標種類（nil／"animal"／"player"；E2E 情境讀）
         softHoldMs = 0,     -- 本次停等累計 ms（停住才計）
@@ -3045,6 +3077,9 @@ local function startSession(playerObj, playerNum, stage, summon)
         uturnRoomTried = false,
         uturnRoomRev = false, -- 正在跑的倒車是 uturn-room 的一段（dispatch 設；成功不扣停等預算、最後一段逾時不交還）
         uturnRoomUsedM = 0, -- 這次調頭 uturn-room 已倒的距離（m；uturn room 事件 used）
+        -- 調頭雙阻（Drive.uturnArcCheck；uturn enter 清）：uturnTrap＝這次調頭 uturn-blocked 倒車已 rear-blocked；
+        -- uturnArcHold＝外推姿態撞到、停住；uturnArcA/B/K＝最近量到的每公尺車身運動（縱向、CCW 側向、rad/m）
+        uturnTrap = false, uturnArcHold = false, uturnArcMs = 0, uturnArcA = nil, uturnArcB = nil, uturnArcK = nil,
         rotProbeHx = nil, rotProbeHy = nil, -- 最近一次車周探測被擋的命中點（MDADSensor.probeAround 第 2、3 回傳）
         rotSettleMs = 0, -- 起步段原地轉在出場窗內仍在轉、開始撐住出場的時刻（Drive.startRotateGate；0＝沒在撐）
         -- 起步調頭收尾後的過轉量測（Drive.uturnOverTrack；uturnOverX/Y＝量測起點，nil＝下一個跟線幀取）
@@ -3709,7 +3744,11 @@ function Drive.detourAttempt(s, playerNum, stuck)
             -- 堵點錨可能是舊 episode 的（遠處／車後）：交還前改道只認車前附近的，否則沿路線切線往前推
             local h = s.profile and s.profile.segH[s.fstate.idx or 1] or nil
             local ex, ey = hx - vx, hy - vy
-            if ex * ex + ey * ey > TUNE.STUCK_DETOUR_ANCHOR_M * TUNE.STUCK_DETOUR_ANCHOR_M
+            if s.uturnTrap and s.uturnArcHold and s.rotProbeClear == false and s.fstate.rotating and fin(h) then
+                -- 調頭雙阻的錨通常是旁車。改避開路線原去程，否則改道仍會要求原地調頭。
+                local lead = s.vehicleProfile.halfL
+                hx, hy = vx + lead * cos(h), vy + lead * sin(h)
+            elseif ex * ex + ey * ey > TUNE.STUCK_DETOUR_ANCHOR_M * TUNE.STUCK_DETOUR_ANCHOR_M
                     or (fin(h) and ex * cos(h) + ey * sin(h) < 0) then
                 hx, hy = vx, vy
             end
@@ -4025,7 +4064,7 @@ function Drive.towCornerDetour(s, playerNum, vehicle, now, fx, fy, again)
         end
         if route and not Drive.routeLeavesForward(route, vx, vy, fx, fy) then route, why, rejected = nil, "back", route end
         if route then
-            local shaped = Drive.profileRouteOf(route, s.tow, s.vehicleProfile, vx, vy)
+            local shaped = Drive.profileRouteOf(route, s.tow, s.vehicleProfile, vx, vy, nil, nil, nil, nil)
             left = shaped.towBlocked and #shaped.towBlocked / 2 or 0
             if left > 0 then route, why, rejected = nil, "blocked", route end
         end
@@ -4890,7 +4929,7 @@ end
 -- 回 (剖面路線, 接線長)；despiked 記兩次清掉的點數（route ready 事件 detail）。
 -- cut（1017j）＝s.cornerCut（Drive.cornerCutFor 決定要不要重套）：despike 之後、越野接線之前拼上轉角改線（Drive.cornerCutRoute）；
 -- Drive.cutUsed 記結果（表＝套了、false＝拼不上），由 Drive.cornerCutNote 在 begin 之後發 cut apply／drop。拖車不套。
-function Drive.profileRouteOf(route, tow, vp, vx, vy, approach, heading, cut)
+function Drive.profileRouteOf(route, tow, vp, vx, vy, approach, heading, cut, exit)
     Drive.approachWhy, Drive.approachHd, Drive.approachD = approach and tow and "tow" or nil, nil, nil
     local clean = MDADFollower.despikeRoute(route)
     if cut and not tow then
@@ -4899,8 +4938,9 @@ function Drive.profileRouteOf(route, tow, vp, vx, vy, approach, heading, cut)
         if cc then clean = cc end
     end
     if tow then
-        local shaped = MDADFollower.despikeRoute(MDADTrailer.shape(clean, tow, vp.halfW,
-            MDADTrailer.hitchFront(tow, vp.halfL)))
+        local shaped, why = MDADTrailer.shape(clean, tow, vp.halfW, MDADTrailer.hitchFront(tow, vp.halfL), exit)
+        if not shaped then return nil, why end
+        shaped = MDADFollower.despikeRoute(shaped)
         if (clean.despiked or 0) > 0 then shaped.despiked = (shaped.despiked or 0) + clean.despiked end
         return shaped, 0
     end
@@ -5443,7 +5483,7 @@ function Drive.animalDodgeLevel()
 end
 
 -- 軟避讓點（Sensor zomKind）在 level（1 關／2 大型／3 全部）下算不算數：選縫看 AnimalDodge、停等看
--- 沙盒 AnimalSlowdown，同一套分級。其他玩家永遠算；殭屍／屍體（含沒有 zomKind 的舊快照）看 zOn。
+-- 動物減速生效檔位，同一套分級。其他玩家永遠算；殭屍／屍體（含沒有 zomKind 的舊快照）看 zOn。
 function Drive.softKindIn(kind, zOn, level)
     if kind == "player" then return true end
     if kind == "animal" then return level >= 2 end
@@ -5451,7 +5491,7 @@ function Drive.softKindIn(kind, zOn, level)
     return zOn
 end
 
--- 參與軟縫選縫：閃避名單（aLvl＝AnimalDodge）或減速名單（sLvl＝沙盒 AnimalSlowdown）任一選到的動物、永遠的玩家、
+-- 參與軟縫選縫：閃避名單（aLvl＝AnimalDodge）或減速名單（sLvl＝動物減速生效檔位）任一選到的動物、永遠的玩家、
 -- zOn 決定的殭屍／屍體。
 function Drive.softJoins(kind, zOn, aLvl, sLvl)
     if Drive.softKindIn(kind, zOn, aLvl) then return true end
@@ -5723,7 +5763,7 @@ zombieLaneOf = function(s, resident, now, playerNum, speedKmh)
     local near0 = rs + MDADSensor.SCAN_NEAR
     local blindN = s.zomBlindGen == s.routeGen and s.zomBlindN or 0
     local bS, bL, bC, bK = s.zomBlindS, s.zomBlindL, s.zomBlindC, s.zomBlindK
-    local sLvl = s.animalSlow or 2 -- 沙盒 AnimalSlowdown（refreshPolicies 快取）
+    local sLvl = s.animalSlow or 2 -- 動物減速生效檔位（refreshPolicies 快取）
     s.softGentleS = nil -- 本輪最近的 gentle 威脅弧長（Drive.softGentleCap 每幀用）
     for i = 1, sen.zomN + blindN do
         local zs, zl, corpse, vl, kind
@@ -5756,7 +5796,7 @@ zombieLaneOf = function(s, resident, now, playerNum, speedKmh)
                 pS[predN + 2], pL[predN + 2] = zs, zhi + pad
                 predN = predN + 2
             end
-            -- 誰可以用減速換側移時間：殭屍／屍體照各自政策；動物照沙盒 AnimalSlowdown；玩家永遠可以
+            -- 誰可以用減速換側移時間：殭屍／屍體照各自政策；動物照減速生效檔位；玩家永遠可以
             local allowed
             if kind == "player" then allowed = true
             elseif kind == "animal" or kind == "small" then allowed = Drive.softKindIn(kind, false, sLvl)
@@ -7261,7 +7301,7 @@ end
 -- 以該持有者的側移速率往終點走，扣車身落後 ZOMBIE_LANE_LEAD_S，算出到目標弧長時的橫向位置。落在佔位
 -- ±(R＋舒適餘裕) 內＝閃不開或側移來不及：記最近一個給每幀的 Drive.softStopCap。目標讀 Sensor 另存的停等目標
 -- （stopS…，不受殭屍點陣溢出影響）；停等目標本身也收不下（stopOverflow）時，收不下的那段起點之後證明不了淨空，
--- 照停等處理。動物照沙盒 AnimalSlowdown 分級、玩家永遠算；殭屍／屍體不在這裡（照既有裁定：閃不過就撞）。調頭中不判。
+-- 照停等處理。動物照生效檔位分級、玩家永遠算；殭屍／屍體不在這裡（照既有裁定：閃不過就撞）。調頭中不判。
 function Drive.softStopScan(s, speedKmh)
     s.softStopS, s.softStopL, s.softStopKind, s.softStopLane = nil, nil, nil, nil
     local sen = s.sensor
@@ -8647,6 +8687,14 @@ function Drive.startGuardApply(s, targetSpeed, now, vx, vy, latSigned, speedKmh)
     return targetSpeed
 end
 
+-- 回線和拖掛側移時，規劃線淨空不代表起步車頭已避開障礙。
+function Drive.startGuardApplies(s)
+    if not s.startGuard or s.fstate.rotating == true then return false end
+    if not s.dodging or (s.tow and not s.startGuardRelease) then return true end
+    local a = s.fstate.offA
+    return finite(a) and s.lastSNow < a
+end
+
 function Drive.armStartGuard(s, vx, vy)
     s.startGuard, s.startGuardOkMs = true, 0
     s.startGuardX, s.startGuardY = vx, vy
@@ -8660,7 +8708,10 @@ function Drive.startNearStall(s, now, avProgress)
         s.startNearSince = 0
         return false
     end
-    if s.startNearSince == 0 then s.startNearSince = now end
+    if s.startNearSince == 0 then
+        -- 倒車煞停後仍會鎖輪；不能把無法前進的時間算成下一次起步受阻。
+        s.startNearSince = s.forceBrakeWhy == "unstick-stop" and math.max(now, s.forceBrakeUntil) or now
+    end
     return now - s.startNearSince >= TUNE.START_NEAR_STALL_MS
 end
 
@@ -8746,6 +8797,8 @@ end
 -- 路邊任何東西都會把帽壓到十幾 km/h（E2E 1004a replay：45 km/h 繞完一放手就被壓到 12 km/h）；要擋的是低速
 -- 放手後加速撞上，真的擋在線上的東西由判堵／接觸處理。
 function Drive.armReleaseGuard(s)
+    -- 倒車成功也會釋放繞行，不可把拖掛的起步煞停保護降成只防加速。
+    if s.tow and s.startGuard and not s.startGuardRelease then return end
     local lat, x, y = s.lastLatSigned, s.frontClearX, s.frontClearY
     if not finite(lat) or not finite(x) or not finite(y) then return end
     local home = s.laneChained and laneBiasOf(s) or s.residentBias
@@ -9196,14 +9249,15 @@ function Drive.forwardKmh(vehicle, fx, fy)
     if not okLookup or type(fn) ~= "function" then return nil end
     local vel = BaseVehicle.allocVector3f()
     if vel == nil then return nil end
-    local vLong = nil
+    local vLong, vx, vz = nil, nil, nil
     if pcall(fn, vehicle, vel) then
-        local vx, vz = vel:x(), vel:z()
+        vx, vz = vel:x(), vel:z()
         if finite(vx) and finite(vz) then vLong = vx * fx + vz * fy end
     end
     pcall(BaseVehicle.releaseVector3f, vel)
     if vLong == nil then return nil end
-    return (vLong < 0 and -vLong or vLong) * 3.6
+    -- 第 2、3 回傳：世界速度 X、Y（m/s；世界 (X,Y)＝Bullet (x,z)，同 sampleVelocity），給 Drive.uturnArcCheck
+    return (vLong < 0 and -vLong or vLong) * 3.6, vx, vz
 end
 
 -- 1017 遙測 blr（正式服 S2：439 段片段煞車學習 0 觀測）：一個 forceBrake 窗結束時沒學到任何觀測，記第一個拒收的理由——
@@ -9820,6 +9874,57 @@ local function bodyCenter(s, vehicle, out)
     return x, y
 end
 
+-- 調頭雙阻（ut12197）：只在這次調頭 uturn-blocked 倒車又 rear-blocked（s.uturnTrap）、車周探測被擋走大弧時呼叫（ARC_MS 節流）。
+-- 低速大弧的側推近似以車頭為軸側滑，車尾甩幅遠大於運動學 rMin 圓弧，所以不猜轉向：取實測 (vLong,vLat,yawRate)
+-- 正規化成每公尺的車身運動，以 max(車速, UTURN_BLOCKED_KMH) 外推 ARC_S 秒的三個姿態，用倒車／側帶同一支
+-- MDADSensor.probeSide（格級硬物＋真車體多邊形）驗。現在姿態淨空、外推姿態不淨空＝hold（目標 0、煞停）；
+-- 現在姿態已不淨空（格級粗估或已接觸）不判，交給既有 footprint／接觸 STOP。停住時沿用最後量到的形狀重驗，淨空才放行。
+-- 沒量到過形狀＝不判（照舊爬）。正負號全來自量測：航向 atan2(fy,fx)、yawRate＝航向差分（Drive.yawGovern）、
+-- vLat 沿 CCW 法向 (-fy,fx)，航向增加＝f 往 n 轉，與 sampleVelocity 同一套約定。事件只在 hold／resume 翻面時記。
+function Drive.uturnArcCheck(s, playerNum, vehicle, now, speedKmh, fx, fy)
+    if now < s.uturnArcMs then return end
+    s.uturnArcMs = now + TUNE.UTURN_ARC_MS
+    local _, vx, vy = Drive.forwardKmh(vehicle, fx, fy)
+    local r, v = s.yawRate, 0
+    if finite(vx) and finite(vy) then v = sqrt(vx * vx + vy * vy) end
+    if finite(r) and v >= TUNE.UTURN_ARC_SHAPE_MS then
+        s.uturnArcA, s.uturnArcB, s.uturnArcK = (vx * fx + vy * fy) / v, (vy * fx - vx * fy) / v, r / v
+    end
+    local a, b, k = s.uturnArcA, s.uturnArcB, s.uturnArcK
+    local vp = s.vehicleProfile
+    if a == nil or type(vp) ~= "table" or not finite(vp.halfL) or not finite(vp.halfW) then return end
+    local out = BaseVehicle.allocVector3f()
+    local cx, cy = bodyCenter(s, vehicle, out)
+    BaseVehicle.releaseVector3f(out)
+    if cx == nil then return end
+    local cell, sen = getCell(), s.sensor
+    local hf, hn = vp.halfL + TUNE.UTURN_ARC_PAD, vp.halfW + TUNE.UTURN_ARC_PAD
+    local hit, hx, hy, kind = false, nil, nil, nil
+    if MDADSensor.probeSide(sen, vehicle, cell, cx, cy, fx, fy, -fy, fx, hf, hn, nil) == "clear" then
+        local slow = TUNE.UTURN_BLOCKED_KMH / 3.6
+        local reach = (v > slow and v or slow) * TUNE.UTURN_ARC_S
+        for i = 1, 3 do
+            local d = reach * i / 3
+            local th = k * d
+            local c, sn = cos(th), sin(th)
+            local px, py = a * d, b * d -- 車身座標位移（縱、CCW 側）；|θ| 小時取直線極限
+            if math.abs(th) > 1e-3 then px, py = (a * sn - b * (1 - c)) / k, (a * (1 - c) + b * sn) / k end
+            local gx, gy = fx * c - fy * sn, fy * c + fx * sn
+            local st, ex, ey = MDADSensor.probeSide(sen, vehicle, cell,
+                cx + px * fx - py * fy, cy + px * fy + py * fx, gx, gy, -gy, gx, hf, hn, nil)
+            if st ~= "clear" then
+                hit, hx, hy, kind = true, ex, ey, st
+                break
+            end
+        end
+    end
+    if hit ~= s.uturnArcHold then
+        s.uturnArcHold = hit
+        diagEvent(s, playerNum, "uturn", { phase = hit and "hold" or "resume", why = s.uturn and s.uturn.name,
+            kind = kind, hx = hx, hy = hy, speed = speedKmh })
+    end
+end
+
 -- RETURN 待命只斷油前，核對滑行停得住（2026-09-27 正式服 M998 片段：RETURN hold 後 target 0
 -- 只斷油，17 km/h 滑到 footprint 重疊才硬煞，撞上正前方硬物）。沿車頭方向、車身寬帶內找快照
 -- 裡最近的硬點：滑行停止距離（反應 0.3s＋v²/2·safeCoast＋0.5）放得下才准只斷油，放不下走
@@ -10236,6 +10341,15 @@ function Drive.stuckDetour(s, playerNum, budget)
     return true
 end
 
+-- 掛車尾的退路不含牽引車回正時的外擺。折角 φ 回到零要朝 −φ 側掃過車頭至掛點的橫向投影。
+function Drive.towSwingProbe(s, vehicle, out, fx, fy, phi)
+    local band = MDADTrailer.hitchFront(s.tow, s.vehicleProfile.halfL) * math.abs(sin(phi))
+    if band <= TUNE.UTURN_ARC_PAD then return "clear" end
+    local status, x, y, kind, detail = Drive.sideProbe(s, vehicle, out, fx, fy, phi < 0 and 1 or -1, band)
+    if status == "unloaded" then return status, x, y, "swing", detail or kind end
+    return status, x, y, "swing"
+end
+
 -- 後方探測階梯縮帶（startRecoveryAttempt 起手與 Drive.uturnRoom 共用）：4m 帶清＝退標準距；命中硬物／車（非 unloaded）
 -- 就縮帶再探，第一個清的帶長決定本次退距（帶長−KEEP）。回 status, hitX, hitY, kind, detail, 帶長（都不清＝第一帶的結果、0）。
 -- out 會被 bodyCenter 覆寫；fx/fy 需已正規化。
@@ -10334,9 +10448,17 @@ function Drive.ropeStop(s, vehicle, need)
     return room ~= nil and room - TUNE.REAR_KEEP_M < need, hd
 end
 
+-- 掛車在坡頂硬停後，近場淨空卻卡在原地：退回重衝只會再撞一次，沿用倒不了的停等出口。
+function Drive.rampHitStall(s, why, vx, vy)
+    if not s.rampHitX or not s.tow or not s.rampX or (why ~= "progress" and why ~= "verify")
+            or s.currentBlocked or s.recoverHit ~= "clear" then return false end
+    local dx, dy = vx - s.rampHitX, vy - s.rampHitY
+    return dx * dx + dy * dy <= PROGRESS_M_SQ
+end
+
 -- Called only after stepFollow released its hot-path vector. Rear unknown is fail-closed;
 -- an attempt is consumed only after a clear 4m swept-strip check.
-local function startRecoveryAttempt(s, vehicle, playerNum, now, vx, vy, softFail)
+local function startRecoveryAttempt(s, vehicle, playerNum, now, vx, vy, softFail, why)
     local sideChain = s.sideChain -- 上一步側推到位（settle 重置了判堵快照）：前方被擋的判斷沿用
     s.sideChain = nil
     if MDAD.sandbox("ObstaclePolicy", POLICY_DODGE) ~= POLICY_DODGE
@@ -10376,10 +10498,15 @@ local function startRecoveryAttempt(s, vehicle, playerNum, now, vx, vy, softFail
         status, kind, detail = "hitch", "trailer", nil
     elseif ropeStop then
         status, kind, detail = "rope", "trailer", nil
+    elseif Drive.rampHitStall(s, why, vx, vy) then
+        status, kind, detail = "ramp", "trailer", nil
     elseif flen2 > 1e-6 then
         local inv = 1 / sqrt(flen2)
         fx, fy = fx * inv, fy * inv
         status, hitX, hitY, kind, detail, travel = Drive.rearLadder(s, vehicle, out, fx, fy, vx, vy)
+        if status == "clear" and towPhi then
+            status, hitX, hitY, kind, detail = Drive.towSwingProbe(s, vehicle, out, fx, fy, towPhi)
+        end
     end
     BaseVehicle.releaseVector3f(out)
     s.rearStatus = status
@@ -10389,7 +10516,7 @@ local function startRecoveryAttempt(s, vehicle, playerNum, now, vx, vy, softFail
             phase = "rear-blocked", eid = s.episodeId,
             attempt = s.episodeAttempts, x = hitX, y = hitY,
             s = s.lastSNow, rear = status, kind = kind, detail = detail,
-            phi = status == "hitch" and towPhi or nil, -- rear=hitch：起手折角（rad，讀不到就缺）
+            phi = (status == "hitch" or kind == "swing") and towPhi or nil, -- rear=hitch 或 kind=swing：起手折角（rad，讀不到就缺）
             hd = ropeStop and ropeHd or nil, hdMin = ropeStop and s.tow.ropeHdMin or nil, -- rear=rope：掛點距與相碰距
         })
         if Drive.sideEscapeStart(s, vehicle, playerNum, now, vx, vy, status, kind, sideChain) then return end
@@ -10690,7 +10817,7 @@ function Drive.stepSideEscape(s, vehicle, playerNum, now, vx, vy, speedKmh)
     else
         s.unstickSide = nil
         s.blockRetryDone = true
-        s.mode = "follow"
+        s.mode = s.profile.ready == true and "follow" or "build"
         s.progressState = "disarmed"
         s.progressSince = 0
     end
@@ -10818,14 +10945,12 @@ function Drive.startStubKinkS(prof, maxM)
     return ss[2]
 end
 
--- sweepLine 的逐點常數（每次呼叫重填前 hardN 格、只長不縮，不每次配置）：兩種 pad 的掃掠半徑與整格方塊半邊。
--- 內迴圈是 取樣×點數，原本每一對都做 type／sweepRadius／math.abs（Kahlua 裡都是函式呼叫）。不以快照為鍵快取：
--- pad 隨 needBase 每次呼叫不同，離線 fixture 也會原地改點雲；重填是 O(點數)，相對 O(取樣×點數) 可忽略。
--- 索引塊（每 TUNE.SWEEP_BLOCK_N 個連號點一塊）：塊內點的世界外框、兩種 pad 的最大半徑、最大方塊半邊。Sensor 依掃描
+-- 同一輪感知發表後，僅在 replan 同步選線期間共用硬點與索引塊。其他呼叫（含原地改點的測試）每次重建。
+-- 索引塊（每 TUNE.SWEEP_BLOCK_N 個連號點一塊）：塊內點的世界外框、最大物理半徑、最大方塊半邊。Sensor 依掃描
 -- 順序收點，連號點在世界上相鄰；整塊都在剔除距離外就跳過整塊。跳過的點逐點剔除本來也會剔掉（外框＋塊內最大
 -- 半徑是逐點剔除距離的上界，餘裕取塊首當下的值、塊內只會變小），塊內仍照索引順序逐點驗——首次命中、minI、淨距表不變。
 Drive.sweepScratch = { rrPhys = {}, rrPad = {}, bh = {}, xp = {},
-    bx0 = {}, bx1 = {}, by0 = {}, by1 = {}, bPhys = {}, bPad = {}, bBh = {} }
+    bx0 = {}, bx1 = {}, by0 = {}, by1 = {}, bPhys = {}, serial = 0, padded = {}, bBh = {} }
 local function sweepLine(s, lx, ly, ln, lS0, lS1,
         a, b, c, d, offL, tag, needBase, startK, requireLoaded, collectClearance)
     local sen = s.sensor
@@ -10901,16 +11026,51 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
     if type(hx) ~= "table" or type(hy) ~= "table" or type(hr) ~= "table" then
         return false, 99, s.lastSNow, 1, s.lastSNow, nil, nil
     end
-    -- 同 finite() 的判法、內聯（1202a：寬帶失敗路徑每輪 28 次 × 點數 × 3 次函式呼叫，離線佔 replan 約 7%）
-    for i = 1, hn do
-        if type(hx[i]) ~= "number" or hx[i] * 0 ~= 0 or type(hy[i]) ~= "number" or hy[i] * 0 ~= 0
-                or type(hr[i]) ~= "number" or hr[i] * 0 ~= 0 or hr[i] < 0 then
-            return false, 99, s.lastSNow, 1, s.lastSNow, nil, nil
-        end
-    end
     if not obbDistanceSq then obbDistanceSq = MDADCorridor.orientedDistanceSqUnchecked end
     if type(obbDistanceSq) ~= "function" then
         return false, 99, s.lastSNow, 1, s.lastSNow, nil, nil
+    end
+    local sc = Drive.sweepScratch
+    local rrPhysT, rrPadT, bhT, xpT = sc.rrPhys, sc.rrPad, sc.bh, sc.xp
+    local comp = TUNE.SWEEP_QUANT_COMP
+    local bx0, bx1, by0, by1, bPhys, padded, bBh = sc.bx0, sc.bx1, sc.by0, sc.by1, sc.bPhys, sc.padded, sc.bBh
+    local BN = TUNE.SWEEP_BLOCK_N
+    local nBlk = 0
+    -- 同一個 replan 內的候選共用硬點；入口與出口 pad、側別與逐點餘裕仍各自重算。
+    if sc.batch == sen and sc.hn == hn then
+        nBlk = sc.nBlk
+    else
+        sc.hn = nil
+        sc.hasParked = false
+        local inBlk = BN
+        for i = 1, hn do
+            if type(hx[i]) ~= "number" or hx[i] * 0 ~= 0 or type(hy[i]) ~= "number" or hy[i] * 0 ~= 0
+                    or type(hr[i]) ~= "number" or hr[i] * 0 ~= 0 or hr[i] < 0 then
+                return false, 99, s.lastSNow, 1, s.lastSNow, nil, nil
+            end
+            if sen.hardV and sen.hardV[i] then sc.hasParked = true end
+            local bh = hb and hb[i]
+            if type(bh) == "number" and bh > 0 then
+                bhT[i], rrPhysT[i] = bh, SWEEP_PHYS_PAD
+            else
+                bhT[i], rrPhysT[i] = 0, MDADDynamics.sweepRadius(hr[i], SWEEP_PHYS_PAD, SWEEP_PHYS_PAD, comp)
+            end
+            local x, y = hx[i], hy[i]
+            if inBlk == BN then
+                nBlk, inBlk = nBlk + 1, 0
+                bx0[nBlk], bx1[nBlk], by0[nBlk], by1[nBlk] = x, x, y, y
+                bPhys[nBlk], bBh[nBlk] = rrPhysT[i], bhT[i]
+            else
+                if x < bx0[nBlk] then bx0[nBlk] = x elseif x > bx1[nBlk] then bx1[nBlk] = x end
+                if y < by0[nBlk] then by0[nBlk] = y elseif y > by1[nBlk] then by1[nBlk] = y end
+                if rrPhysT[i] > bPhys[nBlk] then bPhys[nBlk] = rrPhysT[i] end
+                if bhT[i] > bBh[nBlk] then bBh[nBlk] = bhT[i] end
+            end
+            inBlk = inBlk + 1
+        end
+        if sc.batch == sen then
+            sc.hn, sc.nBlk = hn, nBlk
+        end
     end
     local minMargin, minI = 9, nil
     local lastFx, lastFy = 1, 0
@@ -10919,57 +11079,15 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
     if startK > ln then return true, minMargin end
     s.sweepCount = (s.sweepCount or 0) + 1 -- replan 牆鐘遙測的掃掠數（stepFollow 在 replan 前歸零）
     -- 半徑一律 ≥ SWEEP_PHYS_PAD > 0（sweepGeom 夾底、sweepRadius 補償後不低於物理 pad），內迴圈不必取絕對值。
-    local sc = Drive.sweepScratch
-    local rrPhysT, rrPadT, bhT, xpT = sc.rrPhys, sc.rrPad, sc.bh, sc.xp
-    local comp = TUNE.SWEEP_QUANT_COMP
-    local bx0, bx1, by0, by1, bPhys, bPad, bBh = sc.bx0, sc.bx1, sc.by0, sc.by1, sc.bPhys, sc.bPad, sc.bBh
-    local BN = TUNE.SWEEP_BLOCK_N
-    local nBlk, inBlk = 0, BN
+    -- 塊級只用保守上界：物理半徑加最大 pad 增量，忽略量化補償只會少剔。
+    -- 同一候選第一次有樣點靠近這一塊才需要精確檔位與出口分側。
+    sc.serial = sc.serial + 1
+    local serial, maxExtra = sc.serial, (padX or pad) - SWEEP_PHYS_PAD
     -- 出口段 (exitFrom, d] 的點所在段一定在 [segIndexAt(exitFrom), segIndexAt(d)] 內（segIndexAt 對弧長單調）：只在這個窗內二分，
     -- 結果與 segIndexAt 相同、省掉每點一次全剖面二分與函式呼叫（1202a）
     local xss = exitFrom and s.profile.s
     local xj0 = exitFrom and MDADFollower.segIndexAt(s.profile, exitFrom)
     local xj1 = exitFrom and MDADFollower.segIndexAt(s.profile, d)
-    for i = 1, hn do
-        local bh = hb and hb[i] or 0
-        local padI, xpI = pad, false
-        local hsI = exitFrom and sen.hardS[i]
-        if hsI and finite(hsI) and hsI > exitFrom and hsI <= d then
-            local j, jh = xj0, xj1
-            while j < jh do
-                local mid = (j + jh - (j + jh) % 2) / 2 -- kahlua-mod-ok: 段號為正
-                if xss[mid + 1] <= hsI then j = mid + 1 else jh = mid end
-            end
-            local lf = Drive.hardFace(s.profile, sen, i, j, hsI)
-            if lf and ((offL > xbHi and lf > xbHi) or (offL < xbLo and lf < xbLo)) then
-                padI, xpI = padX, true
-            elseif lf and not ((offL > xbHi and lf <= xbLo) or (offL < xbLo and lf >= xbHi)) then
-                local base = MDADFollower.laneBiasAt(s.profile, exitBase, j, hsI)
-                if (lf - base) * (offL - base) > 0 then padI, xpI = padX, true end
-            end
-        end
-        xpT[i] = xpI
-        if type(bh) == "number" and bh > 0 then
-            bhT[i], rrPhysT[i], rrPadT[i] = bh, SWEEP_PHYS_PAD, padI
-        else
-            bhT[i] = 0
-            rrPhysT[i] = MDADDynamics.sweepRadius(hr[i], SWEEP_PHYS_PAD, SWEEP_PHYS_PAD, comp)
-            rrPadT[i] = MDADDynamics.sweepRadius(hr[i], padI, SWEEP_PHYS_PAD, comp)
-        end
-        local x, y = hx[i], hy[i]
-        if inBlk == BN then
-            nBlk, inBlk = nBlk + 1, 0
-            bx0[nBlk], bx1[nBlk], by0[nBlk], by1[nBlk] = x, x, y, y
-            bPhys[nBlk], bPad[nBlk], bBh[nBlk] = rrPhysT[i], rrPadT[i], bhT[i]
-        else
-            if x < bx0[nBlk] then bx0[nBlk] = x elseif x > bx1[nBlk] then bx1[nBlk] = x end
-            if y < by0[nBlk] then by0[nBlk] = y elseif y > by1[nBlk] then by1[nBlk] = y end
-            if rrPhysT[i] > bPhys[nBlk] then bPhys[nBlk] = rrPhysT[i] end
-            if rrPadT[i] > bPad[nBlk] then bPad[nBlk] = rrPadT[i] end
-            if bhT[i] > bBh[nBlk] then bBh[nBlk] = bhT[i] end
-        end
-        inBlk = inBlk + 1
-    end
     local ovStep = MDADFollower.OV_STEP
     -- 終點停點之後車不轉彎（1012）：剖面滑行包絡在 profile.coastStopS 收到 0、車心在那附近停下或沿當下朝向直直滑過幾公尺，
     -- 不會開進停點之後的折點。停點之後的取樣改擺在「停點＋沿停點所在段朝向直線外推」上（直路終點與原擺法相同，牆、路底照驗）。
@@ -11002,8 +11120,10 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
     -- 拖車（0929p）：沿候選線以 tractrix 推掛車（掛點走牽引車線、掛車軸無側滑，同 MDADTrailer.simulate），
     -- 掛車車身同樣逐點驗硬點——只驗牽引車時，繞過障礙後掛車內切會掃到剛閃過的東西。從車目前位置起算
     -- （起始軸向讀實車），車後的取樣點不推掛車；attach 量不到掛點偏移（沒有 trailLen）＝只驗牽引車。
-    -- 只在寬帶規劃／寬帶繞行驗（Drive.towChecks）。
+    -- 一般帶只補驗停車輪廓；把路肩小物也算進來會封死可通行的彎道。
     local tw = Drive.towChecks(s)
+    local parkedOnly = not tw and sc.hasParked and type(s.tow) == "table"
+    if parkedOnly then tw = s.tow end
     local tdx, tdy, tax, tay = nil, nil, nil, nil
     if tw and tw.trailLen and tw.trailer then
         local tv = BaseVehicle.allocVector3f()
@@ -11015,6 +11135,11 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
         local sg = tw.axisSign or 1
         if ul > 1e-6 then tdx, tdy = sg * ux / ul, sg * uy / ul end
     end
+    if tag == "tow-exit" and not tdx then
+        s.dodgeBuildReason = "tow-heading"
+        return false, 99, lS0, 1, lS0
+    end
+    local rig = tag == "tow-exit" and Drive.cutScratchOf(s)
     for k = startK, ln do
         local sk = k == ln and lS1
             or (lS0 + (k - 1) * ovStep)
@@ -11075,15 +11200,16 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
             tex = atx * tw.halfL + aty * tw.halfW
             tey = aty * tw.halfL + atx * tw.halfW
             tboxK = atx + aty
+            if rig then rig.ex[k], rig.ey[k], rig.ltx[k], rig.lty[k] = tbx, tby, tdx, tdy end
         end
-        local bRR = sk < a and bPhys or bPad
+        local extra = sk < a and 0 or maxExtra
         local boxK2, tboxK2 = boxK * boxK, tboxK * tboxK
         local i0 = 1
         for blk = 1, nBlk do
             local i1 = i0 + BN - 1
             if i1 > hn then i1 = hn end
             -- 整塊剔除（Drive.sweepScratch）：+0.001 吸收浮點捨入，只會少剔；NaN 車位比較皆假＝照逐點驗
-            local lim = bRR[blk] + (clr and sampleMargin or (inCap and minMargin or 0)) + 0.001
+            local lim = bPhys[blk] + extra + (clr and sampleMargin or (inCap and minMargin or 0)) + 0.001
             local tl = lim + bBh[blk] * boxK2
             local far = bodyX - bx1[blk] > extentX + tl or bx0[blk] - bodyX > extentX + tl
                 or bodyY - by1[blk] > extentY + tl or by0[blk] - bodyY > extentY + tl
@@ -11093,6 +11219,29 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
                     or tby - by1[blk] > tey + tl or by0[blk] - tby > tey + tl
             end
             if not far then
+                if padded[blk] ~= serial then
+                    padded[blk] = serial
+                    for i = i0, i1 do
+                        local padI, xpI = pad, false
+                        local hsI = exitFrom and sen.hardS[i]
+                        if hsI and finite(hsI) and hsI > exitFrom and hsI <= d then
+                            local j, jh = xj0, xj1
+                            while j < jh do
+                                local mid = (j + jh - (j + jh) % 2) / 2 -- kahlua-mod-ok: 段號為正
+                                if xss[mid + 1] <= hsI then j = mid + 1 else jh = mid end
+                            end
+                            local lf = Drive.hardFace(s.profile, sen, i, j, hsI)
+                            if lf and ((offL > xbHi and lf > xbHi) or (offL < xbLo and lf < xbLo)) then
+                                padI, xpI = padX, true
+                            elseif lf and not ((offL > xbHi and lf <= xbLo) or (offL < xbLo and lf >= xbHi)) then
+                                local base = MDADFollower.laneBiasAt(s.profile, exitBase, j, hsI)
+                                if (lf - base) * (offL - base) > 0 then padI, xpI = padX, true end
+                            end
+                        end
+                        xpT[i] = xpI
+                        rrPadT[i] = bhT[i] > 0 and padI or MDADDynamics.sweepRadius(hr[i], padI, SWEEP_PHYS_PAD, comp)
+                    end
+                end
                 for i = i0, i1 do
                     local ox, oy = hx[i], hy[i]
                     local bh, rr = bhT[i], rrT[i]
@@ -11118,7 +11267,7 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
                             end
                         end
                     end
-                    if tbx then
+                    if tbx and (not parkedOnly or sen.hardV[i]) then
                         local tgrow = bh * tboxK
                         local treach = rr + tgrow * tboxK
                             + (clr and sampleMargin or (inCap and minMargin or 0)) + 1e-6
@@ -11920,9 +12069,8 @@ function Drive.dodgeHomeL(s)
     return laneBiasOf(s)
 end
 
--- 掛車軌跡掃掠與保持段延長只用在寬帶繞行（規劃中的寬帶快照或已承諾的寬帶繞行）。0929p 第一版一般帶也驗掛車：
--- E2E semi-corner／cistern／hairpin-ct 在路邊小物前全判不過、StopStuck——一般帶的候選只照牽引車設計（寬度、
--- 進入段都不知道掛車會落後），只驗不產生＝卡在原本開得過的地方。一般帶維持只驗牽引車（0929o 以前的行為）。
+-- 寬帶才延長保持段並掃全部硬點。一般帶照牽引車造線，掛車只驗停車輪廓，
+-- 否則 semi-corner／cistern／hairpin-ct 都會被路肩小物擋死。
 function Drive.towChecks(s)
     local tw = s.tow
     if type(tw) ~= "table" then return nil end
@@ -11938,6 +12086,29 @@ function Drive.towHold(s)
     return finite(tl) and tl > 0 and tl or 0
 end
 
+-- 拖車改寫弧已預留內切。再疊繞行會讓車頭在出彎時落後切線，掃到彎外的柱子。
+function Drive.lastTowArc(s, a, d)
+    local prof = s.profile
+    if not (s.tow and prof.towArcR) then return nil end
+    for i = MDADFollower.segIndexAt(prof, d), MDADFollower.segIndexAt(prof, a), -1 do
+        if prof.towArcR[i] and prof.s[i] < d then return prof.s[i + 1] end
+    end
+end
+
+function Drive.towShiftRisk(s, a, d)
+    if not s.tow then return false end
+    -- 長掛車在車頭繞開坡板後仍會切上坡緣；只讓判堵階梯處理，不貼坡換道。
+    local sen = s.sensor
+    if sen.rampBarrier and (s.rampX or (sen.rampFirstS and sen.rampFirstS <= d
+            and sen.rampLastS + s.tow.trailLen >= a)) then
+        s.sweepHitBody = "towramp"
+        return true
+    end
+    if not Drive.lastTowArc(s, a, d) then return false end
+    s.sweepHitBody = "towarc"
+    return true
+end
+
 -- 終點到站的橫向容許（1114h）：到站＝Follower 的 reached（沿線剩餘 ≤ ARRIVE_M 且離最末點直線 ≤ ARRIVE_M，到站判定不動），
 -- 車停在剖面停點（終點前 COAST_STOP_M）時就要在到站圈內＝停點處 |lane| ≤ √(ARRIVE_M² − COAST_STOP_M²)（3 m）。
 -- 常駐 lane 在終點本來就超過它（例：靠右偏置）時不比常駐更差即可。回 (停點弧長, 終點的常駐 lane, 容許偏差)。
@@ -11951,6 +12122,40 @@ function Drive.endArriveTol(profile, baseL)
         - MDADFollower.COAST_STOP_M * MDADFollower.COAST_STOP_M)
     local tol = lim - (laneEnd < 0 and -laneEnd or laneEnd)
     return stopS, laneEnd, tol > 0 and tol or 0
+end
+
+-- 終點到不了（1218；rc-prod-1114 R1 1114g 6/6：偏移線到終點還在 −12.5，車在離終點 12 m 處調頭迴圈 StopStuck）：交還時機照舊
+-- （同一處第 UTURN_LOOP_MAX 次調頭），只換原因。這圈迴圈的每次進場都在終點窗（沿線剩餘 ≤ ARRIVE_M），而且迴圈期間每幀實測離路線
+-- 最末點的世界最小距離仍 > ARRIVE_M（到站判定同一個半徑）＝開到終點邊還進不了到站圈。單純衝過頭會進到站圈先到站；折返
+-- （世界近、沿線遠）不在終點窗。偏移線的幾何推算只當事件佐證（l／detail），不參與判定。召喚、車道照舊 StopStuck。
+-- Drive.endLoopNote：調頭進場（迴圈計數之後）；Drive.endLoopTrack：迴圈仍是純終點窗時每幀量距離。
+function Drive.endLoopNote(s, vx, vy)
+    local p = s.profile
+    local inWin = p.length - s.lastSNow <= MDADFollower.ARRIVE_M
+    local dx, dy = vx - p.x[p.n], vy - p.y[p.n]
+    if s.uturnLoopN == 1 then
+        s.uturnLoopEnd, s.uturnLoopD2 = inWin, dx * dx + dy * dy
+    else
+        s.uturnLoopEnd = s.uturnLoopEnd and inWin
+        Drive.endLoopTrack(s, vx, vy)
+    end
+end
+
+function Drive.endLoopTrack(s, vx, vy)
+    local p = s.profile
+    local dx, dy = vx - p.x[p.n], vy - p.y[p.n]
+    local d2 = dx * dx + dy * dy
+    if d2 < s.uturnLoopD2 then s.uturnLoopD2 = d2 end
+end
+
+function Drive.endLoopKey(s, playerNum)
+    local r = MDADFollower.ARRIVE_M
+    if s.uturnLoopEnd ~= true or s.summon or s.driveway or not (s.uturnLoopD2 > r * r) then return KEY_STUCK end
+    local _, laneEnd = Drive.endArriveTol(s.profile, laneBiasOf(s))
+    diagEvent(s, playerNum, "uturn", { phase = "unreach", d = math.sqrt(s.uturnLoopD2),
+        rem = s.profile.length - s.lastSNow, attempt = s.uturnLoopN, l = expectedLaneOf(s) - laneEnd,
+        detail = s.dodgeEndFit })
+    return Drive.KEY_END_STOP
 end
 
 -- 出口超過路線終點的繞行線在終點的偏移要在到站圈內（1114h；rc-prod-1114 R1 1114g 6/6：寬帶繞行 offL −12.5 的群一路延到
@@ -11981,6 +12186,7 @@ function Drive.endFit(profile, b, c, exitLen, offL, baseL, eMin)
 end
 
 local function shapeProfile(s, profile, a, b, c, d, offL, baseL, crawlDesign)
+    s.dodgeShapeReason = nil
     -- 拖車（0929p）：保持段延長到掛車尾也過了群（牽引車照原本的 c 回線時掛車還在障礙旁、內切掃到它）；
     -- 掛車實際走的軌跡另由 sweepLine 逐點驗。
     local tl = Drive.towHold(s)
@@ -12088,6 +12294,9 @@ local function shapeProfile(s, profile, a, b, c, d, offL, baseL, crawlDesign)
                 0, 0, aLat, crawlK, vp.halfL, MDADDynamics.LATERAL_JERK_MAX)
         end
     end
+    -- 先把彎後可用的路段留給拖車換道，不能等長線遭拒才縮成急切。
+    local arcEnd = Drive.lastTowArc(s, minA, b)
+    if arcEnd then minA = arcEnd + 0.5 end
     local entryAvail, exitAvail = b - minA, 1e9
     -- 空間延長不得把已避開折點的轉場再拉回跨越折點：entry 只能延到折點後
     -- 0.5m，exit 轉場整段停在下一折點前 2m（窗寬涵蓋整個可延長範圍，
@@ -12115,7 +12324,7 @@ local function shapeProfile(s, profile, a, b, c, d, offL, baseL, crawlDesign)
     s.dodgeSpaceCap = profile.maxSpeed
     if required <= 0 or minimum <= 0 or entryAvail <= 0 or exitAvail <= 0 then
         s.dodgeSpaceCap = 0
-        s.dodgeShapeReason = entryAvail <= 0 and "entry" or (exitAvail <= 0 and "exit-room" or "length")
+        s.dodgeShapeReason = entryAvail <= 0 and (arcEnd and "tow-entry" or "entry") or (exitAvail <= 0 and "exit-room" or "length")
         -- exit-room：出口可用長度與用完它的折點弧長（blocked 事件 avail／foldS，2026-10-10）
         if s.dodgeShapeReason == "exit-room" then s.dodgeExitAvail, s.dodgeExitFoldS = exitAvail, exitPeak end
         return a, b, c, d, false
@@ -12154,10 +12363,10 @@ local function shapeProfile(s, profile, a, b, c, d, offL, baseL, crawlDesign)
         -- 理由見 TUNE.SHIFT_MIN_RATIO；回 false＝候選失敗（phase 3），鏈續試
         s.dodgeSpaceCap = 0
         s.dodgeWindowShort = false
-        s.dodgeShapeReason = "steep"
+        s.dodgeShapeReason = arcEnd and "tow-entry" or "steep"
         -- 倒車該退多少才夠這個側移（ratio 1＝純運動學長；2026-09-04 st176,191：退 4.4m 後
         -- 5m 側移只有 8.8m 跑道（ratio 1.16）→ 承諾 → 39° 斜切撞 B）
-        if dl > TUNE.STEEP_DEFICIT_MIN_DL then
+        if not arcEnd and dl > TUNE.STEEP_DEFICIT_MIN_DL then
             local deficit = kinMin - entryLen
             if s.steepDeficitM < 0 or deficit < s.steepDeficitM then s.steepDeficitM = deficit end
         end
@@ -12494,6 +12703,7 @@ function Drive.extendDodgeExit(s, sen, playerNum)
     for _ = 1, 2 do
         hxX, hyX = nil, nil -- 每次嘗試重算（建線失敗的那次不是 exit-pad）
         d2 = c + room
+        if Drive.towShiftRisk(s, c, d2) then return false end
         coverEnd = math.min(d2 + 1, prof.length)
         local reason
         n, s0, reason, covered = MDADFollower.buildOffsetLine(prof, rs, fs.offA, fs.offB, c, d2,
@@ -13085,7 +13295,7 @@ end
 -- owner、換線 line；車照 MIN_EXEC 前進，所以不會永久壓速。量不到縱向位置（u＝nil）不保持。
 -- 掛車車身（1013e N6；正式服 Q10 clip-30：R42 改寫弧上牽引車 ld 0.24 < 門檻，掛車內側 38.9 km/h 撞路邊硬點）：車在弧上
 -- （Drive.towArcRuns 的弧段落在硬點的 [hs−2·L2, hs＋車尾] 窗內）時，掛車預測車身＝牽引車預測車身＋該站內輪差（Drive.towOffAt）、
--- 半寬＝掛車半寬＋TUNE.TOW_BODY_PAD，不看 |ld| 門檻另判；命中照樣 arm／保持（事件 kind＝trailer、toff＝用的內輪差）。直路沒有弧段＝
+-- 半寬＝掛車半寬＋TUNE.TOW_LAG_PAD，不看 |ld| 門檻另判；命中照樣 arm／保持（事件 kind＝trailer、toff＝用的內輪差）。直路沒有弧段＝
 -- 舊制不變。只壓速不否決，同上。
 -- 拖車與弧前的 converge 保持（1020c X3；正式服 0.31.x 拖車 arm 後 converge 放手、2–3 s 後同點再撞 5 件 4 人，放手時 dev ≤0.22、
 -- 命中點在車心前 15–25 m）：converge 的預測只有規劃線＋牽引車實測橫偏，看不到掛車輪差，也看不到車頭到命中點之間那段弧的追線
@@ -13122,7 +13332,7 @@ function Drive.lagGuardScan(s, playerNum, speedKmh, vx, vy, heading)
         if live and finite(tw.halfW) then
             runs = Drive.towArcRuns(s, rs - rear - 2 * (tw.L2 or 0),
                 (finite(sen.scanEndS) and sen.scanEndS or rs + MDADDynamics.PERCEPTION_DEFAULT_M) + rear)
-            hwT = tw.halfW + TUNE.TOW_BODY_PAD
+            hwT = tw.halfW + TUNE.TOW_LAG_PAD
         end
     end
     hw = hw + pad
@@ -13635,8 +13845,12 @@ function Drive.approachRampCap(s, vx, vy)
     end
     if s.rampX then
         local dx, dy = vx - s.rampX, vy - s.rampY
-        if dx * dx + dy * dy <= TUNE.RAMP_HOLD_M * TUNE.RAMP_HOLD_M then return TUNE.RAMP_CAP end
+        local hold = TUNE.RAMP_HOLD_M
+        -- 最後記住的位置最遠在車頭距坡 4 m 時；長掛車要等整列離坡才放油門。
+        if s.tow and finite(s.tow.trailLen) then hold = math.max(hold, s.tow.trailLen + s.vehicleProfile.halfL + 4) end
+        if dx * dx + dy * dy <= hold * hold then return TUNE.RAMP_CAP end
         s.rampX, s.rampY = nil, nil
+        s.rampHitX, s.rampHitY = nil, nil
     end
     if not gap then return nil end
     return MDADDynamics.approachCapKmh(gap - TUNE.RAMP_LEAD_M, TUNE.RAMP_CAP, 0.5, Drive.lagDecel(s))
@@ -13790,6 +14004,13 @@ function Drive.updatePerception(s, speedKmh)
     local sen, prof, vp = s.sensor, s.profile, s.vehicleProfile
     if not sen or not prof or not prof.ready then return end
     sen.softAheadM = MDADDynamics.softLookahead(speedKmh)
+    -- 依本車常駐線區分正前方與路肩；換線、偏離時仍需對鄰坡減速。
+    sen.rampBarrier = s.tow and finite(s.tow.trailLen) and s.tow.trailLen >= TUNE.RAMP_LONG_M
+    sen.rampCorridor = MDADCorridor and not s.tow and vp.geometryValid
+        and vp.halfW + math.abs(vp.centerOfMassX) + MDADCorridor.FOOTPRINT_PAD + TUNE.RAMP_TRACK_M or nil
+    sen.rampHalf = not (s.dodging or s.returnActive or s.fstate.rotating or s.zombieLane or s.laneChained)
+        and sen.rampCorridor or nil
+    sen.rampL = s.lastLatSigned
     -- Knox Pass 會開的門「接近」判距（Sensor gateCell、TUNE.GATE_NEAR_LEAD_S）：輪首寫、整輪用
     local vNear = finite(speedKmh) and (speedKmh < 0 and -speedKmh or speedKmh) / 3.6 or 0
     sen.gateNearM = Drive.blockStopDist(s) + vp.halfL + vNear * TUNE.GATE_NEAR_LEAD_S
@@ -13874,6 +14095,18 @@ end
 -- pre-a、blockSteepM −1 照標準倒車），走判堵階梯（停等／倒車／改道）。事件 dodge phase=reject why=pre-a（同一段判堵只記一次）。
 -- 回 true＝拒收。
 function Drive.preARejects(s, playerNum, a, b, offL, nb)
+    -- 彎前的對正不代表出彎已回正；貼縫線沒有餘裕吸收掛車仍在改寫弧上的外擺。
+    local tail = s.tow and s.tow.trailLen
+    if s.dodgeCrawl and not s.dodging and finite(tail) and tail > 0 then
+        local arcEnd = Drive.lastTowArc(s, math.max(0, a - tail), a)
+        if arcEnd and a < arcEnd + tail then
+            s.dodgeBlockReason, s.dodgeShapeReason = "tow-align", nil
+            s.blockSteepM = (finite(s.steepDeficitM) and s.steepDeficitM > 0)
+                and math.min(s.steepDeficitM, TUNE.UNSTICK_STEEP_MAX_M) or -1
+            s.towOnlyFixed = s.towOnlyFixed ~= false and s.blockSteepM < 0
+            return true
+        end
+    end
     local pad, hw = SWEEP_PHYS_PAD, s.vehicleProfile.halfW
     if finite(nb) and nb < s.sweepBase - 1e-6 and nb - hw < pad then pad = nb - hw end
     local m = Drive.preAClear(s, s.tmpOvX, s.tmpOvY, s.lastOvN, s.lastOvS0, a, offL)
@@ -13887,6 +14120,7 @@ function Drive.preARejects(s, playerNum, a, b, offL, nb)
                 LOG, playerNum, m, pad, offL, a, s.lastSNow, tostring(s.dodgeTier)))
         end
     end
+    s.towOnlyFixed = false
     s.dodgeBlockReason, s.blockSteepM, s.dodgeShapeReason = "pre-a", -1, nil
     return true
 end
@@ -13925,14 +14159,15 @@ function Drive.kinProof(s, a, b, c, d, offL, baseL, tag, stay)
     if ok or hi == nil then return true end
     s.sweepHitBody = "kin" -- blocked 事件 kind（候選鏈全滅時）
     s.kinRejectN = (s.kinRejectN or 0) + 1
-    if dl > TUNE.STEEP_DEFICIT_MIN_DL and (s.steepDeficitM < 0 or push < s.steepDeficitM) then
+    if dl > TUNE.STEEP_DEFICIT_MIN_DL and not Drive.lastTowArc(s, rs + 1, b)
+            and (s.steepDeficitM < 0 or push < s.steepDeficitM) then
         s.steepDeficitM = push -- 同 steep：差多少跑道交給倒車補（blockSteepM）
     end
     return false, m, hs, ph, sk, hx, hy, hi
 end
 
--- 拖車一般帶候選的掛車折角預檢（2026-10-06 使用者裁定方案 B；TUNE.TOW_DODGE_FOLD_MAX）：一般帶候選只照牽引車設計、不驗掛車掃掠
--- （驗了全判 sweep，trailer.md〈試過不要再試〉），但承諾線切太急時掛車折到倒車門檻以上，卡住就連倒車都沒有（issue #6）。tmpOv 裡
+-- 拖車一般帶候選的掛車折角預檢（2026-10-06 使用者裁定方案 B；TUNE.TOW_DODGE_FOLD_MAX）。
+-- 承諾線切太急時掛車折到倒車門檻以上，卡住就連倒車都沒有（issue #6）。tmpOv 裡
 -- 剛掃過的候選線（n 點、起點 s0＝車位）與同一組 a..d 不偏移的基準線（tmpOv2，同 kinProof 的工作表）各以 tractrix 推掛車，起始折角
 -- 讀 s.towPhi（T.guard 每 GUARD_MS 更新）。超過＝拒收：sweepHitBody＝"towfold"、s.towFoldDeg 記本輪被拒候選的最大預估折角（°，
 -- dodge commit／blocked 事件 fold 欄）。不回命中點（hitS／hx／hy＝nil）：折角不是障礙，判堵錨照舊落在真的硬點上；相位與弧長照給，
@@ -13946,6 +14181,15 @@ function Drive.towFold(s, n, s0, a, b, c, d, baseL)
     local startL = startLaneOf(s, baseL)
     local nB, s0B, why = MDADFollower.buildOffsetLine(s.profile, s0, a, b, c, d, startL, baseL,
         s.tmpOv2X, s.tmpOv2Y, nil, nil, nil, startL)
+    -- 髮夾內側的平行線可能自己反折；換常駐線或中線作比較，不能因此略過候選的折角。
+    if why == "fold" and startL ~= baseL then
+        nB, s0B, why = MDADFollower.buildOffsetLine(s.profile, s0, a, b, c, d, baseL, baseL,
+            s.tmpOv2X, s.tmpOv2Y, nil, nil, nil, baseL)
+    end
+    if why == "fold" and baseL ~= 0 then
+        nB, s0B, why = MDADFollower.buildOffsetLine(s.profile, s0, a, b, c, d, 0, 0,
+            s.tmpOv2X, s.tmpOv2Y, nil, nil, nil, 0)
+    end
     if why ~= "ok" or nB ~= n or s0B ~= s0 then return true end
     local ok, worst, k = MDADTrailer.dodgeFold(s.tmpOvX, s.tmpOvY, s.tmpOv2X, s.tmpOv2Y, n,
         tw.hitchZ, tw.hitchX or 0, tw.L2, phi0, TUNE.TOW_DODGE_FOLD_MAX, TUNE.TOW_DODGE_FOLD_TOL)
@@ -13966,7 +14210,12 @@ end
 -- exitNb＝出口檔位（物理複驗與其後的拓寬、進入段拉長、微調傳 s.sweepExitNb；承諾後的出口加長改由 s.dodgeExitNeed 帶；
 -- nil＝整條線同 needBase，見 sweepLine 的 padX）。
 local function sweepCandidate(s, shapeOk, a, b, c, d, offL, baseL, tag, needBase, exitNb)
-    if not shapeOk then return 0, 0, false, 99, b, 3, b, nil, nil end
+    s.sweepHitBody = nil -- 建線早退不能沿用上次的命中物
+    local skip = shapeOk and Drive.towShiftRisk(s, a, d)
+    local prior = s.towOnlyFixed
+    -- 進場起點被前方彎尾卡住，即使改在世界掃掠才被拒，後退也不能加長出彎後的跑道。
+    if s.tow and prior ~= false then s.towOnlyFixed = skip or Drive.lastTowArc(s, s.lastSNow + 1, b) ~= nil end
+    if not shapeOk or skip then return 0, 0, false, 99, b, 3, b, nil, nil end
     local ovN, ovS0, buildReason, lastCovered = MDADFollower.buildOffsetLine(
         s.profile, s.lastSNow, a, b, c, d, offL, baseL, s.tmpOvX, s.tmpOvY,
         nil, nil, nil, startLaneOf(s, baseL))
@@ -14015,6 +14264,7 @@ local function sweepCandidate(s, shapeOk, a, b, c, d, offL, baseL, tag, needBase
         if kOk then kOk, kM, kS, kPh, kSs, kX, kY, kI = Drive.towFold(s, ovN, ovS0, a, b, c, d, baseL) end
         if not kOk then return ovN, ovS0, false, kM, kS, kPh, kSs, kX, kY, kI end
     end
+    if ok then s.towOnlyFixed = prior end -- 通過掃掠的線不是失敗原因；後置閘門各自裁決
     return ovN, ovS0, ok, margin, hardS, phase, sampleS, hitX, hitY, hitI
 end
 
@@ -14047,7 +14297,10 @@ end
 -- 離群 trailLen+L2/2，完整繞行的出口常伸出已載入區）。拖車的保持段已延長到掛車過群（towHold），
 -- 收短不得截到掛車還在群旁。
 local function sweepStay(s, a, b, c, offL, baseL, tag, needBase, truncate)
+    s.sweepHitBody = nil
+    local prior = s.towOnlyFixed
     local prof, rs = s.profile, s.lastSNow
+    if s.tow then s.towOnlyFixed = prior ~= false and Drive.lastTowArc(s, rs + 1, b) ~= nil end
     local halfW, halfL, pad = sweepGeom(s, needBase)
     local tail = halfL + pad + TUNE.STAY_TAIL_M
     if truncate then
@@ -14061,6 +14314,10 @@ local function sweepStay(s, a, b, c, offL, baseL, tag, needBase, truncate)
     end
     local dStay = c + tail
     if dStay > prof.length then dStay = prof.length end
+    if Drive.towShiftRisk(s, a, dStay) then
+        s.towOnlyFixed = prior ~= false
+        return false, 99, 0, 0, dStay, c
+    end
     -- 停留線（沒有出口、鏈住 offL）蓋過剖面停點＝車帶著 offL 到終點：偏移在到站圈外就先不收（1114h，Drive.endArriveTol）。
     -- 記 s.endFitHit：候選鏈這條全掃不過時 sweepWithFallbacks 關掉到站守門（s.endFitOff）照舊再掃（裁定 B）；
     -- 承諾中的出口轉停留（Drive.exitStay）不看這道守門＝同 main（1114o 使用者裁定）。
@@ -14089,6 +14346,7 @@ local function sweepStay(s, a, b, c, offL, baseL, tag, needBase, truncate)
         if kOk then kOk, kM = Drive.towFold(s, ovN, ovS0, a, b, c, dStay - 1, baseL) end
         if not kOk then return false, kM, ovN, ovS0, dStay, c end
     end
+    if ok then s.towOnlyFixed = prior end
     return ok, margin, ovN, ovS0, dStay, c
 end
 
@@ -15088,6 +15346,62 @@ function Drive.foldDefer(s, playerNum, a, b, c, d, offL, baseL, pre)
     return true
 end
 
+-- 拖車髮夾交還線外的群（1218 W900 KY-79 ad9qxw2／xw3／qxc）：路線前方是拖車過不去的轉角（towBlocked），MDADTrailer.guard 在轉角前
+-- CORNER_STOP_M 停車交還 TrailerCorner；出彎臂上的群車開不到，舊制候選全在折點摺疊→fold-mode（拖車不延後）→判堵→blocked-retry 倒車。
+-- 兩閘都過才回 true（呼叫端 mode＝clear，停車照舊交給 guard）：
+-- G1（拓撲）群起點 b 在轉角弧長 sK 之後（sK＝[rs, b] 的折點、且就是不可過轉角）；
+-- G2（世界）弧長在 sK 之後的每個硬點（同群其他點與更遠的群：髮夾兩臂投影重疊，不能只看投影或第一點）到可達路段
+--   [rs−trailLen, sK−CORNER_STOP_M+halfL+PAD] 的世界距，都大於車半寬＋硬點半徑＋PAD。
+-- 任何未知（掛車長／寬、感知未就緒／溢出／移動車、推擠禁線、非有限值、折點不是不可過轉角）＝false（照舊判）。每個轉角記一次
+-- dodge reject why=tow-corner。只在拖車＋規劃非 clear 時跑（冷路徑）。
+function Drive.towCornerClear(s, playerNum, b)
+    local tw, sen, prof, rs = s.tow, s.sensor, s.profile, s.lastSNow
+    if not tw or not finite(tw.trailLen) or not finite(tw.halfW) or s.pushBanL ~= nil
+            or not finite(b) or not finite(rs) then return false end
+    if not sen.ready or sen.hardOverflow ~= false or sen.movingVeh then return false end
+    local kS = turnPeakS(prof, rs, b)
+    if kS == nil or b <= kS then return false end
+    local kx, ky = posAt(prof, kS)
+    local dK = MDADTrailer.nearestBlocked(s.profileRoute, kx, ky)
+    if dK == nil or dK >= 1 then return false end
+    local vp, pad = s.vehicleProfile, TUNE.TOW_CORNER_REACH_PAD
+    local s0, s1 = rs - tw.trailLen, kS - MDADTrailer.CORNER_STOP_M + vp.halfL + pad
+    local hw = vp.halfW > tw.halfW and vp.halfW or tw.halfW
+    local ss, px, py = prof.s, prof.x, prof.y
+    for j = 1, sen.hardN do
+        local hs = sen.hardS[j]
+        if not finite(hs) then return false end
+        if hs > kS then
+            local hx, hy, hr = sen.hardX[j], sen.hardY[j], sen.hardR[j]
+            if not finite(hx) or not finite(hy) or not finite(hr) then return false end
+            local need = hw + hr + pad
+            for i = 1, prof.n - 1 do
+                local a0, a1 = ss[i], ss[i + 1]
+                if a0 > s1 then break end
+                if a1 >= s0 then
+                    local t0, t1, len = 0, 1, a1 - a0 -- 段夾到可達路段
+                    if len > 0 then
+                        if a0 < s0 then t0 = (s0 - a0) / len end
+                        if a1 > s1 then t1 = (s1 - a0) / len end
+                    end
+                    local dx, dy = px[i + 1] - px[i], py[i + 1] - py[i]
+                    local qx, qy = hx - px[i], hy - py[i]
+                    local dd = dx * dx + dy * dy
+                    local t = dd > 0 and (qx * dx + qy * dy) / dd or 0
+                    if t < t0 then t = t0 elseif t > t1 then t = t1 end
+                    qx, qy = qx - t * dx, qy - t * dy
+                    if qx * qx + qy * qy < need * need then return false end
+                end
+            end
+        end
+    end
+    if s.towCornerNote ~= kS or s.towCornerNoteGen ~= s.routeGen then
+        s.towCornerNote, s.towCornerNoteGen = kS, s.routeGen
+        diagEvent(s, playerNum, "dodge", { phase = "reject", why = "tow-corner", rs = rs, foldS = kS, b = b })
+    end
+    return true
+end
+
 -- 車身（halfW＋掃掠 pad，同 returnScanBias）是否落在帶心 center ± half 的一般帶內。
 function Drive.bandBodyIn(s, center, half)
     local lat = s.lastLatSigned
@@ -15466,34 +15780,41 @@ end
 -- lineBandCovers 以名目弧長找段、把垂足夾在段端點，改線離原線數公尺時，折點外角那個沒掃過的扇形會被當成帶內。
 -- 圓角弦的接點（轉角 ≤ FILLET_SMALL_RAD）外側那條細楔（|l|·tan(轉角)，14m 外約 0.5m）算帶內：相鄰兩弦的掃描帶在那裡是連著的；
 -- 只有真折點（fallback、>10° 的弦接點）外角的扇形不算。
-function Drive.zoneCovered(s, lx, ly, ln, pad)
+function Drive.zoneCovered(s, lx, ly, ln, pad, rig)
     local sen, prof, vp = s.sensor, s.profile, s.vehicleProfile
     local band, half = sen.completedBandBias, sen.corridorHalf
     if not (finite(band) and finite(half) and finite(pad) and finite(sen.scanS)) or type(prof) ~= "table"
             or prof.ready ~= true or not finite(ln) or ln < 2 then return false end
     -- 下界：掃描帶從車頭前 SCAN_NEAR 起算（scanS 在車心前），車身現在佔的那段沒人掃但也不會有東西（有就是接觸）——同 sweepLine 不管下界
     local s0, s1 = math.min(sen.scanS, s.lastSNow) - s.bodyReach, visibleEndS(sen, s.lastSNow)
+    if rig then s0 = math.min(sen.scanS, s.lastSNow) - s.tow.trailLen end
     local px, py, ps, pl, ph = prof.x, prof.y, prof.s, prof.segLen, prof.segH
     local segLo, segHi = MDADFollower.segIndexAt(prof, s0), MDADFollower.segIndexAt(prof, s1)
     local comX, comZ, halfL, halfW = vp.centerOfMassX, vp.centerOfMassZ, vp.halfL, vp.halfW
+    if rig then halfW, halfL = s.tow.halfW, s.tow.halfL end
     local lastFx, lastFy = 1, 0
     -- 每個取樣從上一個取樣蓋到的那段開始找、繞一圈（1114m 降成本：取樣沿線前進，幾乎都在同一段或下一段；「有沒有一段蓋到」與
     -- 走訪順序無關，結果同逐段由頭找）
     local nSeg, hint = segHi - segLo + 1, segLo
     for k = 1, ln do
-        local k0, k1 = k, k + 1
-        if k1 > ln then k0, k1 = k - 1, k end
-        local fx, fy = lx[k1] - lx[k0], ly[k1] - ly[k0]
-        local f2 = fx * fx + fy * fy
-        if f2 > 1e-8 then
-            local inv = 1 / sqrt(f2)
-            fx, fy = fx * inv, fy * inv
-            lastFx, lastFy = fx, fy
+        local fx, fy, cx, cy
+        if rig then
+            fx, fy, cx, cy = rig.ltx[k], rig.lty[k], lx[k], ly[k]
         else
-            fx, fy = lastFx, lastFy
+            local k0, k1 = k, k + 1
+            if k1 > ln then k0, k1 = k - 1, k end
+            fx, fy = lx[k1] - lx[k0], ly[k1] - ly[k0]
+            local f2 = fx * fx + fy * fy
+            if f2 > 1e-8 then
+                local inv = 1 / sqrt(f2)
+                fx, fy = fx * inv, fy * inv
+                lastFx, lastFy = fx, fy
+            else
+                fx, fy = lastFx, lastFy
+            end
+            cx = lx[k] + fx * comZ + fy * comX
+            cy = ly[k] + fy * comZ - fx * comX
         end
-        local cx = lx[k] + fx * comZ + fy * comX
-        local cy = ly[k] + fy * comZ - fx * comX
         local inBand = false
         for jj = 0, nSeg - 1 do
             local j = hint + jj
@@ -15525,6 +15846,7 @@ function Drive.zoneCovered(s, lx, ly, ln, pad)
                     if xp < 0 then xp = -xp end
                     local hw = halfL * fp + halfW * xp + pad
                     if lat - hw >= band - half and lat + hw <= band + half then
+                    if k == ln then return true, ps[j] + t end
                         inBand, hint = true, j
                         break
                     end
@@ -15533,7 +15855,7 @@ function Drive.zoneCovered(s, lx, ly, ln, pad)
         end
         if not inBand then return false end
     end
-    return true
+    return false
 end
 
 -- 一條格網候選的驗線（Drive.cornerCutPlan 用；冷路徑、每停點每級最多 CORNER_CUT_MAX 次）。g＝這個轉角的幾何。
@@ -15709,7 +16031,7 @@ function Drive.cornerCutTry(s, g, lin, lout, win, wout)
     local lS1 = lS0 + len0
     local nb = s.sweepBase
     local _, _, pad = sweepGeom(s, nb)
-    if not Drive.zoneCovered(s, lx, ly, ln0, pad) then
+    if not Drive.zoneCovered(s, lx, ly, ln0, pad, nil) then
         g.nocov = "plan"
         return "cover"
     end
@@ -15752,7 +16074,7 @@ function Drive.cornerCutTry(s, g, lin, lout, win, wout)
         for f = 1, 2 do
             local l = sgnOut * TUNE.CUT_COMP_M * (f == 1 and 1 or 0.5)
             Drive.cutEnvelope(sc, ln, l, aS, aE)
-            if Drive.zoneCovered(s, sc.ex, sc.ey, ln, pad) then
+            if Drive.zoneCovered(s, sc.ex, sc.ey, ln, pad, nil) then
                 local okO, mO, _, _, _, _, _, miO = sweepLine(s, sc.ex, sc.ey, ln, lS0, lS1, lS0, lS0, lS1, lS1, 0, "cut",
                     nb, 1, false, false)
                 if okO then
@@ -16078,6 +16400,141 @@ function Drive.cutStopNote(s, vehicle, playerNum)
     end
 end
 
+-- 拖掛在彎前直線被出口車輛擋住：只試一條原路外拉線。仍須通過可視、寬帶和兩車 OBB 掃掠。
+function Drive.towExitTry(s, vehicle, playerNum)
+    local sen, vp, tow = s.sensor, s.vehicleProfile, s.tow
+    if not sen.wideDone or not s.wideArmed or sen.hardOverflow or sen.movingVeh or not sen.hardV
+            or s.rehitch or s.driveway or s.pendingRouteWhy or s.pendingDetour or s.detourWait or s.reapproach
+            or s.returnActive or s.laneChained or s.dodgeHandoffHold or profileOwner(s) ~= "free"
+            or MDAD.sandbox("ObstaclePolicy", POLICY_DODGE) ~= POLICY_DODGE
+            or not finite(s.towPhi) or math.abs(s.towPhi) > math.rad(5) then return end
+    local vx, vy, v = vehicle:getX(), vehicle:getY(), vehicle:getCurrentSpeedKmHour()
+    if not finite(v) or math.abs(v) >= TUNE.WIDE_SCAN_KMH or not Drive.blockedAtStop(s, vx, vy) then return end
+    local route = s.profileRoute.towSource or MDADFollower.despikeRoute(s.route)
+    local pts, sw = route.pts, route.segWidth
+    if not sw or not route.segSurface then return end
+    local f = BaseVehicle.allocVector3f()
+    vehicle:getForwardVector(f)
+    local fx, fy = f:x(), f:z()
+    BaseVehicle.releaseVector3f(f)
+    local norm = sqrt(fx * fx + fy * fy)
+    if not finite(norm) or norm < 1e-6 then return end
+    for i = 2, #pts / 2 - 1 do
+        local k = 2 * i
+        local x, y = pts[k - 1], pts[k]
+        local dx, dy = x - vx, y - vy
+        if dx * dx + dy * dy <= 1600 and (s.towExitX ~= x or s.towExitY ~= y) then
+            local c = MDADTrailer.cornerOf(pts[k - 3], pts[k - 2], x, y, pts[k + 1], pts[k + 2], sw[i-1], sw[i])
+            if c and math.abs(c.turnAbs - math.pi * 0.5) <= math.rad(10) then
+                local u = dx * c.dIn[1] + dy * c.dIn[2]
+                local a = c.turnSign * (dx * c.nIn[1] + dy * c.nIn[2])
+                if u > 0 and u < c.lenIn
+                        and fx * c.dIn[1] + fy * c.dIn[2] >= norm * math.cos(math.rad(5)) then
+                    local plan, n, xs, ys = MDADTrailer.exitPlan(c, tow, vp.halfW, MDADTrailer.hitchFront(tow, vp.halfL), u, a)
+                    if not plan or plan.R < vp.rMin then return end
+                    local parked = false
+                    for j = 1, sen.hardN do
+                        if sen.hardV[j] then
+                            local hx, hy = sen.hardX[j] - x, sen.hardY[j] - y
+                            local along = hx * c.dOut[1] + hy * c.dOut[2]
+                            if along > plan.sOut and along <= plan.sOut + plan.hold
+                                    and math.abs(hx * c.nOut[1] + hy * c.nOut[2]) <= vp.halfW + sen.hardR[j] then
+                                parked = true
+                                break
+                            end
+                        end
+                    end
+                    if not parked then return end
+                    s.towExitX, s.towExitY = x, y
+                    plan.index = i
+                    return Drive.towExitSweep(s, playerNum, plan, n, xs, ys, u)
+                end
+            end
+        end
+    end
+end
+
+function Drive.towExitSweep(s, playerNum, plan, n, xs, ys, distIn)
+    local lx, ly, step = s.tmpOvX, s.tmpOvY, MDADFollower.OV_STEP
+    local stride = step / MDADTrailer.STEP
+    local first = 1 + math.floor((plan.approach - plan.sIn - distIn) / MDADTrailer.STEP + 0.5)
+    local m = 0
+    for j = first, n, stride do
+        m = m + 1
+        lx[m], ly[m] = xs[j], ys[j]
+    end
+    local rs = s.lastSNow
+    local last = rs + (m - 1) * step
+    local need = s.vehicleProfile.halfW + TUNE.DODGE_CLEARANCE_RESERVE
+    local body, reason = s.sweepHitBody, s.dodgeBuildReason
+    s.sweepHitBody, s.dodgeBuildReason = nil, nil
+    local ok, margin, hx, hy, shaped, why
+    local pad = need - s.vehicleProfile.halfW
+    local sc = Drive.cutScratchOf(s)
+    -- last 是新掃掠線上的取樣距離；停止線、可見末端都在舊剖面上。
+    local covered, projected = Drive.zoneCovered(s, lx, ly, m, pad, nil)
+    if not covered then
+        why = "cover"
+    elseif finite(s.profile.coastStopS) and s.profile.coastStopS < math.max(last, projected) + 2 then
+        why = "dest"
+    elseif not Drive.candidateCovered(s, projected) then
+        why = "cover"
+    else
+        local hs, phase, hit
+        ok, margin, hs, phase, hit, hx, hy = sweepLine(s, lx, ly, m, rs, last, rs, rs, last, last,
+            plan.b, "tow-exit", need, nil, false, false)
+        if not ok then
+            why = s.dodgeBuildReason or s.sweepHitBody or "sweep"
+        elseif not Drive.zoneCovered(s, sc.ex, sc.ey, m, pad, sc) then
+            why = "trailer-cover"
+        else
+            shaped, why = Drive.profileRouteOf(s.route, s.tow, s.vehicleProfile, nil, nil, nil, nil, nil, plan)
+        end
+    end
+    s.sweepHitBody, s.dodgeBuildReason = body, reason
+    diagEvent(s, playerNum, "cut", { phase = shaped and "plan" or "none", kind = "tow-exit",
+        why = not shaped and why or nil, x = plan.nx, y = plan.ny, offL = plan.b,
+        r = plan.R, hold = plan.hold, d = margin, hitX = hx, hitY = hy })
+    if not shaped then return end
+    plan.shaped, plan.tow, plan.route = shaped, s.tow, s.route
+    s.recoverWhy, s.recoverPulse, s.blockSteepM, s.unstickExtraM = nil, false, -1, 0
+    s.towExit, s.pendingRouteWhy, s.nextRouteMs = plan, "cut", 0
+    return true
+end
+
+-- 在判斷是否換線之前丟棄失效請求；不能為撤銷的改線清掉當前的避障／回線。
+function Drive.takeTowExit(s, playerNum, route, targetChanged, versionChanged)
+    local exit = s.towExit
+    if not exit then return nil end
+    s.towExit = nil
+    local why = targetChanged and "target" or versionChanged and "version" or route ~= exit.route and "route"
+        or s.rehitch and "rehitch" or s.tow ~= exit.tow and "tow" or s.driveway and "driveway"
+        or (s.pendingRouteWhy ~= "cut" or s.pendingDetour or s.detourWait or s.reapproach) and "pending"
+        or (s.mode == "unstick" or s.mode == "settle") and "recover"
+        or (s.returnActive or s.laneChained or s.dodgeHandoffHold or profileOwner(s) ~= "free") and "owner"
+        or MDAD.sandbox("ObstaclePolicy", POLICY_DODGE) ~= POLICY_DODGE and "policy" or nil
+    if why then
+        if s.pendingRouteWhy == "cut" and not s.cornerCut then s.pendingRouteWhy = nil end
+        diagEvent(s, playerNum, "cut", { phase = "drop", kind = "tow-exit", why = why, x = exit.nx, y = exit.ny })
+        return nil
+    end
+    s.towExitGuard = exit
+    return exit.shaped
+end
+
+-- 車頭一出彎曲率帽就放開，長車此時還在切內。等尾端通過外偏保持段才解除低速。
+function Drive.towExitSpeed(s, vx, vy, target)
+    local e = s.towExitGuard
+    if e.shaped ~= s.profileRoute or e.tow ~= s.tow
+            or (vx - e.nx) * e.ox + (vy - e.ny) * e.oy >= e.sOut + e.hold + s.tow.trailLen then
+        s.towExitGuard = nil
+    elseif target > MDADDynamics.MIN_EXEC_KMH then
+        s.lastCapReason = "tow-exit"
+        return MDADDynamics.MIN_EXEC_KMH
+    end
+    return target
+end
+
 -- 停點掛點（replan 的判堵出口與 corner-latched 早退各呼叫一次）：只在停點寬帶判堵（blockedAtStop、寬帶完整快照、幾乎停住）、
 -- Drive.cutFreeWhy 成立時跑；每個 (K, 寬帶級, episodeAttempts) 最多試一次（s.cornerCutTried），一次只持有一個改線（車過 B 才放）。
 -- 找到＝寫 s.cornerCut、pendingRouteWhy="cut"（下一幀既有 cutover 換線）；找不到＝記 cut none、判堵階梯照舊。
@@ -16090,6 +16547,7 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     local hx, hy = s.blockHitX, s.blockHitY
     if not s.blocked or not sen.ready or type(route) ~= "table" or type(route.pts) ~= "table"
             or not finite(hx) or not finite(hy) then return end
+    if s.tow and Drive.towExitTry(s, vehicle, playerNum) then return end
     local pts, vx, vy = route.pts, vehicle:getX(), vehicle:getY()
     local R0 = vp.rMin * TUNE.KIN_PROOF_RMIN_K
     local lat = sen.corridorHalf or MDADSensor.CORRIDOR_HALF
@@ -16300,6 +16758,7 @@ function Drive.cutCompApply(s)
     end
 end
 
+
 local function replan(s, vehicle, playerNum)
     s.dodgeDeferCap = s.dodgeHandoffHold and 0 or -1
     s.dodgeDeferS = nil
@@ -16309,6 +16768,9 @@ local function replan(s, vehicle, playerNum)
     s.sfP1, s.sfP2, s.sfP3, s.sfP4, s.sf0Tag = 0, 0, 0, 0, nil -- 候選鏈摘要（Drive.sweepHit 累計；blocked 事件 p1..p4／tag0…）
     local sen = s.sensor
     if not sen.ready then return end
+    s.towOnlyFixed = nil -- nil＝未試；只有所有換道候選都受固定幾何限制才免倒車
+    if s.dodgeBlockReason == "tow-align" then s.dodgeBlockReason = nil end
+    if s.fbFail then s.fbFail.body = nil end
     local handoff = false
     diagEvent(s, playerNum, "replan")
     -- 掃描摘要：只在布局變化（sig 變）才進 replan，一行不會洗版——實機分析
@@ -16627,7 +17089,7 @@ local function replan(s, vehicle, playerNum)
                 -- 前方遠處變堵死就地急煞不合理（隊友後車追撞）；找不到前方障礙（政策
                 -- 中途改掉）才就地停。
                 if not s.blocked then
-                    s.blocked = true
+                    s.blocked, s.blockFixed = true, false
                     local hs = s.guardHitS
                     if finite(hs) and hs >= s.lastSNow then
                         -- 命中點附近一個車身窗內、擋承諾線（offL）的點中取世界距最近者
@@ -16669,7 +17131,7 @@ local function replan(s, vehicle, playerNum)
                 end
             elseif s.blocked then
                 -- 驗證恢復（單輪抖動自癒）：解除煞停、繼續執行剖面
-                s.blocked = false
+                s.blocked, s.blockFixed = false, false
                 s.blockedNotified = false
             end
             -- 純觀測分類（遙測用；不影響任何決策）：守護輪的兩種結局在 log 裡
@@ -16718,6 +17180,9 @@ local function replan(s, vehicle, playerNum)
         local needUsed, planN
         mode, a, b, c, d, offL, needUsed, s.dodgeTight, planN = Drive.planDodge(s, prefer, prefer)
         clearHandoff = mode == "clear"
+        -- 拖車髮夾：群在不可過轉角之後、世界上也離可達路段夠遠＝車開不到，停車交給 MDADTrailer.guard（1218）。
+        -- 不算 clearHandoff：交接 hold 中照舊轉 blocked（fail-closed）
+        if not clearHandoff and s.tow and Drive.towCornerClear(s, playerNum, b) then mode = "clear" end
         s.dodgeCrawl = false
         s.dodgeStay = false
         s.dodgeDeadendS = nil
@@ -16978,7 +17443,9 @@ local function replan(s, vehicle, playerNum)
                     -- 煞到 0，下一輪物件已在車後又照常走。車就沿現在的橫向直走（dl=0，不需要進入段），
                     -- 物理檔世界掃掠過了就當貼縫承諾；過不了才是真 blocked。
                     if not committed then
-                        local shapeWhy = s.dodgeShapeReason
+                        local shapeWhy, onlyFixed = s.dodgeShapeReason, s.towOnlyFixed
+                        local fail = s.fbFail
+                        s.fbFail = s.straightFail
                         if adoptIf("probe-straight", sweepWithFallbacks(
                                 -- a..d 已是形塑後的斷點（8346 沿用 blocked 錨語意）：拖車的保持段延長先扣掉再形塑
                                 s, planN, a, b, c - Drive.towHold(s), d - Drive.towHold(s),
@@ -16989,8 +17456,10 @@ local function replan(s, vehicle, playerNum)
                                     LOG, playerNum, offL))
                             end
                         else
+                            s.towOnlyFixed = onlyFixed -- 試走直線不代表能藉倒車取得換道空間
                             s.dodgeShapeReason = shapeWhy -- blocked 事件沿用候選鏈的拒收理由（steep 等）
                         end
+                        s.straightFail, s.fbFail = s.fbFail, fail
                     end
                 end
                 if committed then
@@ -17059,7 +17528,7 @@ local function replan(s, vehicle, playerNum)
         if mode == "blocked" and not sweptChain then
             s.blockSteepM = (finite(s.steepDeficitM) and s.steepDeficitM > 0)
                 and math.min(s.steepDeficitM, TUNE.UNSTICK_STEEP_MAX_M) or -1
-            if s.blockSteepM < 0 then s.dodgeShapeReason = nil end
+            if s.blockSteepM < 0 and not s.towOnlyFixed then s.dodgeShapeReason = nil end
         end
         if mode == "dodge" then
             local vp = s.vehicleProfile
@@ -17103,6 +17572,7 @@ local function replan(s, vehicle, playerNum)
             end
             if s.dodgeSpeedCap <= 0 then
                 mode = "blocked"
+                s.towOnlyFixed = false
                 s.dodgeBlockReason = capReason or "dodge-cap"
                 s.planSig = -1
                 if getDebug() then -- telemetry: blocked 事件 detail（capReason）＋樣本 dodge*Cap
@@ -17125,6 +17595,7 @@ local function replan(s, vehicle, playerNum)
         local owner = profileOwner(s)
         if owner == "rotate" and mode == "dodge" then
             mode = "blocked"
+            s.towOnlyFixed = false
             s.planMode = "rotate-suppress"
             if getDebug() then -- telemetry: 樣本 pm=rotate-suppress
                 print(LOG .. "pn=" .. playerNum .. " rotate-suppress eats dodge")
@@ -17230,7 +17701,9 @@ local function replan(s, vehicle, playerNum)
     -- 停止約束跨輪存續，只有 setOffset 成功或真正 clear 的遲滯完成才解除。
     if s.dodgeHandoffHold then
         s.dodgeDeferCap = 0
-        if mode == "clear" and not clearHandoff then mode = "blocked" end
+        if mode == "clear" and not clearHandoff then
+            mode, s.towOnlyFixed, s.blockSteepM = "blocked", false, -1
+        end
     end
     if mode == "dodge" then
         -- setOffset 引數不合法回 false（不動 state）：此時寧可當 blocked 煞停，
@@ -17249,7 +17722,7 @@ local function replan(s, vehicle, playerNum)
             if s.dodgeHandoffHold then
                 s.dodgeHandoffHold, s.dodgeDeferCap = false, -1
             end
-            s.blocked, s.bandDeferN = false, 0
+            s.blocked, s.blockFixed, s.bandDeferN = false, false, 0
             s.blockedNotified = false
             s.dodgeBaseCap = s.dodgeSpeedCap
             s.dodgeCapPending = false
@@ -17355,6 +17828,7 @@ local function replan(s, vehicle, playerNum)
                 tostring(s.lastOvN), tostring(s.lastOvS0), tostring(s.lastOvEndS), s.lastSNow or -1, getTimestampMs()))
         end
         -- Follower 拒收承諾線轉判堵：給自己的名字（2026-10-10；舊制沿用前一次的 dodgeBlockReason 或 nil，會被誤歸 sweep）
+        s.towOnlyFixed = false
         s.dodgeBlockReason = "set-offset"
         mode = "blocked"
     end
@@ -17387,7 +17861,7 @@ local function replan(s, vehicle, playerNum)
         if s.dodgeHandoffHold then
             s.dodgeHandoffHold, s.dodgeDeferCap = false, -1
         end
-        s.blocked = false
+        s.blocked, s.blockFixed = false, false
         -- 延後（planSig −1）不是淨空，不解除寬帶武裝（1021g）：倒車成功清了 blocked，退出來那一輪延後（lateral-coverage 等）
         -- 舊制在這裡解除武裝，下一輪同一堵點再判堵時 Drive.blockedAtStop 不再停住，車照起步包絡開回停止線、下一次倒車又退回原處
         -- （E2E blockscan launch7 三輪來回；正式服 0.31.x 6 次）。出口不變：承諾、真淨空、開過武裝點、錨移到 WIDE_ARM_SAME_M 外。
@@ -17496,7 +17970,7 @@ local function replan(s, vehicle, playerNum)
     MDADFollower.clearOffset(s.fstate)
     s.dodging = false
     s.dodgeNotified = false
-    s.blocked = true
+    s.blocked, s.blockFixed = true, s.towOnlyFixed == true and s.blockSteepM <= 0
     -- a＝Corridor blocked 時的 sObs0；缺 Corridor 的保守分支沒有 a → 0＝立即煞停
     s.blockS = a or 0
     -- 群最近擋線點世界座標＝blockedNear 判距權威（s051 定罪：blockS 是判定輪
@@ -17529,6 +18003,7 @@ local function replan(s, vehicle, playerNum)
         diagEvent(s, playerNum, "blocked", {
             s = s.blockS, m = s.dodgeMargin, need = s.dodgeNeed, bv = s.blockedEntryKmh, -- bv＝判堵當下車速 km/h（1017c）
             x = s.blockHitX, y = s.blockHitY, why = "plan", wd = wd,
+            fixed = s.blockFixed or nil,
             hn = s.sensor and s.sensor.hardN or 0, wms = Drive.replanElapsed(s), sweeps = s.sweepCount,
             corner = s.cornerLatch, detail = s.dodgeBlockReason,
             blocker = s.dodgeDeadendS, shape = s.dodgeShapeReason,
@@ -17573,6 +18048,7 @@ local function replan(s, vehicle, playerNum)
         s.wideBlockedLogged = wideKey
         diagEvent(s, playerNum, "blocked", {
             why = "wide", s = s.blockS, x = s.blockHitX, y = s.blockHitY, hn = sen.hardN, lvl = sen.wideDoneLevel,
+            fixed = s.blockFixed or nil,
             wms = Drive.replanElapsed(s), sweeps = s.sweepCount,
             attempt = s.episodeAttempts, detail = s.dodgeBlockReason, shape = s.dodgeShapeReason,
             kin = s.kinRejectN > 0 and s.kinRejectN or nil, fold = s.towFoldDeg,
@@ -17660,7 +18136,7 @@ local function stepUnstick(s, vehicle, playerNum, now)
         invalidateReturnControl(s)
         MDADFollower.clearOffset(s.fstate)
         releaseDodge(s)
-        s.blocked = false
+        s.blocked, s.blockFixed = false, false
         s.blockedNotified = false
         s.planSig = -1 -- sensor reset 後即使 hardN=0／sig=0 也必重套 episode ban
         s.clearStreak = 0
@@ -17722,7 +18198,7 @@ local function stepUnstick(s, vehicle, playerNum, now)
                 })
                 sampleRecovery(s, vehicle, playerNum, now, vx, vy, speedKmh)
                 s.blockRetryDone = true
-                s.mode = "follow"
+                s.mode = s.profile.ready == true and "follow" or "build"
                 s.progressState = "disarmed"
                 s.progressSince = 0
                 return
@@ -17773,7 +18249,7 @@ local function stepUnstick(s, vehicle, playerNum, now)
         -- 分段用到最後一次額度時逾時不得直接交還。
         if s.episodeAttempts < UNSTICK_MAX or s.uturnRoomRev then
             s.blockRetryDone = true
-            s.mode = "follow"
+            s.mode = s.profile.ready == true and "follow" or "build"
             s.progressState = "disarmed"
             s.progressSince = 0
             return
@@ -17824,6 +18300,9 @@ local function stepUnstick(s, vehicle, playerNum, now)
                 if band < TUNE.REAR_KEEP_M then band = TUNE.REAR_KEEP_M end
             end
             status, hitX, hitY, kind, detail = rearProbe(s, vehicle, fwd, fx, fy, vx, vy, band)
+            if status == "clear" and towPhi then
+                status, hitX, hitY, kind, detail = Drive.towSwingProbe(s, vehicle, fwd, fx, fy, towPhi)
+            end
         end
         s.rearStatus = status
         if status ~= "clear" then
@@ -17833,7 +18312,7 @@ local function stepUnstick(s, vehicle, playerNum, now)
                 phase = "rear-blocked", eid = s.episodeId, attempt = s.episodeAttempts,
                 x = hitX, y = hitY, s = s.lastSNow, d = s.unstickDistance,
                 duration = now - s.unstickStartedAt,
-                rear = status, kind = kind, detail = detail,
+                rear = status, kind = kind, detail = detail, phi = towPhi,
             })
             sampleRecovery(s, vehicle, playerNum, now, vx, vy, speedKmh, fx, fy, heading)
             -- 倒到後方出現障礙＝「倒夠了」不是「倒不了」（2026-09-04 s051/s052：後方
@@ -17848,10 +18327,11 @@ local function stepUnstick(s, vehicle, playerNum, now)
                 s.currentBlocked = false
                 s.currentClearRounds = 0
                 s.episodeClearRounds = 0
-                commandForceBrake(s, vehicle, now, "contact-settle")
+                commandForceBrake(s, vehicle, now, kind == "swing" and "unstick-swing" or "contact-settle")
             else
+                if kind == "swing" then commandForceBrake(s, vehicle, now, "unstick-swing") end
                 s.blockRetryDone = true
-                s.mode = "follow"
+                s.mode = s.profile.ready == true and "follow" or "build"
                 s.progressState = "disarmed"
                 s.progressSince = 0
             end
@@ -17971,7 +18451,7 @@ function Drive.rehitchDone(s, playerNum, vehicle, now)
     clearEpisode(s)
     MDADFollower.clearOffset(s.fstate)
     releaseDodge(s)
-    s.blocked, s.blockedNotified, s.currentBlocked = false, false, false
+    s.blocked, s.blockFixed, s.blockedNotified, s.currentBlocked = false, false, false, false
     s.planSig, s.clearStreak = -1, 0
     if s.sensor and type(MDADSensor) == "table" and type(MDADSensor.reset) == "function" then MDADSensor.reset(s.sensor) end
     invalidateReturnControl(s) -- 須在感知重設之後（同讓位恢復）
@@ -18186,6 +18666,7 @@ function Drive.drivewayCheck(s, vehicle, pn, line, now)
     if not api or api.navApiVersion < 15 or type(api.canApproachNavLeg) ~= "function" then
         return "api", false, nil, nil, nil
     end
+    if line.drift < TUNE.DRIVEWAY_NARROW_DRIFT then return "pad", false, nil, nil, nil end
     local pts = line.pts
     local ok, allowed, proof = pcall(api.canApproachNavLeg, pn, line.ex, line.ey, line.tx, line.ty, line.pad, line.proof)
     if not ok or allowed ~= true or not (proof or line.proof) then return "road", false, nil, nil, nil end
@@ -18196,7 +18677,7 @@ function Drive.drivewayCheck(s, vehicle, pn, line, now)
     if not player or math.floor(vehicle:getZ()) ~= 0 then return "level", false, nil, nil, nil end
     local dx, dy = x - pts[1], y - pts[2]
     local f, n = dx * line.fx + dy * line.fy, dy * line.fx - dx * line.fy
-    local drift = line.drift or TUNE.DRIVEWAY_DRIFT
+    local drift = line.drift
     if f < -1 or f > (line.alignAt or line.len) + drift
             or math.abs(n) > drift then return "deviation", false, nil, nil, nil end
     -- 讓位或煞停後，車心可能已在預計起點後方；那一截也得留在授權帶內。
@@ -18264,7 +18745,7 @@ function Drive.drivewayTurn(s, vehicle, pn, line, now, hw)
     -- 原地轉時車心仍會漂移；對正時先往路中收，短助跑路段限制斜率。
     local lat = (line.ex - x) * nx + (line.ey - y) * ny
     local cell, player = getCell(), getSpecificPlayer(pn)
-    local room = line.pad - line.radius - TUNE.DRIVEWAY_DRIFT
+    local room = line.pad - line.radius - line.drift
     local narrowW = hw + MDADCorridor.FOOTPRINT_PAD
     local shifts = { 0, -0.5, 0.5, -1, 1 }
     local t0 = line.tx * ux + line.ty * uy
@@ -18277,7 +18758,7 @@ function Drive.drivewayTurn(s, vehicle, pn, line, now, hw)
     local sawOutRoom = false
     for bi = 1, 2 do
         local halfW = bi == 1 and line.halfW or narrowW
-        local drift = bi == 1 and TUNE.DRIVEWAY_DRIFT or TUNE.DRIVEWAY_NARROW_DRIFT
+        local drift = bi == 1 and line.drift or TUNE.DRIVEWAY_NARROW_DRIFT
         local bandW = halfW + drift
         for si = 1, bi == 1 and 5 or #shifts do
             local shift = shifts[si]
@@ -18366,10 +18847,12 @@ function Drive.tryDriveway(s, vehicle, pn, now)
         line.fx, line.fy = (tx - x) / line.len, (ty - y) / line.len
         local hl = vp.halfL + math.abs(vp.centerOfMassZ)
         line.halfW = MDADVehicleProfile.planNeed(hw, "cruise")
-        line.drift = TUNE.DRIVEWAY_DRIFT
         line.halfL = hl + MDADVehicleProfile.clearanceBudget("cruise")
         line.radius = sqrt(hl * hl + hw * hw) + MDADVehicleProfile.clearanceBudget("cruise")
-        line.pad = line.radius + TUNE.DRIVEWAY_DRIFT + offset -- 授權以終錨為起點；一併覆蓋停車偏差
+        -- v15 最多授權 8 m；只收緊可接受的漂移，車身與停車偏差仍完整計入。
+        local used = line.radius + offset
+        line.drift = math.min(TUNE.DRIVEWAY_DRIFT, 8 - used)
+        line.pad = math.min(8, used + TUNE.DRIVEWAY_DRIFT)
         line.segSurface[1], line.segWidth[1] = "paved", 2 * (line.halfW + line.drift)
     end
     local why, stripHit, hx, hy, detail = Drive.drivewayCheck(s, vehicle, pn, line, now)
@@ -18416,6 +18899,19 @@ function Drive.drivewayBrake(s, vehicle, pn, now, why, hx, hy, detail)
     s.driveway.abort, s.driveway.aligned = why, why == nil
     s.arriveTx, s.arriveTy, s.mode = s.lastTx, s.lastTy, "arrive"
     if not commandForceBrake(s, vehicle, now, "arrive") then Drive.stop(pn, KEY_UNSUPPORTED, nil, nil) end
+end
+
+function Drive.crossTrackCorrection(s, latDev, speedKmh, dLat)
+    local xg, xm = MDADDynamics.crossTrackGains(s.dodging, s.dodgeCrawl, s.curveHardActive,
+        s.fstate.kinkExitS ~= nil, s.zombieLane ~= nil or (s.returnActive and not s.returnHold),
+        latDev, s.fstate)
+    local xt = MDADDynamics.crossTrackSteer(latDev, speedKmh, dLat, xg, xm)
+    -- 寬帶急入段的轉入半段不把領先往回拉（理由見 MDADFollower.steepTurnIn；F3）
+    if s.dodgeWide and xt * MDADFollower.steepTurnIn(s.fstate, s.lastSNow, s.dodgeStartL,
+            s.vehicleProfile.rMin) > 0 then
+        return 0
+    end
+    return xt
 end
 
 local function stepFollow(s, vehicle, playerNum, now)
@@ -18527,6 +19023,7 @@ local function stepFollow(s, vehicle, playerNum, now)
         -- 目前沿線弧長：M4 感知與脫困額度重臂共用（sensor 缺席時脫困仍要用，
         -- 所以重臂判定放在 sensor 塊之外）
         s.lastSNow = s.profile.length - (remaining or 0)
+        if s.uturnLoopEnd then Drive.endLoopTrack(s, vx, vy) end -- 終點窗調頭迴圈的實測最小距離（Drive.endLoopKey）
         -- cutover 換了弧長座標系：停等錨點換算成新座標系裡車現在的弧長（1108g 複審：同線換窗的車位不在 0、等過的改道線
         -- 從開查詢那點起算，記 0 會把座標換算當成前進 10 m 以上、清掉停等預算）
         if s.waitAnchorRebase then s.waitAnchorS, s.waitAnchorRebase = s.lastSNow, nil end
@@ -18758,7 +19255,9 @@ local function stepFollow(s, vehicle, playerNum, now)
                     -- 掃掠數 sweepLine 自己累加。結果進樣本（collectPhys 的 replan*）與 replan 內的 blocked／dodge 事件。
                     s.sweepCount = 0
                     s.replanT0 = now - (s.replanClockAt or -1e12) >= TUNE.REPLAN_CLOCK_MS and getTimestampMs() or nil
+                    Drive.sweepScratch.batch, Drive.sweepScratch.hn = s.sensor, nil
                     replan(s, vehicle, playerNum)
+                    Drive.sweepScratch.batch = nil
                     if s.replanT0 then
                         s.replanClockAt = now
                         s.replanWallMs, s.replanSweeps, s.replanHn = getTimestampMs() - s.replanT0, s.sweepCount, s.sensor.hardN
@@ -19322,9 +19821,8 @@ local function stepFollow(s, vehicle, playerNum, now)
         targetSpeed = Drive.proofTightCap(s, targetSpeed, vx, vy, playerNum)
         targetSpeed = Drive.cutCap(s, targetSpeed, vx, vy) -- 改線段速度帽（1114g）
 
-        -- 起步近物限速（TUNE.START_GUARD_*；調頭／回線／繞行各有自己的淨距體系，不疊）
         s.startNearCap = nil
-        if s.startGuard and s.fstate.rotating ~= true and not s.returnActive and not s.dodging then
+        if Drive.startGuardApplies(s) then
             targetSpeed = Drive.startGuardApply(s, targetSpeed, now, vx, vy, latSigned, speedKmh)
         end
 
@@ -19435,7 +19933,9 @@ local function stepFollow(s, vehicle, playerNum, now)
         if waitErr < 0 then waitErr = -waitErr end
         local waitLat = latSigned or 0
         if waitLat < 0 then waitLat = -waitLat end
-        if s.waitAccumMs > 0 and MDADDynamics.waitProgressed(
+        -- 雙阻停等時車身微漂會縮小角差，不是能繼續調頭的證據。
+        if s.waitAccumMs > 0 and not (s.uturnArcHold and s.rotProbeClear == false and s.intentShadow == "ROTATE")
+                and MDADDynamics.waitProgressed(
                 s.intentShadow == "ROTATE", s.returnActive == true,
                 s.lastSNow - s.waitAnchorS,
                 s.waitAnchorLat - waitLat, s.waitAnchorErr - waitErr) then
@@ -19543,7 +20043,7 @@ local function stepFollow(s, vehicle, playerNum, now)
             and postAction == nil and s.intentShadow == "WAIT" and s.pendingRouteWhy ~= "cut"
             and (not s.wideArmed or s.wideJudged == s.episodeAttempts)
             and (s.waitAccumMs >= TUNE.AUTO_DETOUR_MS
-                or (s.episodeAttempts >= 1 and s.waitAccumMs >= TUNE.BLOCK_RETRY_MS))
+                or ((s.episodeAttempts >= 1 or s.blockFixed) and s.waitAccumMs >= TUNE.BLOCK_RETRY_MS))
             and type(MDAD.HUD) == "table" and type(MDAD.HUD.autoDetour) == "function"
             and MDAD.HUD.autoDetour() == true
             and not Drive.runwayRetryFirst(s)
@@ -19552,7 +20052,7 @@ local function stepFollow(s, vehicle, playerNum, now)
             Drive.requestDetour(playerNum, false, "auto")
         elseif s.blocked and not s.banFromRecovery and s.recoverWhy == nil
                 and postAction == nil
-                and not s.blockRetryDone
+                and not s.blockRetryDone and not s.blockFixed
                 and s.intentShadow == "WAIT"
                 and (not s.wideArmed or s.wideJudged == s.episodeAttempts)
                 -- 跑道不夠（steep 差額）是靜態幾何，不會等 5 秒就變好：直接倒車
@@ -20059,6 +20559,7 @@ local function stepFollow(s, vehicle, playerNum, now)
                     targetSpeed = towCap
                     s.lastCapReason = "tow"
                 end
+                if s.towExitGuard then targetSpeed = Drive.towExitSpeed(s, vx, vy, targetSpeed) end
             end
             if rotating and not s.uturn then
                 s.uturn, s.uturnArmed = uturnProfile(), false
@@ -20066,6 +20567,7 @@ local function stepFollow(s, vehicle, playerNum, now)
                 s.rotProbeClear, s.rotProbeMs = nil, 0 -- 每次調頭重探：上一次的結果不沿用（壓速／夾限／遙測都看本次）
                 s.uturnSinceMs, s.uturnProbe, s.uturnRoomTried = now, nil, false -- uturn done 的耗時起點與首探結果
                 s.uturnRoomUsedM, s.rotSettleMs = 0, 0 -- 分段倒車已倒距離、起步段出場撐住計時（1013c）
+                s.uturnTrap, s.uturnArcHold, s.uturnArcMs, s.uturnArcA = false, false, 0, nil
                 -- rs／sT／kh：進場當幀的投影弧長、前視點弧長、髮夾鉗點（nil＝未鉗）——「前視點在車後」不必離線重播就看得出；
                 -- start＝起步段進的、ae＝進場當幀 |航向誤差|（rad，對 Follower 前視方向）
                 diagEvent(s, playerNum, "uturn", {
@@ -20083,11 +20585,12 @@ local function stepFollow(s, vehicle, playerNum, now)
                     else
                         s.uturnLoopX, s.uturnLoopY, s.uturnLoopN = vx, vy, 1
                     end
+                    Drive.endLoopNote(s, vx, vy)
                     if s.uturnLoopN >= TUNE.UTURN_LOOP_MAX then
                         Drive.uturnDone(s, playerNum, now, "loop")
                         vehicle:setRegulator(false)
                         BaseVehicle.releaseVector3f(fwd)
-                        Drive.stop(playerNum, KEY_STUCK)
+                        Drive.stop(playerNum, Drive.endLoopKey(s, playerNum), nil, nil)
                         return
                     end
                 end
@@ -20098,8 +20601,14 @@ local function stepFollow(s, vehicle, playerNum, now)
             if rotating and s.uturn then
                 if s.rotProbeClear then
                     if targetSpeed > s.uturn.crawl then targetSpeed = s.uturn.crawl end
-                elseif s.rotProbeClear == false and targetSpeed > TUNE.UTURN_BLOCKED_KMH then
-                    targetSpeed = TUNE.UTURN_BLOCKED_KMH
+                elseif s.rotProbeClear == false then
+                    if s.uturnTrap and s.sensor then Drive.uturnArcCheck(s, playerNum, vehicle, now, speedKmh, fx, fy) end
+                    if s.uturnTrap and s.uturnArcHold then
+                        targetSpeed = 0
+                        s.lastCapReason = "uturn-hold"
+                    elseif targetSpeed > TUNE.UTURN_BLOCKED_KMH then
+                        targetSpeed = TUNE.UTURN_BLOCKED_KMH
+                    end
                 end
             end
             -- 召喚：殭屍擋路閃不過就壓到 SUMMON_ZOMBIE_KMH 爬過（Drive.summonZombieCap）、接近到站邊界照接近包絡減速
@@ -20123,6 +20632,10 @@ local function stepFollow(s, vehicle, playerNum, now)
                     end
                     brakeCap = s.uturnArmed and ut.arc or ut.entry
                     if s.driveway then brakeCap = math.min(brakeCap, ut.spin) end
+                    -- 調頭雙阻 hold：大弧外推撞到，滑行不夠停，煞到近停（低於它側推隨前進速度歸零）
+                    if s.uturnTrap and s.uturnArcHold and s.rotProbeClear == false then
+                        brakeCap = TUNE.BLOCK_HOLD_STILL_KMH
+                    end
                 end
                 if rotating and av > brakeCap then
                     -- 調頭需求但動量超過本階段上限：主動煞停，這幀不施轉向。
@@ -20134,6 +20647,10 @@ local function stepFollow(s, vehicle, playerNum, now)
                     vehicle:setRegulator(false)
                     Drive.hardBrake(s, vehicle, now, "rotate", speedKmh, mult, nil, heading, fwd, fx, fy)
                     regOn = false
+                elseif rotating and s.uturnTrap and s.uturnArcHold and s.rotProbeClear == false then
+                    -- 零油門時車輪還會微爬；持續施加轉向力會慢慢把車尾推向旁車。
+                    Drive.rotateProbe(s, playerNum, vehicle, now, speedKmh)
+                    steer = 0
                 else
                     -- 誤差 > 90° 走耦力模式（coupled=true）：力矩恆定、側向中心力
                     -- 幀間抵消＝原地旋轉不橫滑（實機：橫推調頭會滑出路外撞東西）。
@@ -20175,13 +20692,7 @@ local function stepFollow(s, vehicle, playerNum, now)
                             end
                         end
                         s.prevCrossLat, s.prevCrossLatMs, s.crossDLat = latDev, now, dLat
-                        -- 增益倍率選擇（貼縫／承諾線在弧上 ×DODGE、弧段／殭屍軟縫側移／回線精確線 ×ARC、弧上往彎外偏再乘外漂倍率）
-                        -- 的理由見 MDADDynamics.crossTrackGains（離線閉環 test_follower 用同一支）
-                        local xg, xm = MDADDynamics.crossTrackGains(s.dodging, s.dodgeCrawl, s.curveHardActive,
-                            s.fstate.kinkExitS ~= nil, s.zombieLane ~= nil or (s.returnActive and not s.returnHold),
-                            latDev, s.fstate)
-                        steer = (steer or 0)
-                            - MDADDynamics.crossTrackSteer(latDev, speedKmh, dLat, xg, xm)
+                        steer = (steer or 0) - Drive.crossTrackCorrection(s, latDev, speedKmh, dLat)
                     else
                         s.prevCrossLat, s.fstate.xtOut = nil, nil
                     end
@@ -20423,7 +20934,11 @@ local function stepFollow(s, vehicle, playerNum, now)
             detail = why == "progress" and s.recoverDetail or nil,
         })
         s.uturnRoomRev = why == "uturn-room" -- 1013c：這一段倒車屬分段騰空間（成功不扣預算、逾時不交還）
-        startRecoveryAttempt(s, vehicle, playerNum, now, vx, vy, true)
+        startRecoveryAttempt(s, vehicle, playerNum, now, vx, vy, true, why)
+        -- 調頭雙阻：大弧前阻倒車又被後方擋（rear-blocked softFail 回 follow）＝之後的大弧要外推驗（Drive.uturnArcCheck）
+        if why == "uturn-blocked" and s.uturn and s.mode == "follow" and s.rearStatus ~= "clear" then
+            s.uturnTrap = true
+        end
         Drive.gateShutRetry(s, playerNum, vehicle, now) -- Knox Pass 會開的門到倒車那刻仍關著：提示 shut（unstick 語音之後）
         return
     end
@@ -20567,7 +21082,7 @@ function Drive.resumeReset(s, vehicle)
     clearEpisode(s)
     MDADFollower.clearOffset(s.fstate)
     releaseDodge(s)
-    s.blocked, s.blockedNotified = false, false
+    s.blocked, s.blockFixed, s.blockedNotified = false, false, false
     s.planSig, s.clearStreak = -1, 0
     if s.sensor and type(MDADSensor) == "table" and type(MDADSensor.reset) == "function" then
         MDADSensor.reset(s.sensor)
@@ -20615,7 +21130,7 @@ function Drive.tiltHold(s, vehicle, playerNum, now)
         Drive.invalidateCommandState(s, vehicle:getCurrentSpeedKmHour(), "HOLD")
         if s.detourWait then Drive.detourEnd(s, playerNum, "drop", "tilt") end
         s.recoverWhy, s.recoverPulse = nil, false
-        if s.mode == "unstick" or s.mode == "settle" then s.mode = "follow" end
+        if s.mode == "unstick" or s.mode == "settle" then s.mode = s.profile.ready == true and "follow" or "build" end
         local rel = Drive.bodyState(vehicle)
         diagEvent(s, playerNum, "tilt", { phase = "start", vup = math.floor(up * 100 + 0.5) / 100,
             pz = rel and math.floor(rel * 100 + 0.5) / 100 or nil, speed = finite(speed) and speed or nil,
@@ -20761,6 +21276,8 @@ local function onPlayerUpdate(player, viaTick)
         end
         return
     end
+    -- 上次規劃中斷時也不能把該批的掃掠索引帶進下一幀。
+    Drive.sweepScratch.batch = nil
 
     if player:isDead() then
         Drive.stop(playerNum, nil, nil, "dead")
@@ -21079,11 +21596,12 @@ local function onPlayerUpdate(player, viaTick)
             -- 延後出口點、轉角停止線、進場差額、skip 去重也以 att 比對，主 MOD 這次還回舊線（不 cutover、cutover 那邊的清除輪不到）時
             -- 一樣當場清掉
             s.cutFreshK, s.cornerCutTried = nil, nil
+            s.towExitX, s.towExitY = nil, nil
             s.cutDefer, s.cutSkipSeen, s.cutStop, s.cutRunway = nil, nil, nil, nil
             -- 舊目標的改線當場丟（1114m）：pendingRouteWhy 被改寫成 target，主 MOD 這次還回舊 identity 時本幀不 cutover，
             -- 舊制留到下一次 cutover 才由 Drive.cornerCutFor 判——那時 targetChanged 已是假，新目標的路線經過 K 就被重套
             if s.cornerCut then Drive.cornerCutDrop(s, playerNum, "target") end
-            s.towTurnTries, s.uturnLoopX, s.uturnLoopY = 0, nil, nil -- 新目標＝新的一趟
+            s.towTurnTries, s.uturnLoopX, s.uturnLoopY, s.uturnLoopEnd = 0, nil, nil, nil -- 新目標＝新的一趟
             s.towCornerTries, s.towCornerSig = 0, nil -- 新目標＝新的一趟（同集合不重問只限同一趟）
             s.rejectedRoute = nil
             if s.detourWait then Drive.detourEnd(s, playerNum, "drop", "target") end -- 舊目標的分幀改道作廢
@@ -21191,6 +21709,7 @@ local function onPlayerUpdate(player, viaTick)
         end
         if stickyWait then Drive.detourEnd(s, playerNum, "drop", "route") end
         -- 換窗走 cutover（Drive.filletRewindow；讓位中開出窗也走這裡）：改道等主 MOD 分幀中先不換，等完再換（換了會作廢那次等待）
+        local exitRoute = s.towExit and Drive.takeTowExit(s, playerNum, route, targetChanged, versionChanged)
         if route ~= s.route or versionChanged or s.reapproach or s.pendingRouteWhy == "cut"
                 or s.pendingRouteWhy == "driveway" or s.rebuildTail
                 or s.rewindow and not s.detourWait then
@@ -21200,11 +21719,14 @@ local function onPlayerUpdate(player, viaTick)
             local pre = not s.driveway and s.pendingRouteWhy ~= "cut"
                 and Drive.rewindowProfile(s, route, versionChanged, vehicle:getX(), vehicle:getY()) or nil
             s.rewindow = nil
-            -- 自動掛回中（s.tow 收在 rh.tow）照舊依掛車改寫：掛回後沿這條線拖著走
-            local profileRoute, approachM = Drive.profileRouteOf(s.driveway or route, s.tow or s.rehitch and s.rehitch.tow,
-                s.vehicleProfile,
-                vehicle:getX(), vehicle:getY(), s.reapproach, s.reapproach and Drive.headingOf(vehicle) or nil,
-                Drive.cornerCutFor(s, playerNum, vehicle, targetChanged))
+            local profileRoute, approachM = exitRoute, 0
+            if not profileRoute then
+                -- 自動掛回中（s.tow 收在 rh.tow）照舊依掛車改寫：掛回後沿這條線拖著走
+                profileRoute, approachM = Drive.profileRouteOf(s.driveway or route, s.tow or s.rehitch and s.rehitch.tow,
+                    s.vehicleProfile,
+                    vehicle:getX(), vehicle:getY(), s.reapproach, s.reapproach and Drive.headingOf(vehicle) or nil,
+                    Drive.cornerCutFor(s, playerNum, vehicle, targetChanged), nil)
+            end
             if pre then profileRoute, approachM = s.profileRoute, s.approachM end
             s.reapproach = nil
             local profile = pre or Drive.beginAt(profileRoute, s.driveway and math.min(12, s.maxSpeed) or s.maxSpeed,
@@ -21212,6 +21734,7 @@ local function onPlayerUpdate(player, viaTick)
                 MDADFollower.STYLES[Drive.getStyle(playerNum)], s.tow or s.rehitch and s.rehitch.tow or s.summon,
                 vehicle:getX(), vehicle:getY())
             if not profile then
+                if exitRoute then diagEvent(s, playerNum, "cut", { phase = "drop", kind = "tow-exit", why = "profile" }) end
                 Drive.stop(playerNum, KEY_LOST)
                 return
             end
@@ -21231,6 +21754,7 @@ local function onPlayerUpdate(player, viaTick)
             local routeWhy = s.pendingRouteWhy
             if routeWhy == nil then routeWhy = targetChanged and "target" or "deviation" end
             s.pendingRouteWhy = nil
+            if exitRoute then diagEvent(s, playerNum, "cut", { phase = "apply", kind = "tow-exit" }) end
             Drive.cornerCutNote(s, playerNum, profile, routeWhy)
             s.pendingDetour = false
             s.routeGen = s.routeGen + 1
@@ -21325,7 +21849,7 @@ local function onPlayerUpdate(player, viaTick)
                 MDADOverlay.clearTrail(playerNum)
             end
             releaseDodge(s)
-            s.blocked = false
+            s.blocked, s.blockFixed = false, false
             s.blockedNotified = false
             endReturn(s)
             s.surfaceMismatch, s.surfaceMismatchRounds = false, 0

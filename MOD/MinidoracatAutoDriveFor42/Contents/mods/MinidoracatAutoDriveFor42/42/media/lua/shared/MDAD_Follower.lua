@@ -2883,6 +2883,23 @@ local function validLine(srcX, srcY, srcN, srcS0, srcS1)
     return srcN
 end
 
+-- 急入段的轉入半段（F3：Raven 第二道門 1114k car-a，寬帶 6.5m 進入段塞 12.25m 側移）：進入段比 rMin 追得上的
+-- smoothstep 還陡（(b−a)² < 6·|offL−startL|·rMin＝線本身曲率 > 1/rMin）時，車只能從切線預視碰到 a 起提早轉
+-- （Drive.kinProof 的證明線同一個起點 a−TANGENT_PREVIEW_M），轉入半段必然領先在 offL 側；同 s 量的 cross-track
+-- 把這段領先當偏差往回拉（實機 ×3 吃掉 0.6–1.06 的左轉、st 一度反打 +0.43），車頭轉不過來、前角掃進線外側的燈柱。
+-- 回 offL 側的號（±1）＝在窗內（呼叫端此時不施往回拉的 cross-track）；窗外、緩入段、無繞行線回 0。
+-- 過反曲點（(a+b)/2）照常修正，車真的甩出線外仍拉得回來。
+function MDADFollower.steepTurnIn(state, sNow, startL, rMin)
+    local a, b, l = state.offA, state.offB, state.offL
+    if l == nil or not (isFinite(sNow) and isFinite(startL) and isFinite(rMin)) or rMin <= 0 then return 0 end
+    local dl = l - startL
+    if sNow < a - TANGENT_PREVIEW_M or sNow >= (a + b) * 0.5
+            or (b - a) * (b - a) >= 6 * math.abs(dl) * rMin then
+        return 0
+    end
+    return dl < 0 and -1 or 1
+end
+
 -- 設定繞行側偏剖面（M4）：a < b <= c < d 為弧長斷點（進入起、保持起、保持終、
 -- 回歸終），l 為峰值側偏（公尺，> 0＝PZ 世界的行進方向右側）。引數不合法回 false 且不動 state——
 -- 呼叫端（driver）必須檢查回傳，忽略等於「以為在繞、其實直直開進障礙」。

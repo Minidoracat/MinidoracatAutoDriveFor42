@@ -315,6 +315,9 @@ local function load()
     local idx = source(INDEX, marker)
     if not idx then return pause("index-source") end
     if marker and idx ~= "current" then return pause("index-not-current") end
+    -- 首搬前私根應該還不存在（STATE 是第一個寫入的檔）。已存在＝殘留片段或空資料夾，引擎讀不到被遮住的舊檔，
+    -- 也分不出是否和舊索引同一份，交給 merge_upload_roots.py 核對。新服（兩根都沒有 index）不受影響。
+    if idx == "legacy" and FS.exists(ROOT, false) ~= false then return pause("private-root-exists") end
     if state and not marker and idx ~= "legacy" then return pause("index-legacy-missing") end
     if idx ~= "missing" and not (readFile(INDEX, replay) and lengthIs(INDEX, indexBytes, true)) then
         return pause("index-invalid")

@@ -145,6 +145,8 @@ local PRI = { stuck = 1, fault = 1, contact = 2, impact = 2, trailer = 2, takeov
 U.PRI = PRI
 local STOP_KIND = {
     UI_MinidoracatAutoDrive_StopStuck = "stuck",
+    -- 終點窗內調頭迴圈交還（1218，Driver Drive.KEY_END_STOP）：同 StopStuck 歸 stuck，伺服器 KINDS 不動
+    UI_MinidoracatAutoDrive_StopEndUnreachable = "stuck",
     UI_MinidoracatAutoDrive_UnsupportedVehicle = "fault",
     UI_MinidoracatAutoDrive_LostRoute = "route",
     UI_MinidoracatAutoDrive_RouteTooFar = "route",

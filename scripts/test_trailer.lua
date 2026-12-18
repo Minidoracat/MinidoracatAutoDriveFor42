@@ -221,7 +221,46 @@ for _, gap in ipairs({53, 60}) do
 end
 
 -- KY-79，實測 152.77° 及兩臂路寬。不可用額外外靠換取原本不可行的彎。
-local rig = { L2 = 7.996, hitchToRear = 10.145, halfW = 1.16 }
+local rig = { L2 = 7.996, hitchToRear = 10.145, halfW = 1.16, trailLen = 12.378 }
+do
+    local route = { pts = { 0, -27, 0, 0, 50, 0 }, segWidth = {14,8}, segSurface = {"paved","paved"} }
+    local before = T.shape(route, rig, 0.95, 5.643)
+    local p = T.exitPlan(T.cornerOf(0,-27,0,0,50,0,14,8), rig, 0.95, 5.643, 17, 0)
+    local function at(pts, x)
+        for i = 1, #pts, 2 do if math.abs(pts[i] - x) < 0.01 then return pts[i+1] end end
+    end
+    local changed = p and T.shape(route, rig, 0.95, 5.643, p)
+    check(changed and at(changed.pts, 22) and at(changed.pts, 22) >= 2.4 and at(changed.pts, 42) == 0,
+        "(exit) 長車靠外到車尾過障礙，之後平順回正")
+    check(changed ~= before and T.shape(route, rig, 0.95, 5.643) == before, "(exit-cache) 不改一般路線")
+    check(not T.exitPlan(T.cornerOf(0,-27,0,0,35,0,14,8), rig, 0.95, 5.643, 17, 0),
+        "(exit-short) 共用臂放不下完整回正段不可改線")
+    check(not T.exitPlan(T.cornerOf(0,-27,0,0,50,0,14,8), rig, 0.95, 5.643, 6, 0),
+        "(exit-past) 過切點不可倒接")
+    local pair = { pts = {-90,-30,0,-30,0,0,50,0}, segWidth = {6,9,8}, segSurface = {"paved","paved","paved"} }
+    local second = T.exitPlan(T.cornerOf(0,-30,0,0,50,0,9,8), rig, 0.95, 5.643, 17, 0)
+    local line, why = T.shape(pair, rig, 0.95, 5.643, second)
+    check(not line and why == "entry-room", "(exit-pair) 前彎還在回正，不得假稱已套用第二彎外拉線")
+    pair.pts = {-90,-37,0,-37,0,0,50,0}
+    second = T.exitPlan(T.cornerOf(0,-37,0,0,50,0,9,8), rig, 0.95, 5.643, 17, 0)
+    line, why = T.shape(pair, rig, 0.95, 5.643, second)
+    check(not line and why == "entry-room", "(exit-approach) 前彎外偏未退到車後，不沿假想直線承諾")
+    pair.pts, pair.segWidth = {0,0,60,0,60,-45,120,-45}, {14,8,14}
+    local first = T.exitPlan(T.cornerOf(0,0,60,0,60,-45,14,8), rig, 0.95, 5.643, 17, 0)
+    line, why = T.shape(pair, rig, 0.95, 5.643, first)
+    check(not line and why == "exit-room", "(exit-next) 後彎回剪已掃過的保持段或回正段時不承諾")
+    local left = T.exitPlan(T.cornerOf(0,-60,0,0,-60,0,14,8), rig, 0.95, 5.643, 17, 0.51)
+    check(left and left.a == 0.51 and left.ox == -1, "(exit-left) 左轉也保留外側停車線")
+    check(not T.exitPlan(T.cornerOf(0,-60,0,0,60,0,14,8), rig, 0.95, 5.643, 34, 0.51),
+        "(exit-ramp) 起點仍在橫移段內不能假設已到位")
+    rig.trailLen = 18
+    check(not T.exitPlan(T.cornerOf(0,-27,0,0,50,0,14,8), rig, 0.95, 5.643, 17, 0),
+        "(exit-long) 外拉段走完車尾還沒過，不能承諾")
+    rig.trailLen = nil
+    check(not T.exitPlan(T.cornerOf(0,-27,0,0,50,0,14,8), rig, 0.95, 5.643, 17, 0),
+        "(exit-unknown) 量不到掛點時保留普通跟線，不可承諾外拉")
+    rig.trailLen = 12.378
+end
 for _, route in ipairs({
     { pts = { 6476.29,14609.36, 6592.01,14608.09, 6493,14558.5 }, segWidth = { 6, 8 } },
     { pts = { 6521.15,14572.60, 6592.01,14608.09, 6420,14609.98 }, segWidth = { 8, 6 } },

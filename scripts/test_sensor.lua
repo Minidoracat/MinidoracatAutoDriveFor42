@@ -1715,11 +1715,29 @@ do
     tile(14, 0, "paint", { solidfloor = true, SlopedSurfaceDirection = true })
     tile(16, 0, "object", { PhysicsMesh = true, SlopedSurfaceDirection = true })
     tile(18, 5, "custom_ramp", ramp)
+    st.rampHalf = 1.1
+    tile(19, 3, "custom_ramp", ramp)
     check(runRound(st) and st.rampNearS == nil, "(ramp-clear) 無車道內實體斜面")
+    st.rampCorridor = 1.1
+    check(runRound(st) and st.rampNearS == nil and st.hardN > 0,
+        "(ramp-shoulder) 鄰道斜面不能拿來側移，但不限制直行速度")
+    tile(21, 1, "custom_ramp", ramp)
+    check(runRound(st) and st.rampNearS == 21, "(ramp-edge) 車身壓到格緣仍減速")
+    resetWorld()
     tile(30, 0, "custom_ramp", ramp)
     tile(40, 0, "custom_ramp", ramp)
     check(runRound(st) and st.rampNearS == 30 and st.hardN == 0 and st.softN == 0,
         "(ramp-first) 只對最近一段坡面減速，不進障礙物點雲")
+    st.rampBarrier = true
+    check(runRound(st) and st.rampNearS == 30 and st.hardN > 0 and st.rampFirstS == 30 and st.rampLastS == 40,
+        "(ramp-barrier) 長掛車不接受跨坡候選")
+    resetWorld()
+    tile(22, 5, "custom_ramp", ramp)
+    check(runRound(st) and st.rampFirstS == 22 and st.rampLastS == 22 and not st.rampNearS,
+        "(ramp-outer) 遠側坡面阻擋長車側繞，不觸發中央帶限速")
+    MDADSensor.reset(st)
+    check(not st.rampFirstS and not st.rampLastS, "(ramp-shift-reset) 換線後不沿用斜台範圍")
+    st.rampBarrier = false
     resetWorld()
     check(runRound(st) and st.rampNearS == nil, "(ramp-pass) 過坡後解除")
     tile(25, 0, "custom_ramp", ramp)

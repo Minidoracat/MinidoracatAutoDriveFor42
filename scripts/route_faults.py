@@ -20,7 +20,7 @@ scan 訊號（每筆證據帶片段路徑；--radius 公尺內聚成一個候選
           natural；raster 是原版 Muldraugh，ModMaps／模組地圖區域會誤報（看 srcS 與伺服器 mods）
   width   （有 raster 時）鋪面段每 WIDTH_STEP_M 量垂直方向 P／G 帶：srcW 比實際寬 ≥WIDTH_SLACK_M 或中線偏 ≥1.5m
           ＝靠右基準算錯（例：段寬把路肩／人行道算進去）；很常見，只有附近有人出事才列進 A
-  inc     出事座標：片段觸發（stuck／unstick／contact／takeover／route／detour）＋摘要 inc＋StopStuck 收尾，
+  inc     出事座標：片段觸發（stuck／unstick／contact／takeover／route／detour）＋摘要 inc＋StopStuck／StopEndUnreachable 收尾，
           以「不同玩家數」加權——同座標跨玩家重複出事
 分數＝3×出事玩家數＋出事趟數(≤10)＋solid(2/4)＋thin 1＋tree 2＋hit 2＋geom 最高分(未收 2–4／已收 1)＋raster 3＋width 2。
 輸出兩段：A＝有路網訊號（solid／thin／tree／hit／geom／raster；width 要有人出事）的候選依分數排序；B＝只有 ≥2 名
@@ -310,8 +310,10 @@ def collect(dirs, A, surf):
                 if kind in TROUBLE and (o.get("drive"), ts) not in seen_inc:
                     seen_inc.add((o.get("drive"), ts))
                     evs.append(Ev(x, y, "inc", TROUBLE[kind], o.get("u"), o.get("drive"), "summary", "摘要 inc %s" % kind, o.get("rev")))
-            if str(o.get("reason", "")).endswith("StopStuck") and o.get("x1"):
-                evs.append(Ev(o["x1"], o["y1"], "inc", 3, o.get("u"), o.get("drive"), "summary", "摘要收尾 StopStuck", o.get("rev")))
+            reason = str(o.get("reason", ""))
+            if reason.endswith(("StopStuck", "StopEndUnreachable")) and o.get("x1"):
+                evs.append(Ev(o["x1"], o["y1"], "inc", 3, o.get("u"), o.get("drive"), "summary",
+                              "摘要收尾 " + reason.rsplit("_", 1)[-1], o.get("rev")))
     return evs, nroutes
 
 

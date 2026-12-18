@@ -364,7 +364,7 @@ end
 -- 轉出後保持 b 一段再 smoothstep 回中線（大貨車司機轉進窄路後先貼外側、掛車進來再回正）。
 -- scratch 陣列重用（冷路徑，但一條路線可能試上百組）。
 local XS, YS = {}, {}
-local function candidate(c, a, b, R, ramp, approach, exitLen)
+local function candidate(c, a, b, R, ramp, approach, exitLen, holdM)
     local s = c.turnSign
     local oxIn, oyIn = c.nIn[1] * (-s) * a, c.nIn[2] * (-s) * a
     local oxOut, oyOut = c.nOut[1] * (-s) * b, c.nOut[2] * (-s) * b
@@ -410,7 +410,7 @@ local function candidate(c, a, b, R, ramp, approach, exitLen)
     end
     local arc1 = n
     -- 轉出：保持 b 直到掛車也進來（hold），再 ramp 回中線；exitLen 截斷
-    local hold = b ~= 0 and T.EXIT_HOLD or 0
+    local hold = b ~= 0 and (holdM or T.EXIT_HOLD) or 0
     local e = step
     while e <= exitLen do
         local off = b
@@ -429,6 +429,30 @@ end
 
 T._candidate = function(...) return candidate(...), XS, YS end
 
+-- 寬帶確認出口被占用時才試：從直列進彎，沿外側多帶一段，讓後軸過障礙才回正。
+-- 回傳的座標共用 candidate 暫存；呼叫端必須先用實際車身掃掠，再把 plan 交給 shape。
+function T.exitPlan(c, tow, thw, front, distIn, a)
+    if not finite(tow.trailLen) then return nil end
+    -- 沿實際停車線切入，外偏不可越過半個車身；往內仍只容許原本的半公尺。
+    if a < -0.5 or a > thw or abs(a) + math.max(thw, tow.halfW) + 0.3 > c.hwIn then return nil end
+    local b = floor((c.hwOut - math.max(thw, tow.halfW) - 0.3) * 2) * 0.5
+    if b <= 0 then return nil end
+    local R = math.ceil((tow.L2 + thw) * 0.5) * 2
+    local hold, ramp = math.max(T.EXIT_HOLD, math.ceil(2 * tow.L2)), T.RAMP_MAX
+    local approach, exitLen = tow.L2 + tow.hitchToRear + ramp + 4, hold + ramp
+    if tow.trailLen + 1 > ramp or R > T.R_MAX or distIn > approach or exitLen >= c.lenOut then return nil end
+    local n, si, so = candidate(c, a, b, R, ramp, approach, exitLen, hold)
+    local room = T.SEG_SHARE * math.min(c.lenIn, c.lenOut)
+    if n < 4 or si >= 0 or so <= 0 or -si > room or so > room
+            or a ~= 0 and distIn + si > approach - ramp
+            or distIn + si < front or so + exitLen > c.lenOut - 1 then return nil end
+    local g = { L2 = tow.L2, rear = tow.hitchToRear, hw = tow.halfW, front = front, thw = thw }
+    local ok, _, _, cut = simulate(c, XS, YS, n, g)
+    if not ok or cut > T.CUT_TOL then return nil end
+    return { nx = c.nx, ny = c.ny, a = a, b = b, R = R, ramp = ramp, hold = hold,
+        distIn = distIn, ox = c.dOut[1], oy = c.dOut[2], sIn = si, sOut = so, approach = approach, exitLen = exitLen }, n, XS, YS
+end
+
 -- 取定彎速半徑後，掛車若還會切出路面，再向外找最多 2 m。只收完整漸入、漸出且沒把風險轉給車頭的走法。
 local function reduceCut(c, g, base, nose, maxA, maxB)
     local ramp = T.RAMP_MAX
@@ -439,7 +463,7 @@ local function reduceCut(c, g, base, nose, maxA, maxB)
         if total > maxA + maxB then break end
         for a = math.min(total, maxA), math.max(0, total - maxB), -0.5 do
             local b = total - a
-            local n, sIn, sOut = candidate(c, a, b, base.R, ramp, base.approach, base.exitLen)
+            local n, sIn, sOut = candidate(c, a, b, base.R, ramp, base.approach, base.exitLen, nil)
             if n > 3 and (a == 0 or base.approach - sIn < room)
                     and (b == 0 or math.max(0, sOut) + T.EXIT_HOLD + ramp <= c.lenOut - 1) then
                 local ok, _, _, cut, front = simulate(c, XS, YS, n, g)
@@ -485,7 +509,7 @@ function T.planCorner(c, g)
                 -- 基準：最小可行半徑（舊制的走法與掛車出路量）
                 local base, baseCut, baseNose = nil, nil, nil
                 for R = T.R_MIN, rTop, 2 do
-                    local n, sIn, sOut = candidate(c, a, b, R, ramp, approach, exitLen)
+                    local n, sIn, sOut = candidate(c, a, b, R, ramp, approach, exitLen, nil)
                     if n > 3 then
                         local ok, _, _, cut, nose = simulate(c, XS, YS, n, g)
                         if ok then
@@ -498,7 +522,7 @@ function T.planCorner(c, g)
                 end
                 if base then
                     for R = rTop, base.R + 2, -2 do
-                        local n, sIn, sOut = candidate(c, a, b, R, ramp, approach, exitLen)
+                        local n, sIn, sOut = candidate(c, a, b, R, ramp, approach, exitLen, nil)
                         if n > 3 and sIn >= -maxT and sOut <= maxT then
                             local ok, _, _, cut, nose = simulate(c, XS, YS, n, g)
                             if ok and cut <= baseCut + T.CUT_TOL then
@@ -553,16 +577,17 @@ end
 -- 同一個原始 route table 快取（Driver 用原始 identity 比對 cutover）。
 local cacheA, cacheB = nil, nil -- 最近兩條（現行＋cutover 新線）；不用弱表
 
-function T.shape(route, tow, tractorHalfW, tractorFront)
+function T.shape(route, tow, tractorHalfW, tractorFront, exit)
     if type(route) ~= "table" or type(tow) ~= "table" then return route end
-    if cacheA and cacheA.route == route and cacheA.tow == tow then return cacheA.shaped end
-    if cacheB and cacheB.route == route and cacheB.tow == tow then return cacheB.shaped end
+    if not exit and cacheA and cacheA.route == route and cacheA.tow == tow then return cacheA.shaped end
+    if not exit and cacheB and cacheB.route == route and cacheB.tow == tow then return cacheB.shaped end
     local pts, sw, ss = route.pts, route.segWidth, route.segSurface
     if type(pts) ~= "table" or type(sw) ~= "table" or type(ss) ~= "table" then return route end
     local np = #pts / 2
     local g = { L2 = tow.L2, rear = tow.hitchToRear, hw = tow.halfW,
         front = tractorFront or 4, thw = tractorHalfW or 1.2 }
     local out, ow, os, oa, blocked, blockedR, arcN = {}, {}, {}, {}, {}, {}, 0
+    local exitEnd, clipped
     -- fold＝true（轉角規劃出來的點）：新點讓上一段反向（>90°；規劃點 0.5m 一點、圓弧 R≥4，正常每點
     -- 只轉幾度）就撤掉上一點再比。相鄰轉角段很短時，前一個轉角的轉出點已畫進本段、本轉角的外靠點又從
     -- 段中起算＝線往回折（0.13.1 正式服 StepVan＋掛車：90° 左轉接 13m 後 28° 彎，改寫線在 (10853,9976)
@@ -574,6 +599,7 @@ function T.shape(route, tow, tractorHalfW, tractorFront)
             local ux, uy = out[k - 1] - out[k - 3], out[k] - out[k - 2]
             local vx, vy = x - out[k - 1], y - out[k]
             if ux * vx + uy * vy > 0 then break end
+            if exitEnd and k <= exitEnd then clipped = true end
             out[k], out[k - 1] = nil, nil
             ow[#ow], os[#os], oa[#oa] = nil, nil, nil
             k = k - 2
@@ -602,6 +628,12 @@ function T.shape(route, tow, tractorHalfW, tractorFront)
             if j == exitNode then c.entryRoom = (c.armIn or c.lenIn) - exitUsed end
         end
         local plan = c and T.planCorner(c, g) or nil
+        if exit and exit.nx == nx and exit.ny == ny and (not exit.index or exit.index == i) then
+            if not plan then return nil, "no-corner" end
+            if c.entryRoom and (exit.distIn > c.entryRoom
+                    or exit.a ~= 0 and exit.approach - exit.sIn > c.entryRoom) then return nil, "entry-room" end
+            plan = exit
+        end
         if plan then
             arcN = arcN + 1
             -- 車頭路線寫進 route：外靠段寬度縮成「以偏移線為中心的虛擬路寬」，
@@ -611,8 +643,8 @@ function T.shape(route, tow, tractorHalfW, tractorFront)
             local exitRoom = c.lenOut - 1 - (plan.sOut > 0 and plan.sOut or 0)
             if exitRoom < 0 then exitRoom = 0 end
             local exitLen = plan.b ~= 0 and math.min(plan.exitLen, exitRoom) or 0
-            exitNode, exitUsed = i, plan.sOut + math.min(exitLen, T.EXIT_HOLD + plan.ramp)
-            local n, _, _, arc0, arc1 = candidate(c, plan.a, plan.b, plan.R, plan.ramp, plan.approach, exitLen)
+            exitNode, exitUsed = i, plan.sOut + math.min(exitLen, (plan.hold or T.EXIT_HOLD) + plan.ramp)
+            local n, _, _, arc0, arc1 = candidate(c, plan.a, plan.b, plan.R, plan.ramp, plan.approach, exitLen, plan.hold)
             -- 只取節點前後各自實際段長內的點，不越過前一個／下一個路線點。不外靠（a＝0）的進入段就是原中心線，
             -- 只留到臂長一半：前一個轉角的圓弧可能畫到這一臂的 SEG_SHARE，進入點從更前面起算＝撤點後弧被截成
             -- 40°+ 的折點（容量外標 fallback 爬行）；退回的小半徑切點在一半外時從切點起留。
@@ -645,6 +677,9 @@ function T.shape(route, tow, tractorHalfW, tractorFront)
                     prevK = k
                 end
             end
+            -- 後彎不能倒刪已掃掠過的外拉段。
+            if clipped then return nil, "exit-room" end
+            if plan == exit then exitEnd = #out end
         else
             -- 最後一個節點的出臂短於到站半徑（MDADFollower.ARRIVE_M）＝車在轉之前就到站，不是要轉的角
             -- （正式服 0.23.0 片段 (13956.5,3757)：路線終點 0.7 m 殘段折 135°，列不可過→終點前 19 m 交還、改道圈蓋住終點全被 end 拒收）
@@ -656,6 +691,7 @@ function T.shape(route, tow, tractorHalfW, tractorFront)
             push(nx, ny, wIn, ss[i - 1])
         end
     end
+    if exit and not exitEnd then return nil, "no-vertex" end
     push(pts[np * 2 - 1], pts[np * 2], sw[np - 1], ss[np - 1])
     -- 最後一段寬度／路面補齊（push 以「前一段」屬性記，最後一點需要 np-1 段）
     while #ow < #out / 2 - 1 do ow[#ow + 1], os[#os + 1], oa[#oa + 1] = sw[np - 1], ss[np - 1], 0 end
@@ -664,7 +700,7 @@ function T.shape(route, tow, tractorHalfW, tractorFront)
     shaped.pts, shaped.segWidth, shaped.segSurface, shaped.segArcR, shaped.towArcN = out, ow, os, oa, arcN
     shaped.towBlocked, shaped.towBlockedR = blocked, blockedR
     shaped.towSource = route
-    cacheB, cacheA = cacheA, { route = route, tow = tow, shaped = shaped }
+    if not exit then cacheB, cacheA = cacheA, { route = route, tow = tow, shaped = shaped } end
     return shaped
 end
 
@@ -964,7 +1000,7 @@ function T.guard(s, vehicle, now, speedKmh)
     if phi and (abs(phi) > T.HITCH_SLOW or (finite(up) and up < T.TILT_SLOW)) then cap = T.CRAWL_KMH end
     -- 剖面實際建構的那條（Driver.profileRouteOf：清過微反折再改寫）；拿原始路線重算會把資料殘點
     -- 當成不可過轉角（2026-09-28 正式服 SemiTruck 在 (5180,11145) 反折點前停下交還）
-    local shaped = s.profileRoute or T.shape(s.route, tow)
+    local shaped = s.profileRoute or T.shape(s.route, tow, nil, nil, nil)
     local vx, vy = vehicle:getX(), vehicle:getY()
     local d, bx, by = T.nearestBlocked(shaped, vx, vy)
     if d then

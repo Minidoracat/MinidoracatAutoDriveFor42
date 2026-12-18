@@ -363,6 +363,18 @@ checkEq(#indexRows("C"), before + 1, "trip lost handback: clip")
 local tripRow = indexRows("C")[before + 1] or ""
 checkEq(field(tripRow, 7), "route", "trip lost files under kind route (same as LostRoute)")
 checkEq(field(tripRow, 8), "3", "trip lost priority 3")
+-- 1218 終點到不了（Driver Drive.KEY_END_STOP：終點窗內的調頭迴圈交還）：同 StopStuck 留 stuck 片段（不新增 kind、伺服器
+-- KINDS 不動）。違規證明：STOP_KIND 拿掉 StopEndUnreachable＝紅。
+nowMs = nowMs + 3600000
+before = #indexRows("C")
+start()
+drive(3000)
+D.stop(0, "UI_MinidoracatAutoDrive_StopEndUnreachable")
+pump(60000)
+checkEq(#indexRows("C"), before + 1, "end unreachable handback: clip")
+local endRow = indexRows("C")[before + 1] or ""
+checkEq(field(endRow, 7), "stuck", "end unreachable files under kind stuck")
+checkEq(field(endRow, 8), "1", "end unreachable priority 1")
 -- 1004b：改道請求（不論成敗）留片段，事前窗看得到判堵與寬帶判定（判斷是否太早改道）；交還前沒問的 skip 不留。
 -- 違規證明：拿掉 Upload 的 detour 觸發＝第一條紅；skip 也觸發＝第二條紅。
 nowMs = nowMs + 3600000
@@ -3172,6 +3184,38 @@ scenario("RC4: migration, restart, conflicting roots, partial writes and rotatio
             S.capOverride = nil
         end
     end
+    fs.close()
+end)()
+
+-- 1215（agy Neon）：私根只剩片段、沒有 index／summary／狀態檔時，舊根首搬會讓私檔遮住舊片段或被新片段蓋掉。
+-- 引擎讀不到被遮住的舊檔（ModStorage.existingFile 私根優先），只能停寫交給 merge_upload_roots.py 核對。
+scenario("1215: first migration stops when the private root already exists")
+;(function()
+    local fs = dofile("scripts/storage_fixture.lua")("C:/Zomboid")
+    local idx, state = ROOT .. "index.txt", ROOT .. "storage-state.txt"
+    local clip1, clip2 = ROOT .. "Synth/clip-01.log", ROOT .. "Synth/clip-02.log"
+    local legacyIdx = "# type\tid\tserverTs\tfolder\tslot\tbytes\tkind\tpri\ttrig\trev\tveh\tx\ty\tuser\tdrive\n"
+        .. "C\tSynth/clip-01.log@1\t1\tSynth\t1\t6\tstuck\t1\t1\told\tCar\t\t\tSynth\t1\nS\t1\n"
+    local function upload(legacy, private, dir)
+        S._reset()
+        fs.old = legacy and { [idx] = legacyIdx, [clip1] = "legacy" } or {}
+        fs.new, fs.emptyDirs = private, { [ROOT .. "Synth"] = dir }
+        sandbox.DiagnosticsUpload, serverUser, nowMs = true, "Synth", 3
+        return S.receive(player0, { k = "clip", id = 1, q = 1, n = 2, len = 6, kind = "stuck", pri = 1, data = "abc" })
+    end
+    for _, case in ipairs({ { clip1, "same name as an indexed legacy clip" }, { clip2, "slot absent from the legacy index" } }) do
+        check(not upload(true, { [case[1]] = "resid" }) and fs.new[case[1]] == "resid" and not fs.new[idx]
+            and not fs.new[state] and fs.old[clip1] == "legacy", "residual private clip stops migration: " .. case[2])
+    end
+    check(not upload(true, {}, true) and next(fs.new) == nil,
+        "legacy first migration with an existing private root waits for the offline check")
+    check(upload(false, {}, true) and fs.new[idx] and fs.new[state] == "ready\n",
+        "new server with an empty private root still starts")
+    check(upload(true, {}) and fs.new[idx]:find("Synth/clip-01.log@1", 1, true) and fs.new[state] == "ready\n",
+        "legacy first migration without a private root still migrates")
+    check(upload(true, { [idx] = legacyIdx, [state] = "ready\n", [clip1] = "legacy" })
+        and fs.new[clip1] == "legacy" and fs.old[clip1] == "legacy" and fs.new[clip2] == "abc",
+        "after offline first migration, preserve both copies of the indexed slot and receive into the next slot")
     fs.close()
 end)()
 

@@ -1068,7 +1068,20 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
                 elseif cost == COST_SOFT then soft = true
                 elseif cost == COST_BUSH then bush = state.wideRound == true and state.bushPassable ~= true -- 見 COST_BUSH
                 elseif cost == COST_RAMP then
-                    if inBand and state.wRampNearS == nil then state.wRampNearS = state.curS end
+                    -- 長掛車過峰會托底；單車也不借用行駛帶以外的斜面繞障。
+                    local nx, ny = state.nx, state.ny
+                    local dl = math.abs((wx + 0.5 - state.cx) * nx + (wy + 0.5 - state.cy) * ny - state.bandBias)
+                    local gap = dl - 0.5 * (math.abs(nx) + math.abs(ny))
+                    if state.rampBarrier or (state.rampCorridor and gap > state.rampCorridor) then box = true end
+                    -- 長車繞行看全帶坡格的首尾；限速仍只看中央帶。
+                    if state.rampBarrier then
+                        state.wRampFirstS = state.wRampFirstS or state.curS
+                        state.wRampLastS = state.curS
+                    end
+                    if inBand and not state.wRampNearS and (not state.rampHalf or state.wideRound
+                            or gap <= state.rampHalf + math.abs((state.rampL or state.bandBias) - state.bandBias)) then
+                        state.wRampNearS = state.curS
+                    end
                 elseif cost == COST_SLOW_TILE and inBand and l > 0 then
                     -- 掃描有取樣順序：同格疊物只算一次，只有相鄰格才算成排。對向遠處的另一格不撤掉眼前提示。
                     if state.wSlowX == nil then
@@ -1430,7 +1443,7 @@ local function beginRound(state, p, sNow, vehicle, now, len, cell)
     state.wSlowX, state.wSlowY = nil, nil
     state.wSoftN = 0
     state.wCorpseNearS, state.wSoftNearS = nil, nil
-    state.wRampNearS = nil
+    state.wRampNearS, state.wRampFirstS, state.wRampLastS = nil, nil, nil
     state.wMovingVeh = false
     state.wVehAheadS = nil
     state.wVehN, state.wVehNearS = 0, nil
@@ -1573,6 +1586,7 @@ local function finishRound(state, now)
     state.slowY = state.slowX and state.wSlowY
     state.corpseNearS, state.softNearS = state.wCorpseNearS, state.wSoftNearS
     state.rampNearS = state.wRampNearS
+    state.rampFirstS, state.rampLastS = state.wRampFirstS, state.wRampLastS
     state.softEndS = state.wSoftEndS
     state.movingVeh = state.wMovingVeh
     state.vehAheadS = state.wVehAheadS
@@ -1828,6 +1842,7 @@ function MDADSensor.reset(state)
     state.wSoftN = 0
     state.wCorpseNearS, state.wSoftNearS, state.wSoftEndS = nil, nil, 0
     state.wRampNearS, state.rampNearS = nil, nil
+    state.wRampFirstS, state.wRampLastS, state.rampFirstS, state.rampLastS = nil, nil, nil, nil
     state.wMovingVeh = false
     state.wVehAheadS = nil
     state.wUnloaded = false

@@ -22,6 +22,7 @@ require "MDAD"
 require "MDAD_Driver"
 require "MDAD_Dynamics"
 require "MDAD_Voice"
+if not MDADStorage then require "MDAD_Storage" end
 require "ISUI/ISPanel"
 require "ISUI/ISButton"
 
@@ -95,6 +96,77 @@ local SPEED_BOX_MD = { [false] = { "MDADHudSpeedBoxX", "MDADHudSpeedBoxY" },
 -- 側掛主題的兩片側翼各自收合，各自存一格（只留左翼常駐是合法組合）。
 local WING_L_MD_KEY = "MDADHudWingL"
 local WING_R_MD_KEY = "MDADHudWingR"
+-- MP 重登後角色 modData 是伺服器那份（GameServer.java:3062，本 MOD 不 transmit），客戶端寫的這七格會丟（OI-495 實機重現）。
+-- MP 另存本機私根檔（每位分割畫面玩家一檔，跨存檔與角色，同 FSD 卡片位置檔）：一場只讀一次、讀回寫進本機這份 modData，
+-- 其餘程式照舊讀 modData；值有變才寫，不傳網路。沒檔或殘缺＝沿用 modData。SP 存檔本來就保存 modData，不碰檔。
+local PREF_KEYS = { COLLAPSED_MD_KEY, WING_L_MD_KEY, WING_R_MD_KEY, SPEED_BOX_MD[false][1], SPEED_BOX_MD[false][2],
+    SPEED_BOX_MD[true][1], SPEED_BOX_MD[true][2] }
+HUD.prefs = {} -- [pn]＝本場生效值（讀檔或最後一次變更；dirty＝沒寫成）；false＝讀過、沒有可用的檔
+function HUD.prefsFile(pn) return "MinidoracatAutoDrive/hud-prefs-" .. tostring(pn) .. ".txt" end
+
+-- 一行七欄：收合、左翼、右翼（0／1），一般明細框 x y、FSD 明細框 x y（數字或 -）。欄數或任一欄不合＝整檔不用。
+local function parsePrefs(line)
+    if type(line) ~= "string" then return nil end
+    local p, n = {}, 0
+    for tok in string.gmatch(line, "%S+") do
+        n = n + 1
+        local key = PREF_KEYS[n]
+        if not key then return nil end
+        if n <= 3 then
+            if tok ~= "0" and tok ~= "1" then return nil end
+            p[key] = tok == "1"
+        elseif tok ~= "-" then
+            local v = tonumber(tok)
+            if not (v and v * 0 == 0) then return nil end
+            p[key] = v
+        end
+    end
+    if n == #PREF_KEYS then return p end
+end
+
+-- 寫 modData 前呼叫：本場第一次先讀檔，之後把本場生效值蓋回這份 modData（死亡換角色也接得上）。
+local function prefsLoad(pn, md)
+    if not (md and isClient()) then return end
+    local p = HUD.prefs[pn]
+    if p == nil then
+        p = false
+        local ok, r = pcall(MDADStorage.reader, HUD.prefsFile(pn))
+        if ok and r then
+            local read, line = pcall(function() return MDADStorage.line(r:readLine()) end)
+            pcall(function() r:close() end)
+            p = read and parsePrefs(line) or false
+        end
+        HUD.prefs[pn] = p
+    end
+    if p then
+        for i = 1, #PREF_KEYS do md[PREF_KEYS[i]] = p[PREF_KEYS[i]] end
+    end
+end
+
+-- 寫完 modData 後呼叫：七格整行重寫。寫失敗仍記成本場生效值（modData 也還在），下次變更或同值再設時重試。
+local function prefsSave(pn, md)
+    if not (md and isClient()) then return end
+    local old = HUD.prefs[pn]
+    local p, parts, same = {}, {}, old and not old.dirty
+    for i = 1, #PREF_KEYS do
+        local key, v = PREF_KEYS[i], md[PREF_KEYS[i]]
+        if i <= 3 then
+            v = v == true
+            parts[i] = v and "1" or "0"
+        else
+            if not (type(v) == "number" and v * 0 == 0) then v = nil end
+            parts[i] = v and string.format("%.2f", v) or "-"
+        end
+        p[key] = v
+        if same and old[key] ~= v then same = false end
+    end
+    if same then return end
+    local ok, w = pcall(MDADStorage.writer, HUD.prefsFile(pn), false)
+    local wrote = ok and w and pcall(function() w:write(table.concat(parts, " ")) end)
+    if ok and w then wrote = pcall(function() w:close() end) and wrote end
+    p.dirty = not wrote or nil
+    HUD.prefs[pn] = p
+end
 local SCALES = { 0.75, 1.0, 1.25 }
 local GEAR_SHORT = { "30", "50", "70", "MAX" }
 HUD.GEAR_MPH = { "19", "31", "43", "MAX" } -- 英制顯示：30／50／70 km/h 換算後取整（test_hud 鎖）
@@ -166,6 +238,8 @@ local TRIP_REASON_KEYS = {
 -- 主 chunk local 已貼上限：掛 HUD。
 HUD.STOP_KEYS = {
     UI_MinidoracatAutoDrive_StopStuck = "UI_MinidoracatAutoDrive_HUDStatusStop_stuck",
+    -- 終點窗內調頭迴圈交還（1218，Driver Drive.KEY_END_STOP）：終點就在旁邊但開不進去
+    UI_MinidoracatAutoDrive_StopEndUnreachable = "UI_MinidoracatAutoDrive_HUDStatusStop_end",
     UI_MinidoracatAutoDrive_PlayerBlockStop = "UI_MinidoracatAutoDrive_HUDStatusStop_player",
     UI_MinidoracatAutoDrive_AnimalBlockStop = "UI_MinidoracatAutoDrive_HUDStatusStop_animal",
     UI_MinidoracatAutoDrive_AreaLoadStop = "UI_MinidoracatAutoDrive_HUDStatusStop_area",
@@ -239,6 +313,7 @@ local STATUS_WIDTH_KEYS = {
     "UI_MinidoracatAutoDrive_HUDStatusTripSkipped",
     "UI_MinidoracatAutoDrive_HUDStatusTripUnavailable",
     "UI_MinidoracatAutoDrive_HUDStatusStop_stuck",
+    "UI_MinidoracatAutoDrive_HUDStatusStop_end",
     "UI_MinidoracatAutoDrive_HUDStatusStop_player",
     "UI_MinidoracatAutoDrive_HUDStatusStop_animal",
     "UI_MinidoracatAutoDrive_HUDStatusStop_area",
@@ -1133,7 +1208,7 @@ local SLOW_CATEGORY = {
     band = "road", obb = "road", sweep = "road", corridor = "road", stale = "road",
     sensor = "road", warm = "road", state = "road", progress = "road", ramp = "road",
     dodge = "dodge", ["dodge-defer"] = "dodge", ["dodge-next"] = "dodge", ["dodge-entry"] = "dodge",
-    blocked = "dodge", launch = "dodge", contact = "dodge", soft = "dodge",
+    blocked = "dodge", launch = "dodge", contact = "dodge", soft = "dodge", ["uturn-hold"] = "dodge",
     ["start-near"] = "dodge", lag = "dodge", ["proof-tight"] = "dodge", cut = "dodge", ["blocked-approach"] = "dodge",
     arrive = "plan", ["summon-approach"] = "plan",
     curve = "curve",
@@ -1456,6 +1531,7 @@ end
 function MDADHUDPanel:loadCollapsed(playerObj)
     if self._collapseLoaded then return end
     local md = playerObj and playerObj:getModData()
+    prefsLoad(self.playerNum, md)
     self._collapsed = md and md[COLLAPSED_MD_KEY] == true or false
     self._wingL = md and md[WING_L_MD_KEY] == true or false
     self._wingR = md and md[WING_R_MD_KEY] == true or false
@@ -1470,7 +1546,9 @@ function MDADHUDPanel:setWing(side, value)
     self._collapseLoaded = true
     local playerObj = getSpecificPlayer(self.playerNum)
     local md = playerObj and playerObj:getModData()
+    prefsLoad(self.playerNum, md)
     if md then md[side == "left" and WING_L_MD_KEY or WING_R_MD_KEY] = folded end
+    prefsSave(self.playerNum, md)
     self:applyLayout()
     self._forceRefresh = true
 end
@@ -1480,7 +1558,9 @@ function MDADHUDPanel:setCollapsed(value)
     self._collapseLoaded = true
     local playerObj = getSpecificPlayer(self.playerNum)
     local md = playerObj and playerObj:getModData()
+    prefsLoad(self.playerNum, md)
     if md then md[COLLAPSED_MD_KEY] = self._collapsed end
+    prefsSave(self.playerNum, md)
     self:applyLayout()
     self._forceRefresh = true
 end
@@ -3881,14 +3961,16 @@ function MDADHUDPanel:onSpeedPin()
     self._forceRefresh = true
 end
 
--- 拖曳放開後記住明細框的螢幕位置（每名角色各自一組，同側翼收合存法）
+-- 拖曳放開後記住明細框的螢幕位置（每名角色各自一組，同側翼收合存法；MP 另存本機檔）
 function MDADHUDPanel:saveSpeedBox(x, y)
     local playerObj = getSpecificPlayer(self.playerNum)
     local md = playerObj and playerObj:getModData()
+    prefsLoad(self.playerNum, md)
     if md then
         local keys = SPEED_BOX_MD[self._fsd == true]
         md[keys[1]], md[keys[2]] = x, y
     end
+    prefsSave(self.playerNum, md)
 end
 
 function MDADHUDPanel:onCollapse()
