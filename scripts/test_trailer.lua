@@ -266,8 +266,15 @@ do
             end
         end
     end
-    check(tail ~= nil and offAt ~= nil and math.abs(math.abs(offAt) - 0.51) < 0.05,
+    -- 沿 +y 入彎、往 +x 轉出：外側是 x＜0
+    check(tail ~= nil and offAt ~= nil and math.abs(offAt + 0.51) < 0.05,
         "(exit-arm-end) 入臂尾端停車的外拉線經過車位（車位偏移 " .. tostring(offAt) .. "）")
+    -- (exit-arm-clip) 車位往後退一步就越過上一路線點（27 m 臂停 26.5 m）：不承諾
+    local edge = T.exitPlan(T.cornerOf(0,-27,0,0,50,0,14,8), rig, 0.95, 5.643, 26.5, 0.51)
+    local edgeLine, edgeWhy = nil, nil
+    if edge then edgeLine, edgeWhy = T.shape(route, rig, 0.95, 5.643, edge) end
+    check(edge ~= nil and edgeLine == nil and edgeWhy == "arm-clip",
+        "(exit-arm-clip) 退不到上一路線點前就不改線（plan " .. tostring(edge ~= nil) .. "、why " .. tostring(edgeWhy) .. "）")
     rig.trailLen = 18
     check(not T.exitPlan(T.cornerOf(0,-27,0,0,50,0,14,8), rig, 0.95, 5.643, 17, 0),
         "(exit-long) 外拉段走完車尾還沒過，不能承諾")

@@ -6811,14 +6811,19 @@ do
     getFileSeparator = function() return "/" end
     local FILE = "MinidoracatAutoDrive/hud-prefs-0.txt"
     local fs = dofile("scripts/storage_fixture.lua")("C:/Users/u/Zomboid")
-    local reads, writes = 0, 0
+    local reads, writes, readback = 0, 0, false
     local rawReader, rawWriter = fs.reader, fs.writer
-    -- reads＝本場快取空時的載入讀檔；寫後讀回確認落盤（HUD.prefsSave）不算
+    -- reads＝載入讀檔；緊接在成功開檔寫入後的那次讀取是 HUD.prefsSave 的落盤確認，不算
     function fs:reader(p)
-        if MDAD.HUD.prefs[tonumber(p:match("hud%-prefs%-(%d+)%.txt$")) or -1] == nil then reads = reads + 1 end
+        if readback then readback = false else reads = reads + 1 end
         return rawReader(self, p)
     end
-    function fs:writer(p, a) writes = writes + 1; return rawWriter(self, p, a) end
+    function fs:writer(p, a)
+        writes = writes + 1
+        local w = rawWriter(self, p, a)
+        readback = w ~= nil
+        return w
+    end
     -- 重登＝新 Lua 場（快取清空）＋伺服器給的 modData＋新面板第一次讀收合狀態
     local function relog(md)
         MDAD.HUD.prefs = {}

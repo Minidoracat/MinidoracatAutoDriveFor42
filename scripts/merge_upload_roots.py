@@ -47,7 +47,8 @@ def is_junction(path):
 
 def strict_ids(root, clip):
     """首搬只能認同一筆上傳：index 的 drive／trig 是數值時，檔頭同欄必須是相同的有限數。
-    取件工具的 UI.local_state 對缺欄或非數字寬鬆（讀圖用），這裡不能沿用。"""
+    取件工具的 UI.local_state 對缺欄、非數字與 0.5 內的差寬鬆（讀圖用），這裡不能沿用。
+    兩邊都是同一個 double 經 Kahlua tostring 寫出（MDAD_Upload jnum、MDAD_UploadServer numCell），真資料必定完全相等。"""
     with open(UI.clip_path(root, clip), "rb") as fh:
         first = fh.readline().decode("utf-8", "replace")
     try:
@@ -62,7 +63,7 @@ def strict_ids(root, clip):
         if not math.isfinite(iv):
             continue
         hv = head.get(k) if isinstance(head, dict) else None
-        if isinstance(hv, bool) or not isinstance(hv, (int, float)) or not math.isfinite(hv) or abs(iv - hv) > 0.5:
+        if isinstance(hv, bool) or not isinstance(hv, (int, float)) or not math.isfinite(hv) or hv != iv:
             return f"首行 {k} 與 index 不符或缺值（不能認定是同一筆上傳）"
     return None
 
@@ -438,6 +439,12 @@ def self_test():
         wrong = {"Synth/clip-01.log": invalid}
         rc, got = case(dict(old_clips, **wrong), wrong)
         assert rc == 2 and set(got) == {"MERGE.txt"} and "clip-01.log" in got["MERGE.txt"], got
+    # index trig 100.5、檔頭 100：取件容差 0.5 放過，首搬要求完全相等（Astra 第 2 輪 1219）
+    frac = idx_old.replace(row("Synth/clip-01.log@100", 1, 100, 1),
+                           row("Synth/clip-01.log@100", 1, 100, 1).replace("\t2\t100\t1209e", "\t2\t100.5\t1209e"))
+    assert frac != idx_old
+    rc, got = case(dict(old_clips, **{"index.txt": frac}), same)
+    assert rc == 2 and set(got) == {"MERGE.txt"} and "clip-01.log" in got["MERGE.txt"], got
     saved_junction = getattr(os.path, "isjunction", None)  # Python 3.10／3.11 沒有 os.path.isjunction（agy Carbon 審查 1219）
     if saved_junction:
         del os.path.isjunction
@@ -527,7 +534,7 @@ def self_test():
         os.makedirs(os.path.join(n, "Synth", "clip-01.log"))
         with contextlib.redirect_stderr(io.StringIO()):
             assert run(o, n, out) == 1 and not os.path.lexists(out), "a directory must not shadow a legacy clip"
-    print("merge_upload_roots self-test: 46 cases OK")
+    print("merge_upload_roots self-test: 47 cases OK")
     return 0
 
 

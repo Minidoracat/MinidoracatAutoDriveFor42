@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1219a"
+Drive.REV = "1219b"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -12132,10 +12132,11 @@ end
 -- 最末點的世界最小距離仍 > ARRIVE_M（到站判定同一個半徑）＝開到終點邊還進不了到站圈。單純衝過頭會進到站圈先到站；折返
 -- （世界近、沿線遠）不在終點窗。偏移線的幾何推算只當事件佐證（l／detail），不參與判定。召喚、車道照舊 StopStuck。
 -- Drive.endLoopNote：調頭進場（迴圈計數之後）；Drive.endLoopTrack：迴圈仍是純終點窗時每幀量距離。
+-- 終點座標取 p.pts（begin 就備妥）：讓位／倒車中換線的新剖面還沒建表，p.x／p.y 是空表（1219b）。
 function Drive.endLoopNote(s, vx, vy)
     local p = s.profile
     local inWin = p.length - s.lastSNow <= MDADFollower.ARRIVE_M
-    local dx, dy = vx - p.x[p.n], vy - p.y[p.n]
+    local dx, dy = vx - p.pts[p.n * 2 - 1], vy - p.pts[p.n * 2]
     if s.uturnLoopN == 1 then
         s.uturnLoopEnd, s.uturnLoopD2 = inWin, dx * dx + dy * dy
     else
@@ -12146,7 +12147,7 @@ end
 
 function Drive.endLoopTrack(s, vx, vy)
     local p = s.profile
-    local dx, dy = vx - p.x[p.n], vy - p.y[p.n]
+    local dx, dy = vx - p.pts[p.n * 2 - 1], vy - p.pts[p.n * 2]
     local d2 = dx * dx + dy * dy
     if d2 < s.uturnLoopD2 then s.uturnLoopD2 = d2 end
 end
@@ -21988,6 +21989,9 @@ local function onPlayerUpdate(player, viaTick)
         return
     end
 
+    -- 終點窗調頭迴圈的實測最小距離（Drive.endLoopKey）：建表、倒車、settle、讓位幀也量，不只跟線幀
+    if s.uturnLoopEnd then Drive.endLoopTrack(s, vehicle:getX(), vehicle:getY()) end
+
     -- 限速剖面分幀建構：ready 之前不控速、不跑跟線；樹叢阻力照樣抵消（見下方 stepBuild）。
     if s.mode == "build" then
         if s.commandControlState ~= "HOLD" then
@@ -22068,8 +22072,6 @@ local function onPlayerUpdate(player, viaTick)
         end
     end
 
-    -- 終點窗調頭迴圈的實測最小距離（Drive.endLoopKey）：倒車、settle、讓位幀也量，不只跟線幀
-    if s.uturnLoopEnd then Drive.endLoopTrack(s, vehicle:getX(), vehicle:getY()) end
     s.manualKey = not s.summon and manualInput(vehicle) -- 召喚：走路與開車共用按鍵綁定，召喚者走路不是接手
     if s.manualKey then
         Drive.handleManual(s, vehicle, playerNum, player, now)

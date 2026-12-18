@@ -40258,15 +40258,22 @@ function drive.scenarioEndArrive()
     checkTrue(not Dr.isActive(0) and lastBad() == "UI_MinidoracatAutoDrive_StopStuck" and evOf("uturn", "unreach") == nil,
         "(rc-end-near) 迴圈中實際到過到站半徑內：照舊 StopStuck（交還 " .. tostring(lastBad()) .. "）")
     -- (rc-end-yield) 迴圈中只有非跟線幀（這裡用讓位等放手的那幀）到過到站半徑內：也算到過，照舊 StopStuck。
-    --   違規證明：距離只在 stepFollow 量＝這幀漏量、交還成終點到不了紅
+    --   這幀的剖面照讓位中換線的樣子還沒建表（x／y 空表，只有 pts）：量距離不得對 nil 運算、讓位照常處理（1219b 複審）。
+    --   違規證明：距離只在 stepFollow 量＝這幀漏量、交還成終點到不了紅；終點座標讀 p.x＝這幀丟錯、cleanSinceMs 沒記紅
     checkTrue(reCommit(), "(rc-end-yield) 重新承諾")
+    local yieldOk = false
     loopAt(endSpots, nil, function()
         local p = st.profile
+        local px, py = p.x, p.y
         st.mode, st.cleanSinceMs = "yield", 0
-        dveh._x, dveh._y = p.x[p.n] + 2, p.y[p.n]
-        driveTick(dp, dveh)
+        dveh._x, dveh._y = px[p.n] + 2, py[p.n]
+        p.x, p.y = {}, {}
+        local ok = pcall(driveTick, dp, dveh)
+        p.x, p.y = px, py
+        yieldOk = ok and st.cleanSinceMs ~= 0
         st.mode, st.cleanSinceMs = "follow", 0
     end)
+    checkTrue(yieldOk, "(rc-end-yield) 未建表剖面的讓位幀照常記放手時戳（沒有丟錯）")
     checkTrue(not Dr.isActive(0) and lastBad() == "UI_MinidoracatAutoDrive_StopStuck" and evOf("uturn", "unreach") == nil,
         "(rc-end-yield) 讓位幀到過到站半徑內：照舊 StopStuck（交還 " .. tostring(lastBad()) .. "）")
 
