@@ -42,7 +42,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD автопилота",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Отображается над штатной приборной панелью машины. Изменения темы и компоновки применяются сразу.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Без прицепа можно въехать на короткий прямой подъезд, если MiniMap разрешает.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "С прицепом тормозит перед мелкими животными и оставляет больше места в поворотах.",
     "UI_MinidoracatAutoDrive_Section": "Автопилот",
     "UI_MinidoracatAutoDrive_SectionDrive": "Автопилот: вождение",
     "UI_MinidoracatAutoDrive_SectionVoice": "Автопилот: голос и паузы",

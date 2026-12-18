@@ -123,7 +123,7 @@ Plus a screwdriver.
 [h3]Stop reason[/h3]
 [list]
 [*] [b]When it shows[/b]: when autodrive is forced to stop and hand back control, the HUD status keeps showing why (e.g. "Stopped: stuck", "Stopped: animal", "Stopped: device") until the next start.
-[*] [b]Causes[/b]: stuck, blocked by another player or an animal for too long, area not loading, route lost, too far off the road, trailer can't make a turn or went out of sync, engine off, GPS, Map Watch Positioning Module or Autopilot failure.
+[*] [b]Causes[/b]: stuck, blocked by another player or an animal for too long, area not loading, route lost, too far off the road, destination right nearby but unreachable (e.g. fenced off; shown as "Stopped: end blocked"), trailer can't make a turn or went out of sync, engine off, GPS, Map Watch Positioning Module or Autopilot failure.
 [*] [b]Details[/b]: hover the status or the start button for the full reason and how many minutes ago.
 [*] [b]Not shown for[/b]: your own stop, manual takeover, leaving the vehicle or arrival.
 [*] [b]Other vehicles[/b]: hidden in another vehicle, shown again back in the original one.
@@ -287,6 +287,7 @@ Sandbox option "Animal slowdown": Off / Large animals / All animals, default Lar
 [*] [b]Road truly blocked[/b]: stops and waits.
 [*] [b]Long wait[/b]: creeps past at walking speed (no vehicle damage, but the animal can still be hurt).
 [*] [b]Animal never moves[/b]: hands back control.
+[*] [b]Towing[/b]: with "Large animals" selected, small animals are protected too.
 [/list]
 Animals selected by neither are ignored.
 === 🧰 Summon: call your car from outside

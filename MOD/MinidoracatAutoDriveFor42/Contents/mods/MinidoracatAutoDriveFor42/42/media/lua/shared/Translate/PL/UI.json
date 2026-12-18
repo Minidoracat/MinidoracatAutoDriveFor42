@@ -42,7 +42,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD autopilota",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Wyświetlany nad oryginalną deską rozdzielczą pojazdu. Zmiany motywu i układu działają od razu.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Bez przyczepy auto wjedzie na krótki, prosty podjazd, jeśli MiniMap na to pozwoli.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Z przyczepą zwalnia przed małymi zwierzętami i zostawia więcej miejsca na zakrętach.",
     "UI_MinidoracatAutoDrive_Section": "Autopilot",
     "UI_MinidoracatAutoDrive_SectionDrive": "Autopilot: jazda",
     "UI_MinidoracatAutoDrive_SectionVoice": "Autopilot: głos i pauzy",

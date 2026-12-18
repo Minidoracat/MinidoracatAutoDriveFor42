@@ -42,7 +42,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "オートドライブ HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "標準の車両ダッシュボード上部に表示します。テーマとレイアウトの変更はすぐに反映されます。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat オートドライブ",
-    "UI_MinidoracatAutoDrive_WhatsNew": "ミニマップが通行可能と判断した短い直線の私道に、牽引なしで徐行して入れます。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "牽引時は小動物にも減速し、カーブや後退でトレーラーに余裕を取ります。",
     "UI_MinidoracatAutoDrive_Section": "オートドライブ",
     "UI_MinidoracatAutoDrive_SectionDrive": "オートドライブ：運転",
     "UI_MinidoracatAutoDrive_SectionVoice": "オートドライブ：音声と一時停止",

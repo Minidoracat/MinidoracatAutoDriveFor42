@@ -42,7 +42,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "自動駕駛 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "顯示於原版車輛儀表上方。主題與佈局變更會立即套用。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat 自動駕駛",
-    "UI_MinidoracatAutoDrive_WhatsNew": "小地圖確認可通行時，未拖掛的車可從路口慢速駛入短直車道。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "拖掛時過彎與倒車更會顧到掛車，也會為小動物減速或停等。",
     "UI_MinidoracatAutoDrive_Section": "自動駕駛",
     "UI_MinidoracatAutoDrive_SectionDrive": "自駕：駕駛",
     "UI_MinidoracatAutoDrive_SectionVoice": "自駕：語音與暫停",

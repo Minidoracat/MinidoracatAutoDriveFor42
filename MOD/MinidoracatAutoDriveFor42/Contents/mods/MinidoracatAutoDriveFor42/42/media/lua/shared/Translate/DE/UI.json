@@ -42,7 +42,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "Autopilot-HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Wird über dem normalen Fahrzeug-Armaturenbrett angezeigt. Änderungen an Design und Layout gelten sofort.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Ohne Anhänger fährt das Auto in kurze, gerade Zufahrten, wenn MiniMap sie freigibt.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Mit Anhänger bremst er auch für Kleintiere und lässt in Kurven mehr Platz.",
     "UI_MinidoracatAutoDrive_Section": "Autopilot",
     "UI_MinidoracatAutoDrive_SectionDrive": "Autopilot: Fahren",
     "UI_MinidoracatAutoDrive_SectionVoice": "Autopilot: Sprache & Pausen",

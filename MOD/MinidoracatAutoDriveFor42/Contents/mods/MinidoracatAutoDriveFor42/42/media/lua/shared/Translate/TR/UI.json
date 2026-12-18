@@ -42,7 +42,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "Otomatik Sürüş HUD'u",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Orijinal araç gösterge panelinin üstünde görünür. Tema ve düzen değişiklikleri hemen uygulanır.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "MiniMap izin verirse römorksuz araçlar kısa ve düz giriş yollarına girebilir.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Römorkla küçük hayvanlar için yavaşlar, virajlarda römorka daha fazla pay bırakır.",
     "UI_MinidoracatAutoDrive_Section": "Otomatik Sürüş",
     "UI_MinidoracatAutoDrive_SectionDrive": "Otomatik Sürüş: Sürüş",
     "UI_MinidoracatAutoDrive_SectionVoice": "Otomatik Sürüş: Ses ve duraklatma",

@@ -1,29 +1,26 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.42.0[/h1]
-[i]2026-12-17[/i]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.43.0[/h1]
+[i]2026-12-19[/i]
 [b]English summary[/b]
 [list]
-[*] Cars without trailers can enter short, straight driveways when MiniMap confirms access. Closed gates and blocked entrances still stop the car. (#9)
-[*] Changing the destination while parking no longer counts the old stop as the new arrival.
-[*] Autodrive leaves more room at low speeds and waits before passing a car that stops briefly, backs up, or swerves.
-[*] Cars slow down before raised ramps, and trailers get more room on tight bends.
+[*] When towing, autodrive slows earlier if the trailer nears obstacles inside a turn, and takes a wider line at right-angle turns when a car is parked at the exit and there is room.
+[*] With animal slowdown on, towing vehicles now also slow down or wait for small animals, lowering the risk of the trailer coming loose.
+[*] If the destination is right nearby but fenced off, autodrive stops and asks you to take over instead of turning around again and again.
+[*] Autodrive avoids slopes beside the road when steering around obstacles; long trailers stop before slopes that could catch the underside.
+[*] In multiplayer, the panel and side wings remember whether they were collapsed after you log back in.
 [/list]
-[h3]從路口到目的地[/h3]
+[h3]🔧 修正[/h3]
 [list]
-[*] 短直車道（#9）：未拖掛的車會先在路口停穩。目的地離道路終點不超過 40 格、小地圖確認可進入，且整段室外鋪面夠寬才會慢速駛入。
-[*] 遇到窄門時，車身與轉向都要有足夠空間才會通過。門關著、路不通或小地圖尚未支援時，會停車並保留目的地。
-[*] 快停妥時更改目的地，不再把上一站當作新站回報抵達。
-[/list]
-[h3]跟車、彎道與路面[/h3]
-[list]
-[*] 低速跟車時多留一點距離。前車短停、倒退或暫時偏到旁邊時，不會急著加速超車。
-[*] 改善髮夾彎出口有樹或路牌時，車還沒進彎就停下來的情況。
-[*] 長車在急彎調頭後，較不會突然轉回原路或急降車速。
-[*] 拖掛過彎時，路寬與前後直路足夠就多留內側空間給掛車。
-[*] 遇到突起的斜坡會提早減速，等車尾下坡後再加速。
-[*] 靠右時遇到會拖慢車速的一小塊地面，有空間就往路中收一點；右轉也會多留內側空間。
-[*] 改善自訂道路急轉後，車又回頭追上一段路而反覆調頭的情況。
-[/list]
-[h3]多人遊戲[/h3]
-[list]
-[*] 改善多人同時分享診斷片段時，伺服器控管儲存容量的方式。
+[*] 多人重新登入後，自動駕駛面板和左右兩翼會記住上次的收合狀態，速度明細也會回到上次的位置。偏好保存在這台電腦，分割畫面的每個玩家各自記錄。
+[*] 拖掛過彎時，掛車若比預期更靠近內側障礙物，自駕會提早減速。過彎後需要繞車時，會等到出彎才換道，並檢查掛車會不會擦到停放的車輛；如果空間不足，會停車等候或交還駕駛。
+[*] 拖掛在直角彎前遇到出口停車時，若兩側空間足夠，自駕會嘗試沿彎道外側多走一段，等掛車通過再回到路中央。
+[*] 拖掛倒車時也會檢查車頭回正的一側。遇到倒退也無法增加出彎空間的障礙，會停等並依設定嘗試改道，不再反覆倒車。
+[*] 拖掛時若已開啟動物減速，也會為小型動物減速或停等，降低撞擊後脫鉤的風險。未拖掛、關閉動物減速及手動選擇的閃避範圍都不變。
+[*] 長車在髮夾彎前起步時，減少因彎道另一側的障礙物而反覆倒車的情況。車頭還沒轉正時，也會留意路肩的石頭。
+[*] 在障礙物密集處尋找繞路路線時，減少重複計算。
+[*] 轉進狹窄車道時，如果車身放得下，會嘗試走得更靠近車道中心。空間不足、地面不能行駛或未獲准進入時，仍會停在路上。
+[*] 自駕繞障時會避開旁邊的斜坡。長掛車遇到可能卡住車底的坡面時，會在坡前停車或另找路線。較短的掛車過坡時，會等車尾離坡才恢復速度。
+[*] 目的地隔著圍欄等障礙物，反覆嘗試調頭仍進不了到站範圍時，改為提示無法抵達，請駕駛接手。
+[*] 起步調頭時若前後都有車擋住，會先停下等候，避免低速轉向時車尾掃到旁車。
+[*] 急轉閃避時較不容易被拉回靠近彎內的燈柱。
+[*] 多人伺服器搬移診斷資料時，如果舊資料還在、搬移目的地已有檔案，會暫停收件，等管理員確認資料後再恢復。
 [/list]
