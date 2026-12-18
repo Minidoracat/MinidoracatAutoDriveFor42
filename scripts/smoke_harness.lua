@@ -40260,22 +40260,44 @@ function drive.scenarioEndArrive()
     -- (rc-end-yield) 迴圈中只有非跟線幀（這裡用讓位等放手的那幀）到過到站半徑內：也算到過，照舊 StopStuck。
     --   這幀的剖面照讓位中換線的樣子還沒建表（x／y 空表，只有 pts）：量距離不得對 nil 運算、讓位照常處理（1219b 複審）。
     --   違規證明：距離只在 stepFollow 量＝這幀漏量、交還成終點到不了紅；終點座標讀 p.x＝這幀丟錯、cleanSinceMs 沒記紅
+    -- 一幀用「換線後還沒建表」的剖面（ready=false、x／y 等建表輸出是空表、相位從頭）跑在終點旁 2 m，跑完還原。
+    -- pcall 期間丟錯時 driveTick 來不及還原 print，這裡自己還原，錯誤文字交給呼叫端放進斷言。
+    local function unbuiltFrame(mode)
+        local p, pr = st.profile, print
+        local keep = { p.x, p.y, p.v, p.curveV, p.kappa, p.s, p.ready, p.phase, p.cursor }
+        dveh._x, dveh._y = p.x[p.n] + 2, p.y[p.n]
+        p.x, p.y, p.v, p.curveV, p.kappa, p.s, p.ready, p.phase, p.cursor = {}, {}, {}, {}, {}, {}, false, "geometry", 1
+        st.mode, st.cleanSinceMs = mode, 0
+        local ok, err = pcall(driveTick, dp, dveh)
+        print = pr
+        p.x, p.y, p.v, p.curveV, p.kappa = keep[1], keep[2], keep[3], keep[4], keep[5]
+        p.s, p.ready, p.phase, p.cursor = keep[6], keep[7], keep[8], keep[9]
+        return ok, err
+    end
     checkTrue(reCommit(), "(rc-end-yield) 重新承諾")
-    local yieldOk = false
+    local yieldOk, yieldErr = false, nil
     loopAt(endSpots, nil, function()
-        local p = st.profile
-        local px, py = p.x, p.y
-        st.mode, st.cleanSinceMs = "yield", 0
-        dveh._x, dveh._y = px[p.n] + 2, py[p.n]
-        p.x, p.y = {}, {}
-        local ok = pcall(driveTick, dp, dveh)
-        p.x, p.y = px, py
-        yieldOk = ok and st.cleanSinceMs ~= 0
+        local ok, err = unbuiltFrame("yield")
+        yieldOk, yieldErr = ok and st.cleanSinceMs ~= 0, err
         st.mode, st.cleanSinceMs = "follow", 0
     end)
-    checkTrue(yieldOk, "(rc-end-yield) 未建表剖面的讓位幀照常記放手時戳（沒有丟錯）")
+    checkTrue(yieldOk, "(rc-end-yield) 未建表剖面的讓位幀照常記放手時戳（錯誤 " .. tostring(yieldErr) .. "）")
     checkTrue(not Dr.isActive(0) and lastBad() == "UI_MinidoracatAutoDrive_StopStuck" and evOf("uturn", "unreach") == nil,
         "(rc-end-yield) 讓位幀到過到站半徑內：照舊 StopStuck（交還 " .. tostring(lastBad()) .. "）")
+    -- (rc-end-build) 只有建表未完成、早退的那幀到過到站半徑內：也算到過（Astra 第 3 輪）。
+    --   違規證明：採樣放在 build 分支之後＝這幀漏量、交還成終點到不了紅
+    checkTrue(reCommit(), "(rc-end-build) 重新承諾")
+    local buildOk, buildErr, buildMode = false, nil, nil
+    loopAt(endSpots, nil, function()
+        local budget = st.buildBudget
+        st.buildBudget = 1
+        buildOk, buildErr = unbuiltFrame("build")
+        buildMode, st.buildBudget, st.mode = st.mode, budget, "follow"
+    end)
+    checkTrue(buildOk and buildMode == "build", "(rc-end-build) 建表幀早退、沒有丟錯（mode " .. tostring(buildMode)
+        .. "、錯誤 " .. tostring(buildErr) .. "）")
+    checkTrue(not Dr.isActive(0) and lastBad() == "UI_MinidoracatAutoDrive_StopStuck" and evOf("uturn", "unreach") == nil,
+        "(rc-end-build) 建表幀到過到站半徑內：照舊 StopStuck（交還 " .. tostring(lastBad()) .. "）")
 
     Dr.stop(0, nil)
     MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
