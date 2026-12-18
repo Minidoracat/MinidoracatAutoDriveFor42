@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1218ab"
+Drive.REV = "1219a"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -2202,7 +2202,10 @@ function Drive.speedInfo(playerNum, vehicle)
     local vmax = s.vehicle and s.vehicle.getMaxSpeed and s.vehicle:getMaxSpeed() or nil
     local g = GEAR_CAPS[Drive.getGear(playerNum)]
     local gear = g and g > 0 and s.gearCap and s.gearCap > 0 and s.gearCap or nil
-    return vmax, s.maxSpeed, gear, s.desiredTarget, s.lastCapReason, s.curveCap, s.visibilityCap,
+    -- 拖掛／外拉／調頭 hold 在 jerk 之後才壓速（s.lateCap）：HUD 目標取兩者較低，與 capReason 同一來源
+    local target = s.desiredTarget
+    if s.lateCap and not (target and target <= s.lateCap) then target = s.lateCap end
+    return vmax, s.maxSpeed, gear, target, s.lastCapReason, s.curveCap, s.visibilityCap,
         s.lastSensorCap, s.lastSensorReason
 end
 
@@ -9899,23 +9902,23 @@ function Drive.uturnArcCheck(s, playerNum, vehicle, now, speedKmh, fx, fy)
     if cx == nil then return end
     local cell, sen = getCell(), s.sensor
     local hf, hn = vp.halfL + TUNE.UTURN_ARC_PAD, vp.halfW + TUNE.UTURN_ARC_PAD
+    -- 現在姿態不淨空或讀不到（unloaded）＝不判，hold 照舊：讀不到不是淨空，停住時淨空才放行。
+    if MDADSensor.probeSide(sen, vehicle, cell, cx, cy, fx, fy, -fy, fx, hf, hn, nil) ~= "clear" then return end
     local hit, hx, hy, kind = false, nil, nil, nil
-    if MDADSensor.probeSide(sen, vehicle, cell, cx, cy, fx, fy, -fy, fx, hf, hn, nil) == "clear" then
-        local slow = TUNE.UTURN_BLOCKED_KMH / 3.6
-        local reach = (v > slow and v or slow) * TUNE.UTURN_ARC_S
-        for i = 1, 3 do
-            local d = reach * i / 3
-            local th = k * d
-            local c, sn = cos(th), sin(th)
-            local px, py = a * d, b * d -- 車身座標位移（縱、CCW 側）；|θ| 小時取直線極限
-            if math.abs(th) > 1e-3 then px, py = (a * sn - b * (1 - c)) / k, (a * (1 - c) + b * sn) / k end
-            local gx, gy = fx * c - fy * sn, fy * c + fx * sn
-            local st, ex, ey = MDADSensor.probeSide(sen, vehicle, cell,
-                cx + px * fx - py * fy, cy + px * fy + py * fx, gx, gy, -gy, gx, hf, hn, nil)
-            if st ~= "clear" then
-                hit, hx, hy, kind = true, ex, ey, st
-                break
-            end
+    local slow = TUNE.UTURN_BLOCKED_KMH / 3.6
+    local reach = (v > slow and v or slow) * TUNE.UTURN_ARC_S
+    for i = 1, 3 do
+        local d = reach * i / 3
+        local th = k * d
+        local c, sn = cos(th), sin(th)
+        local px, py = a * d, b * d -- 車身座標位移（縱、CCW 側）；|θ| 小時取直線極限
+        if math.abs(th) > 1e-3 then px, py = (a * sn - b * (1 - c)) / k, (a * (1 - c) + b * sn) / k end
+        local gx, gy = fx * c - fy * sn, fy * c + fx * sn
+        local st, ex, ey = MDADSensor.probeSide(sen, vehicle, cell,
+            cx + px * fx - py * fy, cy + px * fy + py * fx, gx, gy, -gy, gx, hf, hn, nil)
+        if st ~= "clear" then
+            hit, hx, hy, kind = true, ex, ey, st
+            break
         end
     end
     if hit ~= s.uturnArcHold then
@@ -16529,7 +16532,7 @@ function Drive.towExitSpeed(s, vx, vy, target)
             or (vx - e.nx) * e.ox + (vy - e.ny) * e.oy >= e.sOut + e.hold + s.tow.trailLen then
         s.towExitGuard = nil
     elseif target > MDADDynamics.MIN_EXEC_KMH then
-        s.lastCapReason = "tow-exit"
+        s.lastCapReason, s.lateCap = "tow-exit", MDADDynamics.MIN_EXEC_KMH
         return MDADDynamics.MIN_EXEC_KMH
     end
     return target
@@ -19023,7 +19026,6 @@ local function stepFollow(s, vehicle, playerNum, now)
         -- 目前沿線弧長：M4 感知與脫困額度重臂共用（sensor 缺席時脫困仍要用，
         -- 所以重臂判定放在 sensor 塊之外）
         s.lastSNow = s.profile.length - (remaining or 0)
-        if s.uturnLoopEnd then Drive.endLoopTrack(s, vx, vy) end -- 終點窗調頭迴圈的實測最小距離（Drive.endLoopKey）
         -- cutover 換了弧長座標系：停等錨點換算成新座標系裡車現在的弧長（1108g 複審：同線換窗的車位不在 0、等過的改道線
         -- 從開查詢那點起算，記 0 會把座標換算當成前進 10 m 以上、清掉停等預算）
         if s.waitAnchorRebase then s.waitAnchorS, s.waitAnchorRebase = s.lastSNow, nil end
@@ -20427,6 +20429,7 @@ local function stepFollow(s, vehicle, playerNum, now)
         local desiredMs = targetSpeed / 3.6
         local actualMs = actualSpeed / 3.6
         s.desiredTarget = targetSpeed -- telemetry des：cap 鏈之後、jerk 之前的目標（與 tgt 差＝jerk／錨定）
+        s.lateCap = nil -- jerk 之後的拖掛／外拉／調頭 hold 壓速（Drive.speedInfo 給 HUD）
         -- 錨定只收命令值，不清減速斜坡（2026-09-07 session-004 t=4-10 定罪：regulator
         -- bang-bang 讓實速每幀在命令值 ±0.3 抖，舊制 `cmdA=0` 每次錨定都把 jerk 積分
         -- 從零重來 → 6 秒只累到 −0.1～−0.4 m/s²、命令以 0.7 m/s² 下滑，coast 剖面
@@ -20557,7 +20560,7 @@ local function stepFollow(s, vehicle, playerNum, now)
                 end
                 if towCap and targetSpeed > towCap then
                     targetSpeed = towCap
-                    s.lastCapReason = "tow"
+                    s.lastCapReason, s.lateCap = "tow", towCap
                 end
                 if s.towExitGuard then targetSpeed = Drive.towExitSpeed(s, vx, vy, targetSpeed) end
             end
@@ -20605,7 +20608,7 @@ local function stepFollow(s, vehicle, playerNum, now)
                     if s.uturnTrap and s.sensor then Drive.uturnArcCheck(s, playerNum, vehicle, now, speedKmh, fx, fy) end
                     if s.uturnTrap and s.uturnArcHold then
                         targetSpeed = 0
-                        s.lastCapReason = "uturn-hold"
+                        s.lastCapReason, s.lateCap = "uturn-hold", 0
                     elseif targetSpeed > TUNE.UTURN_BLOCKED_KMH then
                         targetSpeed = TUNE.UTURN_BLOCKED_KMH
                     end
@@ -22065,6 +22068,8 @@ local function onPlayerUpdate(player, viaTick)
         end
     end
 
+    -- 終點窗調頭迴圈的實測最小距離（Drive.endLoopKey）：倒車、settle、讓位幀也量，不只跟線幀
+    if s.uturnLoopEnd then Drive.endLoopTrack(s, vehicle:getX(), vehicle:getY()) end
     s.manualKey = not s.summon and manualInput(vehicle) -- 召喚：走路與開車共用按鍵綁定，召喚者走路不是接手
     if s.manualKey then
         Drive.handleManual(s, vehicle, playerNum, player, now)

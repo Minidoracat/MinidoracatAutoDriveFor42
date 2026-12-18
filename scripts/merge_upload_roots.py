@@ -15,6 +15,7 @@
 """
 import contextlib
 import io
+import json
 import math
 import os
 import re
@@ -35,6 +36,35 @@ SUM_LINE = re.compile(r'^\{"srv":(\d+),"u":("(?:[^"\\]|\\.)*"),')
 def units(s):
     """伺服器的長度＝Kahlua #＝UTF-16 單位。"""
     return len(s.encode("utf-16-le")) // 2
+
+
+def is_junction(path):
+    """os.path.isjunction／DirEntry.is_junction 是 3.12 才有：舊版在 Windows 看 reparse point，POSIX 沒有 junction。"""
+    if hasattr(os.path, "isjunction"):
+        return os.path.isjunction(path)
+    return bool(getattr(os.lstat(path), "st_file_attributes", 0) & 0x400) if os.path.lexists(path) else False
+
+
+def strict_ids(root, clip):
+    """首搬只能認同一筆上傳：index 的 drive／trig 是數值時，檔頭同欄必須是相同的有限數。
+    取件工具的 UI.local_state 對缺欄或非數字寬鬆（讀圖用），這裡不能沿用。"""
+    with open(UI.clip_path(root, clip), "rb") as fh:
+        first = fh.readline().decode("utf-8", "replace")
+    try:
+        head = json.loads(first)
+    except ValueError:
+        head = None
+    for k in ("drive", "trig"):
+        try:
+            iv = float(clip[k])
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(iv):
+            continue
+        hv = head.get(k) if isinstance(head, dict) else None
+        if isinstance(hv, bool) or not isinstance(hv, (int, float)) or not math.isfinite(hv) or abs(iv - hv) > 0.5:
+            return f"首行 {k} 與 index 不符或缺值（不能認定是同一筆上傳）"
+    return None
 
 
 def read_lines(path):
@@ -189,11 +219,11 @@ def plan(old_root, new_root):
             # 只有舊索引現存片段且兩根位元組相同才算重放；其餘留給人工，工具不刪檔。
             for rel, clip in old_idx[2].items():
                 src = UI.clip_path(old_root, clip)
-                if os.path.islink(src) or os.path.islink(os.path.dirname(src)) or os.path.isjunction(os.path.dirname(src)):
+                if os.path.islink(src) or os.path.islink(os.path.dirname(src)) or is_junction(os.path.dirname(src)):
                     raise ValueError(f"{src}：舊片段必須是獨立檔案")
                 if os.path.isfile(src) and os.stat(src).st_size > CLIP_MAX * 4:
                     raise ValueError(f"{src}：舊片段過大")
-                reason = UI.local_state(old_root, clip)
+                reason = UI.local_state(old_root, clip) or strict_ids(old_root, clip)
                 if reason:
                     conflicts.append(f"舊根 {rel}：{reason}")
             count = 0
@@ -402,10 +432,21 @@ def self_test():
     same = {"Synth/clip-01.log": clip(1)}
     rc, got = case(old_clips, same)
     assert rc == 0 and {n: got.get(n) for n in moved} == moved, got
-    for invalid in (clip(1)[:-2], clip(5), clip(1).replace("100", "101")):
+    # 同長度、trig 非數字或缺欄：取件工具寬鬆放過，首搬不能認作同一筆（Astra 審查 1219）
+    for invalid in (clip(1)[:-2], clip(5), clip(1).replace("100", "101"), clip(1).replace('"trig":100', '"trig":"a"'),
+                    clip(1).replace('"trig":100', '"x":"1234"')):
         wrong = {"Synth/clip-01.log": invalid}
         rc, got = case(dict(old_clips, **wrong), wrong)
         assert rc == 2 and set(got) == {"MERGE.txt"} and "clip-01.log" in got["MERGE.txt"], got
+    saved_junction = getattr(os.path, "isjunction", None)  # Python 3.10／3.11 沒有 os.path.isjunction（agy Carbon 審查 1219）
+    if saved_junction:
+        del os.path.isjunction
+    try:
+        rc, got = case(old_clips, same)
+        assert rc == 0 and {n: got.get(n) for n in moved} == moved, got
+    finally:
+        if saved_junction:
+            os.path.isjunction = saved_junction
     rc, got = case({"index.txt": HEADER + "\nS\t1\n"}, {})
     assert rc == 0 and set(got) == {"MERGE.txt", "index.txt", "storage-state.txt"}, got
     rc, got = case(old, same)
@@ -486,7 +527,7 @@ def self_test():
         os.makedirs(os.path.join(n, "Synth", "clip-01.log"))
         with contextlib.redirect_stderr(io.StringIO()):
             assert run(o, n, out) == 1 and not os.path.lexists(out), "a directory must not shadow a legacy clip"
-    print("merge_upload_roots self-test: 43 cases OK")
+    print("merge_upload_roots self-test: 46 cases OK")
     return 0
 
 
@@ -494,7 +535,7 @@ def _walk(d, nested=False):
     # os.walk 預設忽略無法列舉的子目錄；少驗一檔就不能給 ready。
     with os.scandir(d) as entries:
         for item in entries:
-            if item.is_symlink() or item.is_junction():
+            if item.is_symlink() or is_junction(item.path):
                 raise ValueError(f"{item.path}：請使用沒有連結的備份目錄")
             if item.is_dir():
                 if nested:

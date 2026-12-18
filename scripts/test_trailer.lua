@@ -253,6 +253,21 @@ do
     check(left and left.a == 0.51 and left.ox == -1, "(exit-left) 左轉也保留外側停車線")
     check(not T.exitPlan(T.cornerOf(0,-60,0,0,60,0,14,8), rig, 0.95, 5.643, 34, 0.51),
         "(exit-ramp) 起點仍在橫移段內不能假設已到位")
+    -- (exit-arm-end) 車停在入臂尾端（26 m／27 m、外偏 0.51 m）：改寫線在車位必須仍是預驗的 0.51 m，不得被 0.9 臂長裁點改成斜線
+    local tail = T.exitPlan(T.cornerOf(0,-27,0,0,50,0,14,8), rig, 0.95, 5.643, 26, 0.51)
+    local tailLine = tail and T.shape(route, rig, 0.95, 5.643, tail)
+    local offAt = nil
+    if tailLine then
+        local q = tailLine.pts
+        for i = 1, #q - 3, 2 do
+            if (q[i + 1] - (-26)) * (q[i + 3] - (-26)) <= 0 and q[i + 3] ~= q[i + 1] then
+                offAt = q[i] + (q[i + 2] - q[i]) * (-26 - q[i + 1]) / (q[i + 3] - q[i + 1])
+                break
+            end
+        end
+    end
+    check(tail ~= nil and offAt ~= nil and math.abs(math.abs(offAt) - 0.51) < 0.05,
+        "(exit-arm-end) 入臂尾端停車的外拉線經過車位（車位偏移 " .. tostring(offAt) .. "）")
     rig.trailLen = 18
     check(not T.exitPlan(T.cornerOf(0,-27,0,0,50,0,14,8), rig, 0.95, 5.643, 17, 0),
         "(exit-long) 外拉段走完車尾還沒過，不能承諾")

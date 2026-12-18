@@ -655,6 +655,13 @@ function T.shape(route, tow, tractorHalfW, tractorFront, exit)
                 if back < -c.lenIn * 0.9 then back = -c.lenIn * 0.9 end
                 if c.entryRoom then back = math.max(back, math.min(-c.entryRoom, plan.sIn - 1e-6)) end
             end
+            -- 外拉線從車位起預驗：車停在入臂尾端時不能裁掉車位那段改接斜線；退不到前一路線點之前就不承諾。
+            if plan == exit then
+                local keep = -exit.distIn - T.STEP
+                if c.entryRoom and keep < -c.entryRoom then keep = -c.entryRoom end
+                if keep <= -c.lenIn then return nil, "arm-clip" end
+                if keep < back then back = keep end
+            end
             -- 虛擬路寬下限＝Follower 路寬證明（MDADDynamics.rawBandContains：每側 halfW＋ROAD_EDGE_MARGIN）剛好過、再留
             -- 每側 0.05：改寫線本身已由 simulate 驗過（掛點兩側在路面、車頭與掛車出路 ≤INTRUSION_MAX），證明只需認它。
             -- 舊下限每側只留 0.2＝改寫段證明永遠不過，彎速一律落到 obb 近場帽 18 km/h（正式服 1,290 筆 sw＝2·halfW＋0.4）。

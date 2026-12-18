@@ -3410,7 +3410,8 @@ do
     -- (speed-cat-unmapped) 1212 M3 + 1212b K：Driver 實際會送的理由碼各歸到它真正的類別，不落到 other（安全減速）
     for _, case in ipairs({ { "start-near", "dodge" }, { "ramp", "road" }, { "lag", "dodge" }, { "proof-tight", "dodge" }, { "cut", "dodge" },
             { "blocked-approach", "dodge" }, { "curve", "curve" }, { "summon-zombie", "zombie" },
-            { "dodge-next", "dodge" }, { "dodge-entry", "dodge" }, { "arrive", "plan" }, { "summon-approach", "plan" } }) do
+            { "dodge-next", "dodge" }, { "dodge-entry", "dodge" }, { "arrive", "plan" }, { "summon-approach", "plan" },
+            { "tow-exit", "tow" } }) do
         info[8], info[9] = 25, case[1]
         panel:refresh(t0 + 4520)
         checkEq(panel._pinRows[8][2], "25/" .. texts["UI_MinidoracatAutoDrive_HUDStatusSlow_" .. case[2]],
@@ -6805,11 +6806,18 @@ end
 do
     local savedMd, savedClient, savedFsd = player._md, isClient, panel._fsd
     local savedMd2 = player2._md
+    local savedDoc, savedSep = getMyDocumentFolder, getFileSeparator
+    getMyDocumentFolder = function() return "C:/Users/u/Zomboid" end -- 落盤確認（MDADStorage.exists）要定位私根
+    getFileSeparator = function() return "/" end
     local FILE = "MinidoracatAutoDrive/hud-prefs-0.txt"
     local fs = dofile("scripts/storage_fixture.lua")("C:/Users/u/Zomboid")
     local reads, writes = 0, 0
     local rawReader, rawWriter = fs.reader, fs.writer
-    function fs:reader(p) reads = reads + 1; return rawReader(self, p) end
+    -- reads＝本場快取空時的載入讀檔；寫後讀回確認落盤（HUD.prefsSave）不算
+    function fs:reader(p)
+        if MDAD.HUD.prefs[tonumber(p:match("hud%-prefs%-(%d+)%.txt$")) or -1] == nil then reads = reads + 1 end
+        return rawReader(self, p)
+    end
     function fs:writer(p, a) writes = writes + 1; return rawWriter(self, p, a) end
     -- 重登＝新 Lua 場（快取清空）＋伺服器給的 modData＋新面板第一次讀收合狀態
     local function relog(md)
@@ -6901,6 +6909,14 @@ do
     panel:setCollapsed(true)
     check(fs.new[FILE] == "1 0 0 257.00 143.00 - -", "(prefs-mp) setting the same value retries the unsaved write ("
         .. tostring(fs.new[FILE]) .. ")")
+    -- 靜默短寫（PrintWriter 吞錯，write／close 照常回來）：沒落盤不算寫成，同值再設會重試
+    fs.filter = function(p, text) if p == FILE then return "" end return text end
+    panel:setWing("right", true)
+    fs.filter = nil
+    panel:setWing("right", true)
+    check(fs.new[FILE] == "1 0 1 257.00 143.00 - -", "(prefs-mp) a silently dropped write is retried on the same value ("
+        .. tostring(fs.new[FILE]) .. ")")
+    panel:setWing("right", false)
 
     -- 每位分割畫面玩家一檔
     MDAD.HUD.prefs = {}
@@ -6915,6 +6931,7 @@ do
 
     fs.close()
     isClient, player._md, panel._fsd = savedClient, savedMd, savedFsd
+    getMyDocumentFolder, getFileSeparator = savedDoc, savedSep
     panel._collapseLoaded = false
     panel:loadCollapsed(player)
 end

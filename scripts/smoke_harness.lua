@@ -21127,6 +21127,14 @@ function drive.scenarioUturnTrap()
         and st.blockRetryDone == true and evs.n - n0 <= 2,
         string.format("(trap-still) 停住 3 秒：仍 hold、hold 事件 1 筆、不重打倒車（hold %s 事件 %d 增 %d brd %s）",
             tostring(st.uturnArcHold), cnt["uturn:hold"] or 0, evs.n - n0, tostring(st.blockRetryDone)))
+    -- (trap-unloaded) 停住時現在姿態讀不到（unloaded）≠淨空：hold 照舊、不記 resume。違規證明：現在姿態不 clear 時 hit 留 false＝放行紅
+    local savedProbe = MDADSensor.probeSide
+    MDADSensor.probeSide = function() return "unloaded", nil, nil, "gridSquare" end
+    still(st)
+    MDADSensor.probeSide = savedProbe
+    checkTrue(st.uturnArcHold == true and (cnt["uturn:resume"] or 0) == 0,
+        string.format("(trap-unloaded) 現在姿態讀不到：仍 hold、不放行（hold %s resume %d）",
+            tostring(st.uturnArcHold), cnt["uturn:resume"] or 0))
     -- (trap-resume) 旁車開走：重驗淨空就放行，恢復 3 km/h、記一筆 uturn resume
     drive.clearVehicleGeom(cells)
     drive.cellVehicles = {}
@@ -37746,7 +37754,11 @@ function drive.scenarioCornerCut()
         local used = Dr.takeTowExit(s, 0, s.route, false, false)
         checkTrue(used and hasVertexNear(used, 62.5, -22) and not s.towExit, "(exit-driver) 實際套用已掃過的外拉線")
         s.profileRoute = used
+        s.desiredTarget, s.lateCap = 50, nil -- stepFollow 每幀先寫 jerk 前目標、清後段壓速，再跑外拉低速帽
         local cap = s.towExitGuard and Dr.towExitSpeed(s, 62, -27, 50)
+        local _, _, _, shown, shownWhy = Dr.speedInfo(0)
+        checkTrue(Dr.debugSession(0) == s and shown == MDADDynamics.MIN_EXEC_KMH and shownWhy == "tow-exit",
+            "(exit-hud) HUD 目標與原因同為外拉低速帽（" .. tostring(shown) .. "／" .. tostring(shownWhy) .. "）")
         checkTrue(cap == MDADDynamics.MIN_EXEC_KMH and Dr.towExitSpeed(s, 62, -30, 0) == 0,
             "(exit-speed) 車尾未過不加速，煞停不被低速帽抬高")
         checkTrue(s.towExitGuard and Dr.towExitSpeed(s, 60, -41, 50) == 50 and not s.towExitGuard,
@@ -40245,6 +40257,18 @@ function drive.scenarioEndArrive()
     loopAt(endSpots, nil, function() st.uturnLoopD2 = 3 * 3 end)
     checkTrue(not Dr.isActive(0) and lastBad() == "UI_MinidoracatAutoDrive_StopStuck" and evOf("uturn", "unreach") == nil,
         "(rc-end-near) 迴圈中實際到過到站半徑內：照舊 StopStuck（交還 " .. tostring(lastBad()) .. "）")
+    -- (rc-end-yield) 迴圈中只有非跟線幀（這裡用讓位等放手的那幀）到過到站半徑內：也算到過，照舊 StopStuck。
+    --   違規證明：距離只在 stepFollow 量＝這幀漏量、交還成終點到不了紅
+    checkTrue(reCommit(), "(rc-end-yield) 重新承諾")
+    loopAt(endSpots, nil, function()
+        local p = st.profile
+        st.mode, st.cleanSinceMs = "yield", 0
+        dveh._x, dveh._y = p.x[p.n] + 2, p.y[p.n]
+        driveTick(dp, dveh)
+        st.mode, st.cleanSinceMs = "follow", 0
+    end)
+    checkTrue(not Dr.isActive(0) and lastBad() == "UI_MinidoracatAutoDrive_StopStuck" and evOf("uturn", "unreach") == nil,
+        "(rc-end-yield) 讓位幀到過到站半徑內：照舊 StopStuck（交還 " .. tostring(lastBad()) .. "）")
 
     Dr.stop(0, nil)
     MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
