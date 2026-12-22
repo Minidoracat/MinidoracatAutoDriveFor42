@@ -164,7 +164,7 @@ def check_current(root, s, label, text=None):
         return [f"{label} {name}（S 指的目前檔）不存在：候選會以 summary-missing 停寫，要先找回來源"] if s != 1 else []
     if text == "":
         return [f"{label} {name}（目前檔）是空檔：有 ready 就會以 summary-invalid 停寫，要人工處理。"
-                "舊版換檔中斷留下的不用合併：兩根都沒有狀態檔時，1223b 起伺服器自己退回前一份"]
+                "兩根都有索引、都沒有狀態檔、前一份完整時，1223a 起伺服器會自己退回前一份，不用合併"]
     if units(text) > SUM_FILE_MAX:
         return [f"{label} {name}（目前檔）{units(text)} 單位超過 {SUM_FILE_MAX}：候選會以 summary-invalid 停寫，要人工決定留哪些列"]
     return []
@@ -280,11 +280,14 @@ def plan(old_root, new_root):
         conflicts.extend(f"{name} {c}" for c in bad)
         writes[name] = "".join(line + "\n" for line in lines)
         notes.append(f"{name}：舊根 {len(old)} 列＋私根 {len(new)} 列，重放去重 {dups} 列，合併 {len(lines)} 列")
-    # 舊版漏寫 S 列：私根的下一份比目前檔新，寫了 ready 就會在下次輪替蓋掉它（伺服器同樣以 summary-newer 停寫）。
+    # 舊版漏寫 S 列：私根的下一份有比目前檔新的列，寫了 ready 就會在下次輪替蓋掉它（伺服器同樣以 summary-newer 停寫）。
+    # 目前檔是空檔或不該缺時，由下面 check_current 報。
     nxt = s_cur % SUM_FILES + 1
     newer = read_summary(os.path.join(new_root, f"summary-{nxt}.log"))
-    cur = read_summary(os.path.join(new_root, f"summary-{s_cur}.log")) or read_summary(os.path.join(old_root, f"summary-{s_cur}.log"))
-    if newer and (not cur or newer[0][0] > cur[0][0]):
+    cur = read_summary(os.path.join(new_root, f"summary-{s_cur}.log"))
+    if cur is None or not cur and s_cur == s0:  # 舊根那份會複製或併到前面
+        cur = read_summary(os.path.join(old_root, f"summary-{s_cur}.log"))
+    if newer and (cur and newer[-1][0] >= cur[0][0] or cur is None and s_cur == 1):
         conflicts.append(f"私根 summary-{nxt}.log 比索引指的目前檔 summary-{s_cur}.log 新：索引少一列 S，要人工核對")
     # 寫 ready 之前照候選 load() 的判法看目前檔，否則開服仍會停寫。
     conflicts.extend(check_current(new_root, s_cur, "合併後", writes.get(f"summary-{s_cur}.log")))
@@ -334,11 +337,11 @@ def run(old_root, new_root, out):
         copies = [n for n in writes if n != "storage-state.txt"]
         if copies or "storage-state.txt" in writes:
             steps = ["兩根整包備份並記 sha256。"]
-            if "storage-state.txt" in writes:
+            if copies and "storage-state.txt" in writes:
                 steps.append("先在私根 Uploads/ 建 storage-state.txt，內容寫 pending：沒有這個檔時伺服器會自動接手，複製到一半也會被當成完整。")
             steps += [f"複製 {n} 到私根 Uploads/（覆蓋），核對 sha256 和輸出的那份相同。" for n in copies]
             if "storage-state.txt" in writes:
-                steps.append("最後複製 storage-state.txt 蓋掉 pending 那份（上面都核對過才能解除停寫）。")
+                steps.append("最後複製 storage-state.txt 到私根 Uploads/" + ("，蓋掉 pending 那份（上面都核對過才能解除停寫）。" if copies else "。"))
             report += ["", "## 複製步驟（停服中）"] + [f"{i}. {s}" for i, s in enumerate(steps, 1)]
             k = len(steps) + 1
         else:
@@ -403,8 +406,17 @@ def self_test():
     order = [got["MERGE.txt"].index(t) for t in ("寫 pending", "複製 summary-2.log", "最後複製 storage-state.txt")]
     assert order == sorted(order), got["MERGE.txt"]  # 沒有 pending 擋著，複製到一半開服會自動接手
 
-    rc, got = case(old, dict(new, **{"summary-3.log": s(900, 9) + "\n"}))  # 索引漏了 S 3：寫 ready 會讓輪替蓋掉較新的一份
-    assert rc == 2 and set(got) == {"MERGE.txt"} and "索引少一列 S" in got["MERGE.txt"], got
+    # 索引漏了 S 3：寫 ready 會讓輪替蓋掉較新的一份；連清空都失敗時新列接在上一輪後面；目前檔可能只在舊根
+    for tail, base in ((s(900, 9), new), (s(20, 8) + "\n" + s(900, 9), new), (s(900, 9), {"index.txt": idx_new})):
+        rc, got = case(old, dict(base, **{"summary-3.log": tail + "\n"}))
+        assert rc == 2 and set(got) == {"MERGE.txt"} and "索引少一列 S" in got["MERGE.txt"], got
+    rc, got = case(old, dict(new, **{"summary-3.log": s(20, 8) + "\n"}))  # 上一輪留下的下一份：照常合併
+    assert rc == 0 and got["storage-state.txt"] == "ready\n", got
+    rc, got = case(old, dict(new, **{"summary-2.log": "", "summary-3.log": s(900, 9) + "\n"}))
+    assert rc == 2 and "索引少一列 S" in got["MERGE.txt"], got
+    rc, got = case(dict(old, **{"index.txt": idx_old.replace("S\t2", "S\t1")}),  # 換檔斷在空檔：只報空檔
+                   dict(new, **{"summary-1.log": s(300, 3) + "\n", "summary-2.log": "", "summary-3.log": s(20, 8) + "\n"}))
+    assert rc == 2 and "空檔" in got["MERGE.txt"] and "索引少一列 S" not in got["MERGE.txt"], got
 
     same_ms = dict(old, **{"summary-2.log": s(100, 1) + "\n" + s(100, 2) + "\n"})  # 同一毫秒兩則摘要：同根內不算衝突
     rc, got = case(same_ms, new)
@@ -551,7 +563,7 @@ def self_test():
         os.makedirs(os.path.join(n, "Synth", "clip-01.log"))
         with contextlib.redirect_stderr(io.StringIO()):
             assert run(o, n, out) == 1 and not os.path.lexists(out), "a directory must not shadow a legacy clip"
-    print("merge_upload_roots self-test: 48 cases OK")
+    print("merge_upload_roots self-test: 53 cases OK")
     return 0
 
 

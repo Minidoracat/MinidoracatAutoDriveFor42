@@ -151,11 +151,24 @@ local function summaryPath(i)
     return ROOT .. "/summary-" .. i .. ".log"
 end
 
--- 這份摘要第一列的伺服器時間；沒檔、空檔或讀不到＝0。
-local function startedAt(i)
-    return tonumber(readFile(summaryPath(i), function(r)
-        return string.match(FS.line(r:readLine()) or "", '^%{"srv":(%d+),')
-    end) or 0) or 0
+-- 逐列核對一份摘要，回傳長度、第一列和最後一列的伺服器時間；空檔長度是 0。讀不到、格式不對或過長回 false。
+local function scan(i, keep)
+    local size, first, last = 0, nil, nil
+    local ok = readFile(summaryPath(i), function(r)
+        while true do
+            local line = FS.line(r:readLine())
+            if not line then return r:read() == -1 end
+            size = size + #line + 1
+            local srv = string.match(line, '^%{"srv":(%d+),"u":"')
+            if not srv or size > SUM_FILE_MAX or not string.find(line, '","t":"sum"', 1, true)
+                    or string.sub(line, -1) ~= "}" then return false end
+            last = tonumber(srv)
+            first = first or last
+            if keep then keep[#keep + 1] = line end
+        end
+    end)
+    if not ok or not lengthIs(summaryPath(i), size, size > 0) then return false end
+    return size, first, last
 end
 
 -- ModStorage.validName 逐段檢查，資料夾也受副檔名限制。
@@ -333,7 +346,7 @@ local function load()
     if idx ~= "missing" and not (readFile(INDEX, replay) and lengthIs(INDEX, indexBytes, true)) then
         return pause("index-invalid")
     end
-    -- 其餘 7 份只認在哪一根、不核對內容：索引說它們是上一輪的，下一次輪替就會覆寫私根那份。
+    -- 其餘 7 份只認在哪一根；索引說它們是上一輪的，輪到時會覆寫私根那份。
     local roots = {}
     for i = 1, SUM_FILES do
         local root = source(summaryPath(i), marker or adopt)
@@ -342,12 +355,8 @@ local function load()
         roots[i] = root
     end
     local src = roots[sumIdx]
-    -- 0.41.0 換摘要檔是先寫空檔、追加 S 列、再追加摘要，三步都不核對（只有兩根都沒狀態檔才可能是它留下的）。
-    -- S 列沒寫進去時，私根的下一份比目前這份新，照索引接手會在下次輪替蓋掉它：停收留給人工。
     local nxt = sumIdx % SUM_FILES + 1
-    if state == false and roots[nxt] == "current" and startedAt(nxt) > startedAt(sumIdx) then
-        return pause("summary-newer")
-    end
+    -- 0.41.0 換摘要檔是先寫空檔、追加 S 列、再追加摘要，三步都不核對（只有兩根都沒狀態檔才可能是它留下的）。
     -- 斷在空檔就退回前一份，下一列放不下時照新順序再換。前一份必須在，不能當成新服的第 1 份。
     local back = state == false and src ~= "missing" and lengthIs(summaryPath(sumIdx), 0, false)
     if back then
@@ -358,20 +367,19 @@ local function load()
     if (back or sumIdx ~= 1) and src == "missing" then return pause("summary-missing") end
     local path = summaryPath(sumIdx)
     local history = src == "legacy" and {} or nil
+    local size, first = 0, 0
     if src ~= "missing" then
-        local valid = readFile(path, function(r)
-            while true do
-                local line = FS.line(r:readLine())
-                if not line then break end
-                sumBytes = sumBytes + #line + 1
-                if sumBytes > SUM_FILE_MAX or not string.match(line, '^%{"srv":%d+,"u":"')
-                        or not string.find(line, '","t":"sum"', 1, true) or string.sub(line, -1) ~= "}" then return false end
-                if history then history[#history + 1] = line end
-            end
-            return sumBytes > 0 and r:read() == -1
-        end)
-        if not valid or not lengthIs(path, sumBytes, true) then return pause("summary-invalid") end
+        size, first = scan(sumIdx, history)
+        if not size or size == 0 then return pause("summary-invalid") end
     end
+    -- S 列沒寫進去時，新摘要會落在私根的下一份（連清空都失敗就接在上一輪後面），照索引接手會在下次輪替蓋掉它。
+    -- 上一輪留下的必定整份早於目前這份；不是或讀不懂就停收，留給人工。
+    if state == false and roots[nxt] == "current" then
+        local nextSize, _, last = scan(nxt, nil)
+        if not nextSize then return pause("summary-next") end
+        if nextSize > 0 and last >= first then return pause("summary-newer") end
+    end
+    sumBytes = size
     local rewrite = idx ~= "current" or rows > live + 2 or back
     if rewrite or history or not marker then
         if not transition("pending") then return false end

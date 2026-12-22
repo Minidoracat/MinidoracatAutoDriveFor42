@@ -3261,9 +3261,13 @@ scenario("1223: resume after 0.41.0 wrote into the new root")
         check(same(old, fs.old), label .. ": legacy files are untouched")
         return said
     end
-    local function paused(label)
-        local old, new = copy(fs.old), copy(fs.new)
-        check(not send(901) and same(old, fs.old) and same(new, fs.new), label .. ": still paused, nothing written")
+    local function paused(label, reason)
+        local old, new, said, rawPrint = copy(fs.old), copy(fs.new), nil, print
+        print = function(line) said = said or tostring(line):match("upload storage paused: (.*)") end
+        local got = send(901)
+        print = rawPrint
+        check(not got and same(old, fs.old) and same(new, fs.new), label .. ": still paused, nothing written")
+        checkEq(said, reason, label .. ": names the failure")
     end
     local function gap() -- 舊根 1 段＋摘要；空窗期再收 1 段＋1 筆摘要
         return { [idx] = head .. c(1) .. "S\t1\n", [clip1] = "legacy", [sum(1)] = row(1) .. row(2), [sum(2)] = row(3) },
@@ -3293,33 +3297,56 @@ scenario("1223: resume after 0.41.0 wrote into the new root")
     checkEq(resumes("fresh server"), 0, "nothing to announce on a fresh server")
 
     for label, change in pairs({
-        ["truncated new index"] = function(o, n) n[idx] = n[idx]:sub(1, -2) end,
-        ["new index without a summary row"] = function(o, n) n[idx] = head .. c(1) end,
-        ["damaged new summary"] = function(o, n) n[sum(1)] = row(4):sub(1, -2) end,
-        ["legacy already has a state file"] = function(o) o[state] = "ready\n" end,
-        ["new index missing"] = function(o, n) n[idx] = nil end,
-        ["empty first summary with nothing before it"] = function(o, n) n[sum(1)] = "" end,
+        ["truncated new index"] = function(o, n) n[idx] = n[idx]:sub(1, -2) return "index-invalid" end,
+        ["new index without a summary row"] = function(o, n) n[idx] = head .. c(1) return "index-invalid" end,
+        ["damaged new summary"] = function(o, n) n[sum(1)], n[sum(2)] = row(4):sub(1, -2), row(2) return "summary-invalid" end,
+        ["legacy already has a state file"] = function(o) o[state] = "ready\n" return "index-source" end,
+        ["new index missing"] = function(o, n) n[idx] = nil return "private-root-exists" end,
+        ["missing current summary"] = function(o, n)
+            n[idx], n[sum(4)] = head .. c(1) .. "S\t3\n", row(2)
+            return "summary-missing"
+        end,
+        ["empty first summary with nothing before it"] = function(o, n) n[sum(1)] = "" return "summary-missing" end,
         ["empty second summary with no first one"] = function(o, n)
             n[idx], n[sum(2)], n[sum(1)], o[sum(1)] = head .. c(1) .. "S\t2\n", "", nil, nil
+            return "summary-missing"
         end,
         ["same before the first migration"] = function(o, n)
             o[idx], o[sum(2)], o[sum(1)] = head .. c(1) .. "S\t2\n", "", nil
             for k in pairs(copy(n)) do n[k] = nil end
+            return "summary-missing"
         end,
         ["empty summary after a finished move"] = function(o, n)
             o[idx], o[sum(2)], o[state] = head .. c(1) .. "S\t2\n", "", "ready\n"
             for k in pairs(copy(n)) do n[k] = nil end
+            return "summary-invalid"
         end,
         ["same in the new root"] = function(o, n)
             n[idx], n[sum(2)], n[state] = head .. c(1) .. "S\t2\n", "", "ready\n"
+            return "summary-invalid"
         end,
-        ["lost switch row, current in both roots"] = function(o, n) n[sum(2)] = row(50) end,
-        ["lost switch row, current only in the legacy root"] = function(o, n) n[sum(1)], n[sum(2)] = nil, row(50) end,
+        ["lost switch row, current in both roots"] = function(o, n) n[sum(2)] = row(50) return "summary-newer" end,
+        ["lost switch row, current only in the legacy root"] = function(o, n)
+            n[sum(1)], n[sum(2)] = nil, row(50)
+            return "summary-newer"
+        end,
+        ["lost switch row, no current summary"] = function(o, n)
+            o[sum(1)], n[sum(1)], n[sum(2)] = nil, nil, row(50)
+            return "summary-newer"
+        end,
+        ["lost switch row in the same millisecond"] = function(o, n) n[sum(2)] = row(4) return "summary-newer" end,
+        ["lost switch row and lost clearing"] = function(o, n) n[sum(2)] = row(2) .. row(50) return "summary-newer" end,
+        ["next summary has a damaged start"] = function(o, n) n[sum(2)] = "broken\n" .. row(50) return "summary-next" end,
+        ["next summary cannot be read"] = function(o, n)
+            n[sum(2)], fs.unreadable = row(50), sum(2)
+            return "summary-next"
+        end,
     }) do
         old, new = gap()
-        change(old, new)
+        local reason = change(old, new)
         set(old, new)
-        paused(label)
+        paused(label, reason)
+        fs.unreadable = nil
     end
 
     -- 0.41.0 換摘要檔先寫空檔再追加；斷在中間留下空的目前檔，退回前一份接著收。
@@ -3327,7 +3354,7 @@ scenario("1223: resume after 0.41.0 wrote into the new root")
         local cur, prev = case[1], case[2]
         old, new = gap()
         new[idx], new[sum(1)] = head .. c(1) .. "S\t" .. cur .. "\n", nil
-        new[sum(prev)], new[sum(cur)] = row(5), ""
+        new[sum(prev)], new[sum(cur)], new[sum(cur + 1)] = row(5), "", row(2)
         set(old, new)
         resumes("interrupted rotation in the new root " .. cur)
         check(fs.new[sum(prev)]:sub(1, #row(5)) == row(5) and fs.new[idx]:find("S\t" .. prev .. "\n", 1, true)
@@ -3338,7 +3365,7 @@ scenario("1223: resume after 0.41.0 wrote into the new root")
     checkEq(resumes("interrupted rotation before the first migration"), 0, "plain migration is not announced as resumed")
     check(fs.new[sum(1)] == full and S._stats().sumIdx == 2, "full previous summary is kept and rotation is redone")
 
-    -- 每寫一次就當機一次再重開：只能接著收（內容齊全）或停收留證，不能帶著半份資料變成 ready。
+    -- 第 k 次寫入時當機（沒寫到或只寫一半）再重開：只能接著收而且內容齊全，或停收而且不再動任何檔。
     local writer = fs.writer
     for label, change in pairs({
         ["append only"] = function() end,
@@ -3347,27 +3374,37 @@ scenario("1223: resume after 0.41.0 wrote into the new root")
             n[idx], n[sum(1)], n[sum(2)] = head .. c(1) .. "S\t2\n" .. c(2), nil, ""
         end,
     }) do
-        for k = 0, 9 do
-            old, new = gap()
-            change(old, new)
-            set(old, new)
-            local before, kept, left = copy(old), new[sum(1)] or old[sum(1)], k
-            function fs:writer(path, append)
-                if left <= 0 then error("crash") end
-                left = left - 1
-                return writer(self, path, append)
+        for _, half in ipairs({ false, true }) do
+            local done
+            for k = 0, 9 do
+                old, new = gap()
+                change(old, new)
+                set(old, new)
+                local before, kept, left = copy(old), new[sum(1)] or old[sum(1)], k
+                function fs:writer(path, append)
+                    left = left - 1
+                    if left < -1 or left == -1 and not half then error("crash") end
+                    local w = writer(self, path, append)
+                    if left >= 0 then return w end
+                    return { write = function(_, text) w:write(text:sub(1, #text // 2)) error("crash") end, close = function() end }
+                end
+                done = send(901)
+                fs.writer = writer
+                S._reset()
+                local crashed = copy(fs.new)
+                local again = send(902)
+                local text = fs.new[sum(1)] or ""
+                local whole = text:sub(1, #kept) == kept
+                check(same(before, fs.old) and fs.new[clip2] == "newer1" and (whole or before[sum(1)] == kept)
+                    and (again and whole and fs.new[state] == "ready\n" and S._stats().live == 2 and S._stats().sumIdx == 1
+                            and count(text, '"drive":902}') == 1 and count(text, '"drive":901}') == (done and 1 or 0)
+                        or not again and same(crashed, fs.new)), label .. (half and ": torn" or ": lost") .. " write " .. k)
+                if done then
+                    check(k > 1 and again, label .. ": finishes after " .. k .. " writes")
+                    break
+                end
             end
-            local done = send(901)
-            fs.writer = writer
-            S._reset()
-            local again = send(902)
-            check(same(before, fs.old) and fs.new[clip2] == "newer1"
-                and (again and fs.new[state] == "ready\n" and fs.new[sum(1)]:sub(1, #kept) == kept
-                    or not again and fs.new[state] == "pending\n"), label .. ": crash after write " .. k)
-            if done then
-                check(k > 1 and again, label .. ": finishes after " .. k .. " writes")
-                break
-            end
+            check(done, label .. ": reaches the end")
         end
     end
     fs.close()
