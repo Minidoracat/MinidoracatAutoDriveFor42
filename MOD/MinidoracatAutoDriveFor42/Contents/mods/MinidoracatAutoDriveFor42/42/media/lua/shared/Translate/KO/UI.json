@@ -42,7 +42,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "자율주행 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "기본 차량 계기판 위에 표시됩니다. 테마와 레이아웃 변경은 즉시 적용됩니다.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "견인 중에는 작은 동물에도 감속하고 커브와 후진에서 트레일러에 여유를 둡니다.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "커브 바깥쪽 장애물을 놓치던 문제를 고쳤고, 견인 중 커브 옆 나무나 주차 차량 때문에 덜 멈춥니다.",
     "UI_MinidoracatAutoDrive_Section": "자율주행",
     "UI_MinidoracatAutoDrive_SectionDrive": "자율주행: 주행",
     "UI_MinidoracatAutoDrive_SectionVoice": "자율주행: 음성과 일시정지",

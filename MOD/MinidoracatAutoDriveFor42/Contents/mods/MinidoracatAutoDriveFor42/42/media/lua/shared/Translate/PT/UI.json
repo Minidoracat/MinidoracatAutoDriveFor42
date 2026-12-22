@@ -42,7 +42,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD da direção automática",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Exibido acima do painel de instrumentos original do veículo. Mudanças de tema e layout são aplicadas imediatamente.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Com reboque, reduz por animais pequenos e deixa mais espaço nas curvas.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Já não ignora obstáculos por fora das curvas; com reboque, para menos por árvores à beira.",
     "UI_MinidoracatAutoDrive_Section": "Direção automática",
     "UI_MinidoracatAutoDrive_SectionDrive": "Direção automática: direção",
     "UI_MinidoracatAutoDrive_SectionVoice": "Direção automática: voz e pausas",

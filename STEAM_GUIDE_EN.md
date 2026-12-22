@@ -238,6 +238,7 @@ Plus a screwdriver.
 [i]Turning right at a junction with a container trailer following behind.[/i]
 [list]
 [*] [b]Slower corners[/b]: it slows early when the trailer is about to cut into something on the inside of a turn, and keeps away from bushes.
+[*] [b]Trees or parked cars at a bend[/b]: it keeps going only when both the vehicle and the trailer fit. If it would clip something on the inside, it pauses before the bend and takes a tighter line for that bend only; if that doesn't fit either, it stops there. Trailers 10 m or longer stop and wait at such bends.
 [*] [b]Reversing[/b]: steers while backing up to keep the trailer in line; it won't reverse once the trailer is already folded too far.
 [*] [b]Turns a trailer can't make[/b]: with "Reroute automatically when blocked" on, it takes a route around such a turn right at the start; with no alternative it stops before the turn and hands back control.
 [/list]

@@ -1,26 +1,21 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.43.0[/h1]
-[i]2026-12-19[/i]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.43.1[/h1]
+[i]2026-12-23[/i]
 [b]English summary[/b]
 [list]
-[*] When towing, autodrive slows earlier if the trailer nears obstacles inside a turn, and takes a wider line at right-angle turns when a car is parked at the exit and there is room.
-[*] With animal slowdown on, towing vehicles now also slow down or wait for small animals, lowering the risk of the trailer coming loose.
-[*] If the destination is right nearby but fenced off, autodrive stops and asks you to take over instead of turning around again and again.
-[*] Autodrive avoids slopes beside the road when steering around obstacles; long trailers stop before slopes that could catch the underside.
-[*] In multiplayer, the panel and side wings remember whether they were collapsed after you log back in.
+[*] Obstacles and parked cars on the outside of a turn were sometimes missed, especially right after steering around something. Autodrive now keeps watching that side and slows, stops or finds another way.
+[*] If a new obstacle shows up ahead while it is already steering around another, autodrive rechecks the path at once and stops if it no longer fits.
+[*] Towing no longer stops at every bend with trees or parked cars beside it: it continues when both the vehicle and trailer fit. Trailers 10 m or longer still stop and wait.
+[*] If the trailer would clip something on the inside of a bend, autodrive pauses before the bend and takes a tighter line for that bend only.
+[*] Dedicated servers that stopped collecting shared diagnostics because the game updated to 42.23 before this mod now resume automatically. Driving was never affected.
 [/list]
 [h3]🔧 修正[/h3]
 [list]
-[*] 多人重新登入後，自動駕駛面板和左右兩翼會記住上次的收合狀態，速度明細也會回到上次的位置。偏好保存在這台電腦，分割畫面的每個玩家各自記錄。
-[*] 拖掛過彎時，掛車若比預期更靠近內側障礙物，自駕會提早減速。過彎後需要繞車時，會等到出彎才換道，並檢查掛車會不會擦到停放的車輛；如果空間不足，會停車等候或交還駕駛。
-[*] 拖掛在直角彎前遇到出口停車時，若兩側空間足夠，自駕會嘗試沿彎道外側多走一段，等掛車通過再回到路中央。
-[*] 拖掛倒車時也會檢查車頭回正的一側。遇到倒退也無法增加出彎空間的障礙，會停等並依設定嘗試改道，不再反覆倒車。
-[*] 拖掛時若已開啟動物減速，也會為小型動物減速或停等，降低撞擊後脫鉤的風險。未拖掛、關閉動物減速及手動選擇的閃避範圍都不變。
-[*] 長車在髮夾彎前起步時，減少因彎道另一側的障礙物而反覆倒車的情況。車頭還沒轉正時，也會留意路肩的石頭。
-[*] 在障礙物密集處尋找繞路路線時，減少重複計算。
-[*] 轉進狹窄車道時，如果車身放得下，會嘗試走得更靠近車道中心。空間不足、地面不能行駛或未獲准進入時，仍會停在路上。
-[*] 自駕繞障時會避開旁邊的斜坡。長掛車遇到可能卡住車底的坡面時，會在坡前停車或另找路線。較短的掛車過坡時，會等車尾離坡才恢復速度。
-[*] 目的地隔著圍欄等障礙物，反覆嘗試調頭仍進不了到站範圍時，改為提示無法抵達，請駕駛接手。
-[*] 起步調頭時若前後都有車擋住，會先停下等候，避免低速轉向時車尾掃到旁車。
-[*] 急轉閃避時較不容易被拉回靠近彎內的燈柱。
-[*] 多人伺服器搬移診斷資料時，如果舊資料還在、搬移目的地已有檔案，會暫停收件，等管理員確認資料後再恢復。
+[*] 過彎時，彎道外側的路障和停車有時會看漏，繞過前一個障礙後可能直接撞上。現在會一直留意彎道外側，提早減速、停車或另找路線。很窄的小路遇到尖角時，外側仍可能看漏。
+[*] 繞行到一半，前方路線上才看見新的障礙物時，會馬上重新確認這條路線過不過得去；過不去就停下，不再照原路線開過去。
+[*] 低速繞過狹窄處時，路線上出現擋路的東西也會停下，不再繼續往前開。
+[*] 拖掛接近彎道時，彎邊有樹或停車不再一律停下等候：先確認照原本的路線，車頭和掛車都過得去就繼續開；過不去、或前方還沒看清楚時照舊停下。十公尺以上的長掛車這次不變，仍會停下等候。
+[*] 拖掛接近彎道時，如果照原本的大彎會擦到彎道內側的樹或柱子，會先在彎前停一下，只替這一個彎改走較小的弧度讓開再繼續開；其他彎的走法和速度不變，還是過不去就照舊停下。
+[*] 拖掛停在直角彎前時，如果當時前方地圖還沒載入完，載入後會再試一次沿彎道外側通過。
+[*] 拖掛正在繞過障礙、後面緊接著又有下一個障礙時，自駕不再中途出錯，會接著處理下一個障礙。
+[*] 專用伺服器有開啟「收集診斷資料」時，如果遊戲比本 MOD 先更新到 42.23，之後可能一直停收診斷資料。現在會自動恢復，接著新位置的資料收，舊位置的紀錄留在原處；資料不完整時仍會暫停，處理步驟見完整說明。這個問題不影響自動駕駛。
 [/list]
