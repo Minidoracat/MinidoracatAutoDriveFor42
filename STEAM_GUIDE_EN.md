@@ -8,13 +8,15 @@
 The mod on Steam Workshop:
 https://steamcommunity.com/sharedfiles/filedetails/?id=3792675881
 
+{{img:first-drive-en.gif}}
+[i]This car already has the Autopilot Module and a running engine: set a target on the map, press Engage, and it drives off by itself.[/i]
 {{img:follow-route.gif}}
-[i]Pick a destination, press start, and the car follows the blue route through the bend and the junction by itself.[/i]
+[i]It follows the blue route through the bend and the junction by itself.[/i]
 [olist]
 [*] [b]Get the device[/b]: loot or craft an [b]Autopilot Module[/b] (places and parts in "Where to find them"). You only need a GPS if the sandbox settings require one; see "GPS requirement".
 [*] [b]Install[/b]: beside the vehicle, via [b]right-click or Vehicle Mechanics[/b] (screwdriver, vehicle battery, Electrical 1).
 [*] [b]Plan a route[/b]: sit in the driver's seat, then open the world map and right-click where you want to go → "Set navigation target".
-[*] [b]Engage[/b]: start the engine, keep the car still and press [b]Engage Autodrive[/b] on the panel above the dashboard.
+[*] [b]Engage[/b]: start the engine, keep the car still, then press "Engage Autodrive" on the panel above the dashboard.
 [*] [b]Take over[/b]: steer, accelerate or brake anytime.
 [/olist]
 [list]
