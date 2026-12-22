@@ -283,6 +283,32 @@ do
         "(exit-unknown) 量不到掛點時保留普通跟線，不可承諾外拉")
     rig.trailLen = 12.378
 end
+-- (bend) 單彎換小半徑（T.bendPlan）：半徑不超過上限、外靠量不變；交給 shape 只改那一個轉角，不污染路線快取
+do
+    local tow = { L2 = 2.13, hitchToRear = 3.2, halfW = 0.68, trailLen = 5.1 }
+    local route = { pts = { 0,0, 60,0, 120,60, 220,60 }, segWidth = {8,8,8}, segSurface = {"paved","paved","paved"} }
+    local function radii(r)
+        local out, last = {}, 0
+        for i = 1, #r.segArcR do
+            if r.segArcR[i] ~= 0 and r.segArcR[i] ~= last then out[#out + 1] = r.segArcR[i] end
+            last = r.segArcR[i]
+        end
+        return out
+    end
+    local before = T.shape(route, tow, 0.79, 4)
+    local base = radii(before)
+    local function corner(k) local p = route.pts return T.cornerOf(p[2*k-3],p[2*k-2],p[2*k-1],p[2*k],p[2*k+1],p[2*k+2],8,8) end
+    for k = 2, 3 do
+        local plan, n, xs = T.bendPlan(corner(k), tow, 0.79, 4, 18)
+        local bent = plan and radii(T.shape(route, tow, 0.79, 4, plan)) or {}
+        check(plan and plan.R == 18 and plan.a == 0 and n > 20 and xs[1] ~= nil and base[1] > 18
+            and bent[k - 1] == 18 and bent[4 - k] == base[4 - k],
+            string.format("(bend) 只有第 %d 個彎換成 R18（原 %s → %s）", k - 1, table.concat(base, "/"), table.concat(bent, "/")))
+    end
+    check(T.shape(route, tow, 0.79, 4) == before, "(bend-cache) 換小半徑不寫進路線快取")
+    local none, why = T.shape(route, tow, 0.79, 4, { nx = 1, ny = 1, bend = 18 })
+    check(none == nil and why == "no-vertex", "(bend-vertex) 路線上沒有那個轉角就不換")
+end
 for _, route in ipairs({
     { pts = { 6476.29,14609.36, 6592.01,14608.09, 6493,14558.5 }, segWidth = { 6, 8 } },
     { pts = { 6521.15,14572.60, 6592.01,14608.09, 6420,14609.98 }, segWidth = { 8, 6 } },

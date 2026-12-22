@@ -34519,10 +34519,11 @@ function drive.scenarioTowLine()
     local b = find("blocked")
     checkTrue(st.blocked and b ~= nil and b.tlw == "tractor" and b.tlm < 0.3 and b.arcE > st.lastSNow and not find("dodge", "tow-line"),
         "(tl-hit) 原線會碰到照舊停（" .. why(st) .. "）")
-    -- (tl-trailer) 彎內側：車頭過得去、掛車內切後不到 0.3 m＝不放
+    -- (tl-trailer) 彎內側：車頭過得去、掛車內切後不到 0.3 m＝原線不放，換這個彎的小半徑（1222c）
     st = arm(function() drive.putPost(58, 7) end)
-    b = find("blocked")
-    checkTrue(st.blocked and b ~= nil and b.tlw == "trailer", "(tl-trailer) 掛車過不去照舊停（" .. why(st) .. "）")
+    b, e = find("blocked"), find("cut", "plan")
+    checkTrue(b ~= nil and b.tlw == "trailer" and e ~= nil and e.kind == "tow-bend" and not find("dodge", "tow-line"),
+        "(tl-trailer) 掛車過不去就不照原線放（" .. why(st) .. "）")
     -- (tl-second) 彎後遠處整排牆：停得下來而且停住時掛車已出彎＝先放前面這根，接近帽指向那道牆；牆緊接彎尾＝不放
     local function wall(y) return function()
         post()
@@ -34544,6 +34545,56 @@ function drive.scenarioTowLine()
     st = arm(function() post() heading = false end)
     b = find("blocked")
     checkTrue(st.blocked and b ~= nil and b.tlw == "tow-heading", "(tl-pose) 掛車朝向不明就不放（" .. why(st) .. "）")
+    -- 1222c 單彎換小半徑：45° 寬彎（拖車大彎 R44，弧起點約 x=42），後面再接一個同樣的彎
+    local function bend(px, py, x0) return function()
+        drive.putRoad(-10, 63, -4, 4)
+        for x = 55, 125 do
+            for y = -4, 70 do
+                if math.abs((y - (x - 60)) * 0.7071) <= 4 then drive.putRoad(x, x, y, y) end
+            end
+        end
+        drive.nav.route = { pts = { 0, 0, 60, 0, 120, 60, 220, 60 }, segSurface = { "paved", "paved", "paved" },
+            segWidth = { 8, 8, 8 }, len = 245, cost = 245, avoidPenalty = 0 }
+        drive.nav.tx, drive.nav.ty = 220, 60
+        dveh._x = x0 or 25
+        drive.putPost(px, py)
+    end end
+    local function radii(st)
+        local out, last = {}, nil
+        for i = 1, st.profile.n - 1 do
+            local r = st.profile.towArcR and st.profile.towArcR[i]
+            if r and r ~= last then out[#out + 1] = r end
+            last = r
+        end
+        return out
+    end
+    local function cuts(phase)
+        local n = 0
+        for i = 1, #events do if events[i].name == "cut" and (not phase or events[i].a.phase == phase) then n = n + 1 end end
+        return n
+    end
+    -- (tb-pass) 桿子在彎弧內側：只有這個彎換小半徑，下一個彎不動；換好後照新線走，不判堵也不壓爬行
+    st = arm(bend(57, 3))
+    b, e = find("blocked"), find("cut", "plan")
+    local rr = radii(st)
+    checkTrue(b ~= nil and b.tlw == "tractor" and e ~= nil and e.kind == "tow-bend" and e.r < e.r0 and e.d > 0 and cuts("apply") == 1
+        and rr[1] == e.r and rr[2] == e.r0 and not st.blocked and not st.dodging and st.towExitGuard == nil,
+        "(tb-pass) 彎內側的桿子換小半徑讓開（" .. why(st) .. " r0=" .. tostring(e and e.r0) .. " r=" .. tostring(e and e.r)
+        .. " 弧=" .. table.concat(rr, "/") .. "）")
+    -- (tb-none) 桿子就在直線上：哪個半徑都過不去＝判堵照舊，只試一次、不換線
+    st = arm(bend(50, 0))
+    Dr.towBendTry(st, 0) -- 下一輪規劃再問一次
+    checkTrue(st.blocked and st.towLineAt ~= nil and cuts("none") == 1 and cuts() == 1 and radii(st)[1] == 44,
+        "(tb-none) 換半徑也過不去：照舊停、只試一次（" .. why(st) .. " cuts=" .. cuts() .. "）")
+    -- (tb-in) 車已經在弧上：不換（切點在車後）；(tb-far) 撞點在出彎拉直之後：跟半徑無關，不換
+    st = arm(bend(57, 3, 45))
+    checkTrue(st.blocked and cuts() == 0, "(tb-in) 已進弧不換線（" .. why(st) .. " cuts=" .. cuts() .. "）")
+    st = arm(function()
+        bend(79, 19)()
+        for i = -9, 9 do drive.putSolid(79 + i, 19 - i, "harness_tb_wall") drive.putSolid(80 + i, 19 - i, "harness_tb_wall") end
+    end)
+    b = find("blocked")
+    checkTrue(b ~= nil and b.tlw == "tractor" and cuts() == 0, "(tb-far) 出彎後的障礙不換半徑（" .. why(st) .. " cuts=" .. cuts() .. "）")
     Dr.stop(0, nil)
     drive.frameMs(wasMs)
     Dr.keepRightTarget, MDADDiagnostics.event, MDADDiagnostics.sample = oldKeep, oldEvent, oldSample

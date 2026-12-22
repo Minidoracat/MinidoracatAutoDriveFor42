@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1222b"
+Drive.REV = "1222c"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -11139,6 +11139,7 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
         -- 軸向＝實車 forward×axisSign（被倒著拖的車 forward 朝後；MDADTrailer.attach）
         local sg = tw.axisSign or 1
         if ul > 1e-6 then tdx, tdy = sg * ux / ul, sg * uy / ul end
+        if s.sweepTowX then tdx, tdy = s.sweepTowX, s.sweepTowY end -- 線從車前方才開始（Drive.towBendTry）：掛車當作已拉直
     end
     if (tag == "tow-exit" or tag == "tow-line") and not tdx then
         s.dodgeBuildReason = "tow-heading"
@@ -12163,6 +12164,7 @@ function Drive.towLineClear(s, playerNum, c)
         local at = math.min(sk, hs)
         if at <= want or at - Drive.blockStopDist(s) - tail < (Drive.lastTowArc(s, rs, at) or rs) then
             s.towLineWhy = s.sweepHitBody
+            s.towLineAt, s.towLineX, s.towLineY = sk, sen.hardX[hi], sen.hardY[hi] -- 給 Drive.towBendTry
             return false
         end
         Drive.deferDodge(s, playerNum, "tow-line", at, sk, s1)
@@ -12176,6 +12178,76 @@ function Drive.towLineClear(s, playerNum, c)
             LOG, playerNum, rs, c, arcEnd, s1, tostring(ok), ok and m + pad or s.towLineM))
     end
     return true
+end
+
+-- 拖掛單彎換小半徑（1222c）：原線證明撞在彎弧內側、車還沒進那個弧時，只替這一個轉角找較小的半徑——弧離轉角頂點較近，讓得開
+-- 內側的樹或桿子；其他彎與過彎速度不動。由大到小試，第一條牽引車與掛車對全部硬點都有巡航檔淨距的就換線（走 towExit 同一條
+-- cutover），換好後照樣要過 Drive.towLineClear 才開；找不到＝照舊判堵。同一轉角同一半徑只試一次。
+function Drive.towBendTry(s, playerNum)
+    local at = s.towLineAt
+    if not at or s.rehitch or s.driveway or s.pendingRouteWhy or s.pendingDetour or s.detourWait or s.reapproach then return end
+    local prof, tow, vp, rs = s.profile, s.tow, s.vehicleProfile, s.lastSNow
+    local ta, e = prof.towArcR, MDADFollower.segIndexAt(prof, at)
+    while e > 1 and not ta[e] do e = e - 1 end
+    local r0, b = ta[e], e
+    if not r0 or at > prof.s[e + 1] + tow.trailLen then return end -- 沒有弧，或掛車出彎拉直後才撞到：跟半徑無關
+    while ta[b - 1] == r0 do b = b - 1 end
+    if prof.s[b] <= rs then return end -- 已進弧
+    local route = s.profileRoute.towSource or MDADFollower.despikeRoute(s.route)
+    local pts, sw = route.pts, route.segWidth
+    local mid = math.floor((b + e + 1) * 0.5)
+    local mx, my, best, k = prof.x[mid], prof.y[mid], 400, nil
+    for i = 2, #pts / 2 - 1 do
+        local dx, dy = pts[2 * i - 1] - mx, pts[2 * i] - my
+        if dx * dx + dy * dy < best then best, k = dx * dx + dy * dy, i end
+    end
+    local c = k and MDADTrailer.cornerOf(pts[2 * k - 3], pts[2 * k - 2], pts[2 * k - 1], pts[2 * k],
+        pts[2 * k + 1], pts[2 * k + 2], sw[k - 1], sw[k])
+    if not c or s.towBendR == r0 and s.towBendX == c.nx and s.towBendY == c.ny then return end
+    s.towBendX, s.towBendY, s.towBendR = c.nx, c.ny, r0
+    local hx, hy, step = s.towLineX, s.towLineY, MDADTrailer.STEP
+    local u = prof.s[b] - rs + r0 * math.tan(c.turnAbs * 0.5) -- 車到轉角頂點還有幾公尺（沿線）
+    local front, rMin = MDADTrailer.hitchFront(tow, vp.halfL), math.max(vp.rMin, MDADTrailer.minTurnR(tow.L2))
+    local body, build = s.sweepHitBody, s.dodgeBuildReason
+    local lx, ly, r, found, margin, why = s.tmpOvX, s.tmpOvY, r0, nil, nil, "sweep"
+    while not found do
+        local plan, n, xs, ys = MDADTrailer.bendPlan(c, tow, vp.halfW, front, r - 2)
+        if not plan or plan.R < rMin then break end
+        r = plan.R
+        local near = 1e9
+        for j = 1, n do
+            local d2 = (xs[j] - hx) * (xs[j] - hx) + (ys[j] - hy) * (ys[j] - hy)
+            if d2 < near then near = d2 end
+        end
+        if near > vp.halfW * vp.halfW then
+            -- 從進弧前一個掛車長（或車位）掃到出弧後的漸出尾；再前面是原來的線，換線後由原線證明驗。還沒開到那裡＝掛車當作已拉直
+            local x0 = math.max(-u, plan.sIn - tow.trailLen)
+            if x0 > -u then s.sweepTowX, s.sweepTowY = c.dIn[1], c.dIn[2] end
+            local m = 0
+            for j = 1 + math.floor((x0 - plan.sIn + plan.approach) / step + 0.5), n, MDADFollower.OV_STEP / step do
+                m = m + 1
+                lx[m], ly[m] = xs[j], ys[j]
+            end
+            local s0 = rs + u + x0
+            local s1 = s0 + (m - 1) * MDADFollower.OV_STEP
+            local ok, mg = sweepLine(s, lx, ly, m, s0, s1, s0, s0, s1, s1, plan.b, "tow-line", s.sweepBase, nil, false, false)
+            s.sweepTowX, s.sweepTowY = nil, nil
+            if ok then
+                found, why = Drive.profileRouteOf(s.route, tow, vp, nil, nil, nil, nil, nil, plan)
+                if not found then break end
+                margin, plan.shaped, plan.tow, plan.route = mg, found, tow, s.route
+                s.recoverWhy, s.recoverPulse, s.blockSteepM, s.unstickExtraM = nil, false, -1, 0
+                s.towExit, s.pendingRouteWhy, s.nextRouteMs = plan, "cut", 0
+            end
+        end
+    end
+    s.sweepHitBody, s.dodgeBuildReason = body, build
+    diagEvent(s, playerNum, "cut", { phase = found and "plan" or "none", kind = "tow-bend", why = not found and why or nil,
+        x = c.nx, y = c.ny, r = r, r0 = r0, d = margin, hitX = hx, hitY = hy, rs = rs })
+    if getDebug() then
+        print(string.format("%spn=%d tow-bend: corner=(%.1f,%.1f) R %.0f->%.0f found=%s why=%s hit=(%.1f,%.1f) u=%.1f",
+            LOG, playerNum, c.nx, c.ny, r0, r, tostring(found ~= nil), tostring(why), hx, hy, u))
+    end
 end
 
 -- 終點到站的橫向容許（1114h）：到站＝Follower 的 reached（沿線剩餘 ≤ ARRIVE_M 且離最末點直線 ≤ ARRIVE_M，到站判定不動），
@@ -16641,10 +16713,10 @@ function Drive.takeTowExit(s, playerNum, route, targetChanged, versionChanged)
         or MDAD.sandbox("ObstaclePolicy", POLICY_DODGE) ~= POLICY_DODGE and "policy" or nil
     if why then
         if s.pendingRouteWhy == "cut" and not s.cornerCut then s.pendingRouteWhy = nil end
-        diagEvent(s, playerNum, "cut", { phase = "drop", kind = "tow-exit", why = why, x = exit.nx, y = exit.ny })
+        diagEvent(s, playerNum, "cut", { phase = "drop", kind = exit.bend and "tow-bend" or "tow-exit", why = why, x = exit.nx, y = exit.ny })
         return nil
     end
-    s.towExitGuard = exit
+    s.towExitGuard = not exit.bend and exit or nil -- 換小半徑的彎照自己的弧速，不壓爬行
     return exit.shaped
 end
 
@@ -16896,6 +16968,7 @@ local function replan(s, vehicle, playerNum)
     if not sen.ready then return end
     s.towOnlyFixed = nil -- nil＝未試；只有所有換道候選都受固定幾何限制才免倒車
     s.planGroupC, s.towLineWhy, s.towLineM, s.towLineArc = nil, nil, nil, nil -- 原線證明（Drive.towLineClear）的群尾與本輪結果
+    s.towLineAt = nil
     if s.dodgeBlockReason == "tow-align" then s.dodgeBlockReason = nil end
     if s.fbFail then s.fbFail.body = nil end
     local handoff = false
@@ -17830,7 +17903,9 @@ local function replan(s, vehicle, playerNum)
     end
     -- 轉角版 chainAhead（1114c，Drive.cutDefer）：要承諾的線把車帶進轉角窄門之間、而轉角改線格網有解＝延後 why=cut，停住後判堵交給改線
     mode, a = Drive.cutDefer(s, vehicle, playerNum, mode, a, b, c, d, offL)
-    if mode == "blocked" and s.tow and Drive.towLineClear(s, playerNum, s.planGroupC) then mode = "clear" end
+    if mode == "blocked" and s.tow then
+        if Drive.towLineClear(s, playerNum, s.planGroupC) then mode = "clear" else Drive.towBendTry(s, playerNum) end
+    end
     -- 候選與舊線共用工作表，失敗後不能沿用舊 prefix；defer 不是淨空。
     -- 停止約束跨輪存續，只有 setOffset 成功或真正 clear 的遲滯完成才解除。
     if s.dodgeHandoffHold then
@@ -21873,7 +21948,7 @@ local function onPlayerUpdate(player, viaTick)
                 MDADFollower.STYLES[Drive.getStyle(playerNum)], s.tow or s.rehitch and s.rehitch.tow or s.summon,
                 vehicle:getX(), vehicle:getY())
             if not profile then
-                if exitRoute then diagEvent(s, playerNum, "cut", { phase = "drop", kind = "tow-exit", why = "profile" }) end
+                if exitRoute then diagEvent(s, playerNum, "cut", { phase = "drop", kind = s.towExitGuard and "tow-exit" or "tow-bend", why = "profile" }) end
                 Drive.stop(playerNum, KEY_LOST)
                 return
             end
@@ -21893,7 +21968,7 @@ local function onPlayerUpdate(player, viaTick)
             local routeWhy = s.pendingRouteWhy
             if routeWhy == nil then routeWhy = targetChanged and "target" or "deviation" end
             s.pendingRouteWhy = nil
-            if exitRoute then diagEvent(s, playerNum, "cut", { phase = "apply", kind = "tow-exit" }) end
+            if exitRoute then diagEvent(s, playerNum, "cut", { phase = "apply", kind = s.towExitGuard and "tow-exit" or "tow-bend" }) end
             Drive.cornerCutNote(s, playerNum, profile, routeWhy)
             s.pendingDetour = false
             s.routeGen = s.routeGen + 1

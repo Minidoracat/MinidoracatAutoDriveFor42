@@ -202,6 +202,7 @@ local EK = {
     -- 原轉角 kx／ky、新折點 tx／ty、兩臂平移 lin／lout、內側淨空 w、T 的圓角半徑 r、cutover 後新剖面與驗線的半徑差 rd、
     -- 格網試的對數 np 與篩出的候選數 nc（d／lvl／attempt／why／tier／sweeps／wms／ms 共用既有鍵）
     "kd", "ka", "kx", "ky", "tx", "ty", "lin", "lout", "w", "r", "rd", "np", "nc", -- 1017j
+    "r0", -- cut kind=tow-bend 換之前的彎半徑（1222c）
     "b2", "o2", -- 1114c：cut trap（轉角版 chainAhead）出口後下一群的偏到位弧長與縫 lane（kx ky nc np d l b rs 共用既有鍵）
     "arm", -- 1114d：cut skip 的轉角臂長（kind why kx ky kd lvl attempt 共用既有鍵）
     "c1", "c2", "c3", "c4", "hp", "hpn", -- 1114e：cut none 的逐條候選摘要（Drive.cutCandNote）與轉角點雲（Drive.cutHardDump）

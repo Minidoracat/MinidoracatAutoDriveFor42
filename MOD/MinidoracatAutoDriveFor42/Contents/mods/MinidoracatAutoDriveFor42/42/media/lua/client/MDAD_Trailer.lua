@@ -497,6 +497,7 @@ function T.planCorner(c, g)
     local rTop = floor(maxT / math.tan(c.turnAbs * 0.5) * 0.5) * 2
     if rTop > T.R_MAX then rTop = T.R_MAX end
     if rTop < 24 then rTop = 24 end
+    if c.capR and rTop > c.capR then rTop = c.capR end -- 單彎換小半徑（T.bendPlan）：壓在 24 的保底之後
     local total = 0
     while total <= maxA + maxB + 1e-9 do
         local a = total < maxA and total or maxA
@@ -542,6 +543,17 @@ function T.planCorner(c, g)
         total = total + 0.5
     end
     return nil
+end
+
+-- 單彎換小半徑（1222c，Driver Drive.towBendTry）：同一個轉角把半徑上限壓到 capR 重排，外靠量、掛車出路容許、切點份額照
+-- planCorner 原規則。回 (plan, 點數, 座標暫存 XS、YS)；plan.bend＝capR，交給 shape 當 exit 只改這一個轉角。
+function T.bendPlan(c, tow, thw, front, capR)
+    c.capR = capR
+    local plan = T.planCorner(c, { L2 = tow.L2, rear = tow.hitchToRear, hw = tow.halfW, front = front, thw = thw })
+    if not plan then return nil end
+    plan.nx, plan.ny, plan.bend = c.nx, c.ny, capR
+    local n = candidate(c, plan.a, plan.b, plan.R, plan.ramp, plan.approach, plan.exitLen, nil)
+    return plan, n, XS, YS
 end
 
 -- 由路線三點建轉角幾何。回 nil＝折角小於 TURN_MIN。
@@ -627,8 +639,13 @@ function T.shape(route, tow, tractorHalfW, tractorFront, exit)
             -- SEG_SHARE 只限制圓弧，前彎的外偏還要經過保持段和漸出段才回到中線。
             if j == exitNode then c.entryRoom = (c.armIn or c.lenIn) - exitUsed end
         end
+        local here = exit and exit.nx == nx and exit.ny == ny and (not exit.index or exit.index == i)
+        if here and exit.bend then
+            if not c then return nil, "no-corner" end
+            c.capR, exitEnd = exit.bend, 0
+        end
         local plan = c and T.planCorner(c, g) or nil
-        if exit and exit.nx == nx and exit.ny == ny and (not exit.index or exit.index == i) then
+        if here and not exit.bend then
             if not plan then return nil, "no-corner" end
             if c.entryRoom and (exit.distIn > c.entryRoom
                     or exit.a ~= 0 and exit.approach - exit.sIn > c.entryRoom) then return nil, "entry-room" end
