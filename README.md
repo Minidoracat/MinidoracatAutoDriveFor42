@@ -116,7 +116,8 @@ English: open a GitHub issue with the "AutoDrive behavior problem" form and atta
 - `PZ_Test.bat`：啟動前自動同步 MOD 與家族依賴；Steam／no-Steam／Debug／多開皆保留。資料邊界見 `../pz-family-docs/tools.md`
 - 診斷紀錄（需先在選項開啟）：玩家快取下的 `Telemetry/`，每段自駕一個 `session-NNN.log`；管理檔為 `manifest.txt`、`latest.txt`、`session-index.txt`。後者固定最多 64 列，以 raw epoch ms 對應每段檔案；MiniMap v2 可匯出單一診斷檔（`Export/diag-export.txt`）或複製最新檔／資料夾絕對路徑。
 - 以上路徑以 `Zomboid/Lua/MinidoracatAutoDrive/`（42.22）或 `Zomboid/mod_storage/minidoracatautodrivefor42/MinidoracatAutoDrive/`（42.23）為起點。自訂卡片位置是 `fsd-card-<玩家編號>.txt`。伺服器啟用收集後，上傳資料在**伺服器自己快取**的 `Uploads/`，不是玩家的匯出檔。升級後同名檔以新位置為準，未重寫的檔案可能仍在舊位置。
-- 升級前先分別備份兩處 `Uploads/`。若兩處都有同名索引或摘要卻無法確認是否搬完，伺服器會顯示 `upload storage paused` 並停收診斷。請保留原檔，在副本核對索引、摘要與片段後，從同一批備份還原。不要刪除狀態檔、只搬索引，或直接覆蓋其中一份。
+- 升級前先分別備份兩處 `Uploads/`。遊戲更新到 42.23 後、MOD 更新前又收過資料，會以新位置那份為準接著收，console 印一行 `upload storage resumed`；舊位置的檔案留在原處、不合併。新位置的索引或摘要不完整、或上次搬到一半，伺服器會顯示 `upload storage paused` 並停收診斷（不影響自駕）。
+- 停收時的自救步驟：關服 → 備份兩處 `Uploads/` → 把 `mod_storage/minidoracatautodrivefor42/MinidoracatAutoDrive/Uploads` **整個資料夾**移走（不能只刪裡面的檔，也不能留下空資料夾）→ 開服，會從舊位置那份接著收，移走的那段要從備份看。還是停收，就關服把兩處的 `Uploads` 都整個移走，從頭開始收。想保留全部歷史而不是移走，用 `scripts/merge_upload_roots.py` 離線合併。不要刪除狀態檔、只搬索引，或直接覆蓋其中一份。
 - 舊片段的資料夾名稱若不符合新版規則，伺服器會保留片段並列出 `read-only clip bytes`。這些片段仍占容量，空間不足時不收新片段；請先核對備份，必要時調高收集容量。
 
 ## 版本

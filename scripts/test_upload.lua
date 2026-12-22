@@ -3219,5 +3219,106 @@ scenario("1215: first migration stops when the private root already exists")
     fs.close()
 end)()
 
+-- 1223：42.22 收過、遊戲先更新到 42.23 時 MOD 還是 0.41.0 又收到件＝兩根都有索引、都沒有狀態檔。
+-- 0.41.0 讀完舊索引才在私根整份改寫，所以私根那份就是目前的；以前一律 index-source 永久停收。
+scenario("1223: resume after 0.41.0 wrote into the new root")
+;(function()
+    local fs = dofile("scripts/storage_fixture.lua")("C:/Zomboid")
+    local idx, state = ROOT .. "index.txt", ROOT .. "storage-state.txt"
+    local clip1, clip2 = ROOT .. "Synth/clip-01.log", ROOT .. "Synth/clip-02.log"
+    local function sum(i) return ROOT .. "summary-" .. i .. ".log" end
+    local function row(n) return '{"srv":' .. n .. ',"u":"Synth","t":"sum","drive":' .. n .. '}\n' end
+    local head = "# type\tid\tserverTs\tfolder\tslot\tbytes\tkind\tpri\ttrig\trev\tveh\tx\ty\tuser\tdrive\n"
+    local function c(slot) return "C\tSynth/clip-0" .. slot .. ".log@" .. slot .. "\t" .. slot .. "\tSynth\t" .. slot
+        .. "\t6\tstuck\t1\t1\told\tCar\t\t\tSynth\t1\n" end
+    local function set(old, new)
+        fs.old, fs.new, fs.filter = old, new, nil
+        S._reset()
+        sandbox.DiagnosticsUpload, serverUser, nowMs = true, "Synth", 90
+    end
+    local function same(a, b)
+        for k, v in pairs(a) do if b[k] ~= v then return false end end
+        for k in pairs(b) do if a[k] == nil then return false end end
+        return true
+    end
+    local function copy(t) local o = {}; for k, v in pairs(t) do o[k] = v end; return o end
+    local function send(n)
+        nowMs = nowMs + 1
+        return S.receive(player0, { id = n, q = 1, n = 1, k = "sum", data = '{"t":"sum","drive":' .. n .. '}' })
+    end
+    -- 收一筆、重開再收一筆；兩筆都要在、舊根不能動。回傳接手那行印了幾次。
+    local function resumes(label)
+        local old, text, said = copy(fs.old), "", 0
+        local rawPrint = print
+        print = function(line) if tostring(line):find("upload storage resumed", 1, true) then said = said + 1 end end
+        local first = send(901)
+        S._reset()
+        local second = send(902)
+        print = rawPrint
+        for i = 1, 8 do text = text .. (fs.new[sum(i)] or "") end
+        check(first and second and fs.new[state] == "ready\n" and count(text, '"drive":901}') == 1
+            and count(text, '"drive":902}') == 1, label .. ": both uploads are kept across a restart")
+        check(same(old, fs.old), label .. ": legacy files are untouched")
+        return said
+    end
+    local function paused(label)
+        local old, new = copy(fs.old), copy(fs.new)
+        check(not send(901) and same(old, fs.old) and same(new, fs.new), label .. ": still paused, nothing written")
+    end
+    local function gap() -- 舊根 1 段＋摘要；空窗期再收 1 段＋1 筆摘要
+        return { [idx] = head .. c(1) .. "S\t1\n", [clip1] = "legacy", [sum(1)] = row(1) .. row(2), [sum(2)] = row(3) },
+            { [idx] = head .. c(1) .. "S\t1\n" .. c(2), [clip2] = "newer1", [sum(1)] = row(4) }
+    end
+    set(gap())
+    checkEq(resumes("both roots"), 1, "resuming is announced exactly once")
+    check(S._stats().live == 2 and fs.new[sum(1)]:sub(1, #row(4)) == row(4) and not fs.new[sum(1)]:find(row(1), 1, true)
+        and not fs.new[sum(2)], "new root wins without merging; both clips stay indexed")
+    local old, new = gap()
+    new[sum(1)], old[idx], new[idx] = nil, head .. c(1) .. "S\t2\n", head .. c(1) .. "S\t2\n" .. c(2)
+    set(old, new)
+    resumes("only clips arrived in the gap")
+    check(fs.new[sum(2)]:sub(1, #row(3)) == row(3), "current legacy summary is copied before appending")
+    old, new = gap()
+    old[idx], new[idx] = head .. c(1) .. c(2) .. "S\t2\n", head .. "S\t1\n"
+    set(old, new)
+    checkEq(resumes("legacy newer than the new root"), 1, "possible gap in older data is announced")
+    old, new = gap()
+    old[idx], new[idx], new[sum(1)] = nil, nil, nil
+    old[sum(1)], old[sum(2)], old[clip1], new[clip2] = nil, nil, nil, nil
+    set(old, new)
+    checkEq(resumes("fresh server"), 0, "nothing to announce on a fresh server")
+
+    for label, change in pairs({
+        ["truncated new index"] = function(o, n) n[idx] = n[idx]:sub(1, -2) end,
+        ["new index without a summary row"] = function(o, n) n[idx] = head .. c(1) end,
+        ["damaged new summary"] = function(o, n) n[sum(1)] = row(4):sub(1, -2) end,
+        ["legacy already has a state file"] = function(o) o[state] = "ready\n" end,
+        ["new index missing"] = function(o, n) n[idx] = nil end,
+        ["empty first summary with nothing before it"] = function(o, n) n[sum(1)] = "" end,
+    }) do
+        old, new = gap()
+        change(old, new)
+        set(old, new)
+        paused(label)
+    end
+
+    -- 0.41.0 換摘要檔先寫空檔再追加；斷在中間留下空的目前檔，退回前一份接著收。
+    for _, case in ipairs({ { 2, 1 }, { 1, 8 } }) do
+        local cur, prev = case[1], case[2]
+        old, new = gap()
+        new[idx], new[sum(1)] = head .. c(1) .. "S\t" .. cur .. "\n", nil
+        new[sum(prev)], new[sum(cur)] = row(5), ""
+        set(old, new)
+        resumes("interrupted rotation in the new root " .. cur)
+        check(fs.new[sum(prev)]:sub(1, #row(5)) == row(5) and fs.new[idx]:find("S\t" .. prev .. "\n", 1, true)
+            and fs.new[sum(cur)] == "", "continues in the previous summary " .. prev)
+    end
+    local full = row(6):sub(1, -3) .. ',"pad":"' .. string.rep("x", 1048576 - #row(6) - 9) .. '"}\n'
+    set({ [idx] = head .. c(1) .. "S\t2\n", [clip1] = "legacy", [sum(1)] = full, [sum(2)] = "" }, {})
+    checkEq(resumes("interrupted rotation before the first migration"), 0, "plain migration is not announced as resumed")
+    check(fs.new[sum(1)] == full and S._stats().sumIdx == 2, "full previous summary is kept and rotation is redone")
+    fs.close()
+end)()
+
 print(string.format("情境 %d 個、斷言 %d 項、失敗 %d", scenarios, assertions, failures))
 if failures > 0 then os.exit(1) end

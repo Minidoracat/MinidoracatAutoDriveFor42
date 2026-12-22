@@ -312,7 +312,11 @@ local function load()
     if marker == false then state = FS.exists(STATE, true) end
     if state == nil or (state and not (readFile(STATE, function(r) return r:readLine() == "ready" end)
             and lengthIs(STATE, 6, true))) then return pause("incomplete-transition") end
-    local idx = source(INDEX, marker)
+    -- 0.41.0 在 42.23 收過件：它讀完舊索引才在私根整份改寫，又不寫狀態檔（0.41.1 起一定先寫），所以兩根都有索引、
+    -- 都沒有狀態檔時，私根那份就是目前的，下面核對合格就接著用；同名摘要也以私根為準，舊根原封不動。
+    -- 退回 42.22 又升級、或當時讀不到舊索引，舊根會有私根沒列到的資料：不合併，收件時印一行。
+    local adopt = state == false and FS.exists(INDEX, false) == true and FS.exists(INDEX, true) == true
+    local idx = source(INDEX, marker or adopt)
     if not idx then return pause("index-source") end
     if marker and idx ~= "current" then return pause("index-not-current") end
     -- 首搬前私根應該還不存在（STATE 是第一個寫入的檔）。已存在＝殘留片段或空資料夾，引擎讀不到被遮住的舊檔，
@@ -323,12 +327,19 @@ local function load()
         return pause("index-invalid")
     end
     -- ready 不能替未驗證的其他槽背書，下一次輪替就可能覆寫它。
-    local src
+    local roots = {}
     for i = 1, SUM_FILES do
-        local root = source(summaryPath(i), marker)
+        local root = source(summaryPath(i), marker or adopt)
         if not root then return pause("summary-source") end
         if idx == "missing" and root ~= "missing" then return pause("index-missing") end
-        if i == sumIdx then src = root end
+        roots[i] = root
+    end
+    local src = roots[sumIdx]
+    -- 0.41.0 換摘要檔是先寫空檔再追加，斷在中間會留下空的目前檔。退回前一份，下一列放不下時照新順序再換。
+    local back = not marker and src ~= "missing" and lengthIs(summaryPath(sumIdx), 0, false)
+    if back then
+        sumIdx = (sumIdx + SUM_FILES - 2) % SUM_FILES + 1
+        src = roots[sumIdx]
     end
     if marker and src == "legacy" then return pause("summary-legacy-only") end
     if sumIdx ~= 1 and src == "missing" then return pause("summary-missing") end
@@ -348,7 +359,7 @@ local function load()
         end)
         if not valid or not lengthIs(path, sumBytes, true) then return pause("summary-invalid") end
     end
-    local rewrite = idx ~= "current" or rows > live + 2
+    local rewrite = idx ~= "current" or rows > live + 2 or back
     if rewrite or history or not marker then
         if not transition("pending") then return false end
         if history and not writeRows(path, table.concat(history, "\n") .. "\n", nil) then return pause("summary-migrate") end
@@ -364,6 +375,9 @@ local function load()
     end
     if readOnlyBytes > 0 then
         print("[MinidoracatAutoDriveFor42] upload storage: read-only clip bytes=" .. readOnlyBytes)
+    end
+    if adopt then
+        print("[MinidoracatAutoDriveFor42] upload storage resumed: using mod_storage; older data stays in Lua/" .. ROOT)
     end
     loaded = true
     return true
