@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1222e"
+Drive.REV = "1222f"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -8122,8 +8122,6 @@ function Drive.blockStopDist(s)
         local tr = s.cornerCutTried
         if not (tr and tr.att == cs.att and math.abs(tr.x - cs.kx) < 1 and math.abs(tr.y - cs.ky) < 1) then d = cs.d end
     end
-    local ts = s.towStop -- 拖車彎前停點（Drive.towStopNote）
-    if ts and ts.d > d and ts.x == s.blockHitX and ts.y == s.blockHitY then d = ts.d end
     return d
 end
 
@@ -8134,6 +8132,8 @@ end
 -- 只綁武裝時的堵點（判堵錨世界座標）：錨換到 TUNE.WIDE_ARM_SAME_M 外＝原障礙移走、改判遠處另一群，解除武裝照常接近
 -- （0929v 審查：否則車永遠停在第一道的停止線前，離第二道數十公尺也不往前開）。錨暫缺時照舊停著。
 function Drive.blockedAtStop(s, vx, vy)
+    -- 拖車原線要先證明（Drive.towCheck）＝就地停住；彎前停點（Drive.towStopNote）照弧長算。都不看判堵錨：錨可能在更遠的東西上
+    if s.towHold or s.towStop and s.lastSNow >= s.towStop.s then return true end
     if s.wideArmed == true and finite(s.wideArmedS) and s.lastSNow <= s.wideArmedS + 1 then
         local ax, ay, bx, by = s.wideArmedX, s.wideArmedY, s.blockHitX, s.blockHitY
         if not (finite(ax) and finite(ay) and finite(bx) and finite(by))
@@ -8224,6 +8224,7 @@ function Drive.blockedStopGap(s, vx, vy)
         if not finite(s.blockS) or not finite(s.lastSNow) then return nil end
         wd = s.blockS - s.lastSNow
     end
+    if s.towStop then return math.min(wd - stopDist, s.towStop.s - s.lastSNow) end
     return wd - stopDist
 end
 
@@ -12123,17 +12124,23 @@ end
 -- 淨距比車身要的寬，彎旁的點用弧長／橫向量又比世界座標悲觀。拿車本來就要走的線（同證明線的 buildLaneLine）把牽引車與掛車
 -- 對全部硬點掃一次，兩節都有巡航檔淨距才照常跟線；沒看全、讀不到掛車朝向、車還沒對上線都不放，照舊判堵。
 -- want＝掛車尾要離開的弧長。途中有弧就多驗到「整組出彎拉直後停得下來」那裡：更近的東西停不到彎外，一起判堵；更遠的由
--- Drive.towFarStop 先收速。過了記 s.towProof＝{剖面, c＝驗到的弧長, 驗過的硬物格}：車開出 c 之前同一批硬物不再問（2026-09-01
--- 「確定可過就鎖定」；彎中車身本來就會內偏），範圍內冒出沒驗過的格才整段重驗。
+-- Drive.towFarStop 先收速。看不到那麼遠＝cover，不能拿看得到的一段當證明。過了記 s.towProof＝{剖面, c＝驗到的弧長, 驗過的硬物格}：
+-- 車開出 c 之前同一批硬物不再問（2026-09-01「確定可過就鎖定」；彎中車身本來就會內偏）。exact＝一定要掃、只掃到 want（Drive.towCheck）。
 -- 結果留給 blocked 事件：towLineWhy（不放的原因）、towLineM（照原線的實體淨距 m）、towLineArc（弧尾弧長）。
-function Drive.towLineClear(s, playerNum, want)
+function Drive.towLineClear(s, playerNum, want, exact)
     local sen, prof, rs, tail, p = s.sensor, s.profile, s.lastSNow, s.tow.trailLen, s.towProof
-    if p and want <= p.c and not Drive.towNewHard(s, p) then return true end
+    if p and want <= p.c and not exact then return true end
     local vis = visibleEndS(sen, rs)
     local s1 = math.min(vis >= prof.length and prof.length or vis - s.bodyReach, rs + TUNE.DODGE_OV_SPAN)
     local arcEnd = Drive.lastTowArc(s, rs, want < 1e9 and math.max(s1, want) or s1)
     if not arcEnd then return false end
     s.towLineArc = arcEnd
+    local k, _, e = Drive.towArcAt(prof, want)
+    local s2 = want
+    if k and not exact and prof.s[e + 1] > rs then
+        s2 = math.max(want, prof.s[e + 1] + tail + s.vehicleProfile.halfL + Drive.blockStopDist(s))
+    end
+    if want < 1e9 then s2 = math.min(s2, prof.length) end
     local lane = laneBiasOf(s)
     local dev = math.abs(s.lastLatSigned - MDADFollower.laneBiasAt(prof, lane, s.fstate.idx, rs, s.fstate.laneKeep))
     if dev <= TUNE.LAG_GUARD_MIN_M then dev = 0 end
@@ -12144,14 +12151,11 @@ function Drive.towLineClear(s, playerNum, want)
         s.towLineWhy = "long" -- 長掛車在弧上比推算多往內 0.56–0.72 m（實測），超過這裡留的淨距，掃得過也不能當證明
     elseif sen.hardOverflow or Drive.movingWithin(s, s1) then
         s.towLineWhy = "scene"
-    elseif want > s1 then
+    elseif s2 > s1 then
         s.towLineWhy = "cover"
-        s.towLineVis = vis
+        s.towLineVis = math.min(vis + 4, s2 + s.bodyReach, prof.length) -- 看到這裡再問（Drive.towRetry）
     end
     if s.towLineWhy then return false end
-    local k, _, e = Drive.towArcAt(prof, want)
-    local s2 = k and prof.s[e + 1] > rs
-        and math.min(s1, math.max(want, prof.s[e + 1] + tail + s.vehicleProfile.halfL + Drive.blockStopDist(s))) or want
     local n, s0, reason = MDADFollower.buildLaneLine(prof, rs, s2, lane, s.tmpOvX, s.tmpOvY, s.fstate.idx, nil, s.fstate.laneKeep)
     if reason ~= "ok" then
         s.towLineWhy = "build"
@@ -12217,62 +12221,73 @@ function Drive.towBendCaps(s, route)
     return tb and tb.route == route and tb.tow == s.tow and tb.cap or nil
 end
 
--- replan 的判決出口（拖車）：判堵先問原線。剛換過小半徑的彎（towBends.owe）在換好的線上證明過之前一律停在彎前——預檢只是近似，
--- 找縫說淨空也不算；證明過的範圍內點雲變了也再問，但只有真的掃到東西才停，看不全、有人經過這些一時的理由不翻案。
-function Drive.towGate(s, playerNum, mode, a)
-    local prof, rs, tail, p, tb = s.profile, s.lastSNow, s.tow.trailLen, s.towProof, s.towBends
-    if not finite(tail) then return mode, a end -- 量不到掛點偏移：推不出掛車位置，照舊
-    if p and (p.prof ~= prof or rs > p.c) then p, s.towProof = nil, nil end
-    local b, e
-    if tb and tb.owe then
-        for i, k in pairs(tb.route == s.route and tb.tow == s.tow and prof.towArcI or {}) do
-            if k == tb.owe then b, e = math.min(b or i, i), math.max(e or i, i) end
-        end
-        if not b or rs > prof.s[e + 1] + tail then tb.owe, b = nil, nil end
-    end
-    if mode == "clear" and not b and (not p or s.planSig == -1) then return mode, a end
-    local want = mode == "blocked" and (s.planGroupC or 1e9) + tail or rs
-    if p then want = math.max(want, p.c) end
-    if b then want = math.max(want, prof.s[e + 1] + tail) end
-    if want < 1e9 then want = math.min(want, prof.length) end
-    if Drive.towLineClear(s, playerNum, want) then
-        if b then tb.owe = nil end
-        Drive.towFarStop(s)
-        return "clear", a
-    end
-    if mode == "clear" then
-        if not b and not s.towLineAt then return mode, a end
-        a, s.towOnlyFixed, s.dodgeBlockReason = s.towLineAt or prof.s[b], false, "tow-line"
-    end
-    return "blocked", a
+function Drive.towOwes(s)
+    local tb = s.towBends
+    return tb and tb.owe and tb.route == s.route and tb.tow == s.tow
 end
 
--- 拖車判堵的停止線（1222e）：原線撞在還沒進的弧、或出弧後來不及拉直停住的地方＝停在弧起點前，整組是直的才換得了小半徑
--- （Drive.towBendTry）、也才倒得直。同轉角停止線（s.cutStop）：d＝判堵錨到停點的直線距離，由 Drive.blockStopDist 採用；掃不到錨
--- 就用弧長。k／b／e＝可以換小半徑的彎（掛車出彎拉直後才撞到的跟半徑無關）。
-function Drive.towStopNote(s)
-    local at, prof, hx, hy = s.towLineAt, s.profile, s.blockHitX, s.blockHitY
-    if not at then return end
-    local k, b, e = Drive.towArcAt(prof, at)
-    if not k or prof.s[b] <= s.lastSNow then return end
-    local t = prof.s[b] - TUNE.TOW_BEND_STOP_M
-    local i = MDADFollower.segIndexAt(prof, t)
-    local u = (t - prof.s[i]) / (prof.s[i + 1] - prof.s[i])
-    local d = s.blockS - t
-    if finite(hx) and finite(hy) then
-        local dx = prof.x[i] + u * (prof.x[i + 1] - prof.x[i]) - hx
-        local dy = prof.y[i] + u * (prof.y[i + 1] - prof.y[i]) - hy
-        d = sqrt(dx * dx + dy * dy)
+-- replan 一開始先問（1222f）：有兩種情形，後面判淨空、繞行、延後還是判堵都不算數，要原線（重新）掃過才能走——剛換過小半徑的彎
+-- （towBends.owe；預檢只是近似；驗到掛車出彎，再後面的東西交給一般規劃），和證明過的範圍內冒出沒驗過的硬物格。s.towHold：true＝就地停住（Drive.blockedAtStop）；
+-- false＝新東西真的擋在前面，照判堵停到它前面（Drive.towStopNote）；nil＝沒事。放在各條判決出口才問的話，繞行、守護、
+-- 更遠的堵點都會繞過它。證明過又沒有新東西就不翻案（看不全、有人經過都照走）。
+function Drive.towCheck(s, playerNum)
+    local prof, rs, tail, p, tb, want = s.profile, s.lastSNow, s.tow.trailLen, s.towProof, s.towBends, 0
+    if p and (p.prof ~= prof or rs > p.c) then p, s.towProof = nil, nil end
+    if Drive.towOwes(s) then
+        for i, k in pairs(prof.towArcI or {}) do
+            if k == tb.owe then want = math.max(want, prof.s[i + 1] + tail) end
+        end
+        if rs > want then tb.owe, want = nil, 0 end
     end
-    s.towStop = { x = hx, y = hy, d = d, k = at <= prof.s[e + 1] + s.tow.trailLen and k or nil, b = b, e = e }
+    if want == 0 and not (p and Drive.towNewHard(s, p)) then return end
+    if Drive.towLineClear(s, playerNum, math.min(math.max(want, p and p.c or 0), prof.length), true) then
+        if want > 0 then tb.owe = nil end
+    elseif want == 0 and (s.towLineWhy or "owner") == "owner" then
+        s.towProof = nil -- 已經出彎、或現在走的不是原線（回線、停留）：這張證明不適用，照一般規劃
+    else
+        s.towHold = want > 0 or not s.towLineAt
+    end
+end
+
+-- replan 的判決出口（拖車）：該先證明的沒過＝判堵；判堵先問原線；照原線走時先為更遠的擋線點收速。
+function Drive.towGate(s, playerNum, mode, a)
+    if s.towHold ~= nil then
+        s.towOnlyFixed, s.dodgeBlockReason = false, "tow-line"
+        return "blocked", s.towLineAt or s.lastSNow
+    end
+    if mode == "blocked" then
+        local tail, want = s.tow.trailLen, s.planGroupC or 1e9
+        if not finite(tail) then return mode, a end -- 量不到掛點偏移：推不出掛車位置，照舊
+        if want < 1e9 then want = math.min(want + tail, s.profile.length) end
+        if not Drive.towLineClear(s, playerNum, want, false) then return mode, a end
+    elseif mode ~= "clear" or not s.towProof then
+        return mode, a
+    end
+    Drive.towFarStop(s)
+    return "clear", a
+end
+
+-- 拖車判堵的停止線（弧長；Drive.blockedAtStop、Drive.blockedStopGap 跟一般停止線取近的）：原線過不了、或還沒看全不能確定，而擋路的
+-- 東西在還沒進的彎裡、或出彎後來不及拉直停住的地方＝停在弧起點前 TUNE.TOW_BEND_STOP_M，整組是直的才換得了小半徑
+-- （Drive.towBendTry）、也才倒得直。已經在弧上、或彎後夠遠＝停在撞點前。判堵錨不能用：掛車內切撞到的點不擋車道，錨會落在更遠的東西上。
+-- k／b／e＝可以換小半徑的彎（掛車出彎拉直後才撞到的跟半徑無關）。
+function Drive.towStopNote(s)
+    local hit, prof, why = s.towLineAt, s.profile, s.towLineWhy
+    if not why or why == "long" or why == "owner" then return end
+    local at, base, tail = hit or s.blockS, Drive.blockStopDist(s), s.tow.trailLen
+    local k, b, e = Drive.towArcAt(prof, at)
+    if k and (prof.s[b] <= s.lastSNow or at > prof.s[e + 1] + tail + s.vehicleProfile.halfL + base) then k = nil end
+    if not k and not hit then return end
+    s.towStop = { s = k and prof.s[b] - TUNE.TOW_BEND_STOP_M or at - base,
+        k = hit and k and at <= prof.s[e + 1] + tail and k or nil, b = b, e = e }
 end
 
 -- 判堵中點雲沒變也要再問一次：外拉線看得夠遠了、原線證明上次缺的條件（看不全、朝向讀不到、有人經過、車還沒對上線）可能好了、
--- 停住後要試換小半徑。看不全的每多看到 4 m 一次，其他每秒最多一次。
+-- 停住後要試換小半徑。看不全的看到需要的地方就問、還沒到每多看 4 m 問一次，其他每秒最多一次。
 function Drive.towRetry(s, now)
     local again, why, ts, tb = Drive.towExitAgain(s), s.towLineWhy, s.towStop, s.towBends
     if not why or why == "long" then return again end
-    if why == "cover" then return again or visibleEndS(s.sensor, s.lastSNow) >= s.towLineVis + 4 end
+    if why == "cover" then return again or visibleEndS(s.sensor, s.lastSNow) >= s.towLineVis end
     if s.towLineAt and not (ts and ts.k and not (tb and tb.route == s.route and tb.tried[ts.k])) then return again end
     if now < (s.towLineNextMs or 0) then return again end
     s.towLineNextMs = now + 1000
@@ -16836,7 +16851,7 @@ function Drive.takeTowExit(s, playerNum, route, targetChanged, versionChanged)
     end
     s.towExitGuard = not exit.cap and exit or nil -- 換小半徑的彎照自己的弧速，不壓爬行
     if exit.cap then
-        s.towBends.cap, s.towBends.owe = exit.cap, exit.k -- 換好的線還欠一次證明（Drive.towGate）
+        s.towBends.cap, s.towBends.owe = exit.cap, math.max(s.towBends.owe or 0, exit.k) -- 換好的線還欠一次證明（Drive.towCheck）；最遠的那個彎包含前面的
     end
     return exit.shaped
 end
@@ -17089,7 +17104,8 @@ local function replan(s, vehicle, playerNum)
     if not sen.ready then return end
     s.towOnlyFixed = nil -- nil＝未試；只有所有換道候選都受固定幾何限制才免倒車
     s.planGroupC, s.towLineWhy, s.towLineM, s.towLineArc = nil, nil, nil, nil -- 原線證明（Drive.towLineClear）的群尾與本輪結果
-    s.towLineAt, s.towStop = nil, nil
+    s.towLineAt, s.towStop, s.towHold = nil, nil, nil
+    if s.tow and finite(s.tow.trailLen) and not s.dodging then Drive.towCheck(s, playerNum) end
     if s.dodgeBlockReason == "tow-align" then s.dodgeBlockReason = nil end
     if s.fbFail then s.fbFail.body = nil end
     local handoff = false
@@ -17475,7 +17491,8 @@ local function replan(s, vehicle, playerNum)
     -- 寬帶是新資訊：一般帶鎖的 latch 讓第一輪寬帶照跑候選鏈（還是 corner 就以寬帶再鎖；0929v 審查：
     -- 否則彎道旁堵住時寬帶掃完卻從不規劃路外縫，倒車閘又當成判過）；寬帶升級同理，更寬一級照跑（1004c）。
     if s.blocked and s.cornerLatch and sen.hardN > 0 then
-        if s.lastSNow - s.cornerS < CORNER_RETRY_DIST
+        -- 會問原線的拖車不鎖：證明的缺項（看得夠遠、朝向讀到了）和換小半徑都要重跑這一輪才問得到（1222f）
+        if not (s.tow and s.profile.towArcR and (s.tow.trailLen or 1e9) < TUNE.RAMP_LONG_M) and s.lastSNow - s.cornerS < CORNER_RETRY_DIST
                 and (not sen.wideDone or (s.cornerLatchWide or 0) >= (sen.wideDoneLevel or 1)) then
             s.planMode = "corner-latched"
             Drive.cornerCutPlan(s, vehicle, playerNum) -- 閂鎖對單一偏移鏈照舊成立；改線是閂鎖之後的退路（1017j）
@@ -18024,7 +18041,7 @@ local function replan(s, vehicle, playerNum)
     end
     -- 轉角版 chainAhead（1114c，Drive.cutDefer）：要承諾的線把車帶進轉角窄門之間、而轉角改線格網有解＝延後 why=cut，停住後判堵交給改線
     mode, a = Drive.cutDefer(s, vehicle, playerNum, mode, a, b, c, d, offL)
-    if s.tow and (mode == "blocked" or mode == "clear") then mode, a = Drive.towGate(s, playerNum, mode, a) end
+    if s.tow then mode, a = Drive.towGate(s, playerNum, mode, a) end
     -- 候選與舊線共用工作表，失敗後不能沿用舊 prefix；defer 不是淨空。
     -- 停止約束跨輪存續，只有 setOffset 成功或真正 clear 的遲滯完成才解除。
     if s.dodgeHandoffHold then
@@ -19583,7 +19600,9 @@ local function stepFollow(s, vehicle, playerNum, now)
                 -- It consumes this completed immutable snapshot even when sig is unchanged.
                 footprintSnapshot(s, vehicle, playerNum, fwd, heading, vx, vy, latSigned)
                 updateReturnSnapshot(s, vehicle, playerNum, latSigned)
-                local towAgain = s.tow and s.blocked and Drive.towRetry(s, now) -- 先算：簽章同一輪也變時一樣要重給機會
+                -- 拖車：判堵的暫時理由可能好了；放行的範圍內冒出沒驗過的硬物格（簽章只是總和，換位置會剛好抵銷）。先算：簽章同一輪也變時一樣要重給機會
+                local towAgain = s.tow and (s.blocked and Drive.towRetry(s, now)
+                    or not s.blocked and s.towProof and Drive.towNewHard(s, s.towProof))
                 if not s.driveway and (s.sensor.sig ~= s.planSig or s.clearStreak > 0 or s.dodging or towAgain) then
                     s.planSig = s.sensor.sig
                     -- replan 牆鐘（現場分佈，歸因用 GameProfiler）：前後各讀一次時鐘，最多每 REPLAN_CLOCK_MS 量一次；
