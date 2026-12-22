@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1222g"
+Drive.REV = "1222h"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -901,6 +901,7 @@ TUNE.RETURN_NOLOCK_KMH = 10
 TUNE.WIDE_SCAN_KMH = 5
 TUNE.WIDE_ARM_SAME_M = 6 -- 判堵錨離武裝時的錨超過這個距離＝換了一個堵點（Drive.blockedAtStop 解除武裝）
 TUNE.TOW_BEND_STOP_M = 3 -- 拖車彎前停點離弧起點（Drive.towStopNote）：判堵煞停會多滑一兩公尺，不能滑進弧裡
+TUNE.TOW_HIT_NEAR_M = 3 -- 車前這個距離內的硬點下一輪可能已滑出快照（SCAN_NEAR 2 m＋一格；Drive.towGate）
 -- 寬帶逐級加大（1004c，使用者 2026-10-04「障礙多的地方不要太早判定繞遠路，逐漸掃描加大、找得到回到道路的路線就走，
 -- 真的都不行才考慮繞道」）：停點寬帶判完仍堵（且不是跑道不夠）就升一級重掃（MDADSensor WIDE2，±19.5），最寬那級
 -- 判完倒車／改道才能動；每次倒車後的新嘗試從第一級重來（Drive.wideJudge）。第二級的判堵候選鏈只搜外圈
@@ -10911,6 +10912,10 @@ function Drive.sweepHit(s, sen, tag, a, b, c, offL, sk, wx, wy, i, ox, oy, clear
     elseif sk <= c then phase = 3
     else phase = 4 end
     s.sweepHitBody = body or "tractor" -- blocked 事件 kind：候選是牽引車還是掛車撞到（復盤拖車繞不過）
+    -- 車正在走的線（原線、承諾線）上掛車會掃到的新格：停住時它可能已滑出掃描近端，記著給 Drive.towGate
+    if body == "trailer" and (tag == "tow-line" or tag == "guard" or tag == "guard-probe") and Drive.towNew(s, i) then
+        s.towProof.hit = { s = sen.hardS[i], at = sk }
+    end
     -- 候選鏈摘要（2026-10-10；replan 起頭歸零，blocked 事件 p1..p4／tag0 ph0 hx0 hy0）：本次 replan 各段失敗數＋第一個失敗
     if phase == 1 then s.sfP1 = (s.sfP1 or 0) + 1
     elseif phase == 2 then s.sfP2 = (s.sfP2 or 0) + 1
@@ -11147,7 +11152,7 @@ local function sweepLine(s, lx, ly, ln, lS0, lS1,
         local sg = tw.axisSign or 1
         if ul > 1e-6 then tdx, tdy = sg * ux / ul, sg * uy / ul end
     end
-    if (tag == "tow-exit" or tag == "tow-line") and not tdx then
+    if not tdx and (tag == "tow-exit" or tag == "tow-line" or parkedOnly and Drive.towNewHard(s)) then
         s.dodgeBuildReason = "tow-heading"
         return false, 99, lS0, 1, lS0
     end
@@ -12203,7 +12208,8 @@ function Drive.towNew(s, i)
     local p, sen, reach = s.towProof, s.sensor, s.bodyReach
     if not p or p.prof ~= s.profile or s.lastSNow > p.c then return false end
     local hs, x, y = sen.hardS[i], sen.hardX[i], sen.hardY[i]
-    return hs >= s.lastSNow - s.tow.trailLen - reach and hs <= p.c + reach and math.abs(sen.hardL[i]) <= 2 * reach
+    -- 原線被新格擋住、正在找繞行（towHold＝false）：整條候選線上的新格都算，不只證明的範圍
+    return hs >= s.lastSNow - s.tow.trailLen - reach and (s.towHold == false or hs <= p.c + reach) and math.abs(sen.hardL[i]) <= 2 * reach
         and (p.seen[(x - x % 1) * 100000 + (y - y % 1)] or 0) < (sen.hardB[i] > 0 and 2 or 1)
 end
 
@@ -12251,6 +12257,7 @@ function Drive.towCheck(s, playerNum)
         if rs > want then tb.owe, want = nil, 0 end
     end
     if want == 0 and not p then return end
+    if p and p.hit and p.hit.s > rs + TUNE.TOW_HIT_NEAR_M then p.hit = nil end -- 還看得到：下面重驗，還撞得到會再記
     if Drive.towLineClear(s, playerNum, math.min(math.max(want, p and p.c or 0), prof.length), true) then
         if want > 0 then tb.owe = nil end
     elseif want == 0 and (s.towLineWhy or "owner") == "owner" then
@@ -12262,6 +12269,12 @@ end
 
 -- replan 的判決出口（拖車）：該先證明的沒過＝判堵；判堵先問原線；照原線走時先為更遠的擋線點收速。
 function Drive.towGate(s, playerNum, mode, a)
+    -- 掛車會掃到的那一格滑出掃描近端（MDADSensor SCAN_NEAR＝車前 2 m）：看不到不等於拿走了，維持判堵到掛車過去或交還
+    local p = s.towProof
+    local hit = p and p.prof == s.profile and s.lastSNow <= p.c and p.hit
+    if hit and hit.s <= s.lastSNow + TUNE.TOW_HIT_NEAR_M then
+        s.towHold, s.towLineWhy, s.towLineAt, mode = false, "trailer", math.max(hit.at, s.lastSNow), "blocked"
+    end
     -- 新東西擋住原線時，找縫從它前面就讓開、中間沒有改寫弧＝承諾繞行（候選線已替掛車驗過這些新的格）；欠證明的彎沒有例外
     if s.towHold or s.towHold == false and (mode ~= "dodge" or a > s.towLineAt or Drive.lastTowArc(s, a, s.towLineAt)) then
         s.towOnlyFixed, s.dodgeBlockReason = false, "tow-line"

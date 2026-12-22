@@ -34788,6 +34788,58 @@ function drive.scenarioTowLine()
     rounds(2)
     checkTrue(e and st.blocked and st.towLineWhy == "trailer" and Dr.blockedAtStop(st, dveh._x, dveh._y),
         "(tb-late) 承諾之後才冒出、只有掛車掃得到的桿也要停（承諾=" .. tostring(e) .. " tlw=" .. tostring(st.towLineWhy) .. " " .. why(st) .. "）")
+    -- (tb-near) 車已在彎裡才冒出、煞停時桿子滑出掃描近端（車前 2 m）：看不到不等於拿走了，不能又起步。原線與承諾線各一次
+    local function seat(s, kmh)
+        local p, i = st.profile, 1
+        while p.s[i + 1] < s do i = i + 1 end
+        local t = (s - p.s[i]) / (p.s[i + 1] - p.s[i])
+        dveh._x, dveh._y = p.x[i] + (p.x[i + 1] - p.x[i]) * t, p.y[i] + (p.y[i + 1] - p.y[i]) * t
+        setHeading(dveh, p.segH[i])
+        dveh._speed = kmh
+        rounds(1)
+    end
+    st = arm(function() bend(57, 3)() drive.putPost(80, 20) end)
+    rounds(4)
+    e = st.dodging
+    for s = 42, 59 do seat(s, 11) end
+    drive.putPost(60, 2)
+    seat(59.5, 11)
+    seat(60, 7)
+    seat(60.5, 0)
+    rounds(8)
+    checkTrue(e and st.blocked and not st.dodging and Dr.blockedAtStop(st, dveh._x, dveh._y), "(tb-near) 承諾線：停住後看不到那根桿也不起步（承諾="
+        .. tostring(e) .. " dodging=" .. tostring(st.dodging) .. " hard=" .. st.sensor.hardN .. " " .. why(st) .. "）")
+    -- (tb-blind) 新桿冒出那一輪讀不到掛車朝向：當成沒驗過，不能記成驗過
+    st = arm(function() bend(57, 3)() drive.putPost(80, 20) end)
+    rounds(4)
+    e, heading = st.dodging, false
+    drive.putPost(60, 2)
+    rounds(1)
+    heading = true
+    rounds(3)
+    checkTrue(e and st.blocked, "(tb-blind) 朝向讀不到那一輪冒出的桿，之後照樣要停（承諾=" .. tostring(e) .. " dodging=" .. tostring(st.dodging)
+        .. " " .. why(st) .. "）")
+    -- (tb-pair) 彎後一前一後兩根新桿：繞得過第一根，但掛車會掃到第二根（在證明範圍外）＝不承諾
+    geo.halfW = 1.13
+    st = arm(bend(57, 3))
+    e = st.blocked
+    drive.putPost(74, 14)
+    drive.putPost(79, 18)
+    rounds(3)
+    checkTrue(not e and st.blocked and not st.dodging, "(tb-pair) 第二根只有掛車構得到也不承諾（dodging=" .. tostring(st.dodging)
+        .. " offL=" .. tostring(st.fstate.offL) .. " " .. why(st) .. "）")
+    geo = { halfW = 1.1, L2 = 4.2, hitchToRear = 5.6, halfL = 2.8, boxBack = 2.8, trailLen = 7.49 }
+    st = arm(bend(58, 3))
+    e = st.blocked
+    for s = 42, 63 do seat(s, 16) end
+    b = st.blocked
+    drive.putPost(64, 6)
+    seat(64, 16)
+    seat(65, 11)
+    seat(66, 0)
+    rounds(8)
+    checkTrue(not e and not b and st.blocked and st.sensor.hardN == 0, "(tb-near) 原線：停住後看不到那根桿也不起步（前=" .. tostring(b)
+        .. " hard=" .. st.sensor.hardN .. " " .. why(st) .. "）")
     geo = {}
     -- (tb-short) 換好後的證明只到掛車出彎：之後彎後冒出短牆，要停在彎前，不能開進彎才停
     st = arm(bend(58, 3))
