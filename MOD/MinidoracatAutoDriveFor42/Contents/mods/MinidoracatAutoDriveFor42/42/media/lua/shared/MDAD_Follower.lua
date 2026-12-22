@@ -898,7 +898,7 @@ function MDADFollower.despikeRoute(route)
     local sw, ss, sa = route.segWidth, route.segSurface, route.segArcR
     if type(sw) ~= "table" then sw = nil end
     if type(ss) ~= "table" then ss = nil end
-    -- segArcR（拖車改寫弧的規劃半徑，Trailer.shape）：原段照抄，合併／收直出來的新段不是弧（0）
+    -- segArcR／segArcI（拖車改寫弧的規劃半徑、轉角，Trailer.shape）：A 記原段號，最後換回；合併／收直出來的新段不是弧（0）
     if type(sa) ~= "table" then sa = nil end
     local found = false
     for i = 2, n - 1 do
@@ -913,7 +913,7 @@ function MDADFollower.despikeRoute(route)
         if np >= 2 then
             if W then W[np - 1] = sw[i - 1] end
             if S then S[np - 1] = ss[i - 1] end
-            if A then A[np - 1] = sa[i - 1] end
+            if A then A[np - 1] = sa[i - 1] > 0 and i - 1 or 0 end
         end
         -- 新點進來後回頭看上一個頂點；刪掉後新的上一個頂點可能又成反折（連續鋸齒）
         while np >= 3 do
@@ -983,7 +983,13 @@ function MDADFollower.despikeRoute(route)
     out.pts, out.despiked = P, removed
     if W then out.segWidth = W end
     if S then out.segSurface = S end
-    if A then out.segArcR = A end
+    if A then
+        local si, R, I = route.segArcI, {}, {}
+        for k = 1, #A do
+            R[k], I[k] = sa[A[k]] or 0, si and si[A[k]] or 0
+        end
+        out.segArcR, out.segArcI = R, I
+    end
     return out
 end
 
@@ -1094,8 +1100,8 @@ function MDADFollower.begin(route, maxSpeed, navVersion, vehicleProfile, style, 
     if window ~= nil and n < 2 then return nil, "window" end
     -- 拖車改寫弧（Trailer.shape 的 segArcR，raw 段索引）：改寫線遠超圓角 source 容量，弧點照抄成 LINE＝Follower 看不到曲率、
     -- 沒有弧段前饋／切線追蹤／弧上即時帽，純追跡切弦內切（正式服 0.23.0 拖車轉角 ld 0.5–1.55m、curveKappa 恆 0）。
-    -- 照抄的段 source 兩端同一 raw 段：標回 SEG_ARC、半徑＝規劃半徑。towArcR（剖面段索引→R，稀疏）只給 telemetry 分辨。
-    local arcR, towArcR = route.segArcR, nil
+    -- 照抄的段 source 兩端同一 raw 段：標回 SEG_ARC、半徑＝規劃半徑。towArcR／towArcI（剖面段索引→R／轉角，稀疏）。
+    local arcR, arcI, towArcR, towArcI = route.segArcR, route.segArcI, nil, nil
     if type(arcR) ~= "table" then arcR = nil end
     if n >= 2 then
         for i = 1, n - 1 do
@@ -1105,8 +1111,8 @@ function MDADFollower.begin(route, maxSpeed, navVersion, vehicleProfile, style, 
                 and arcR[segSourceA[i]]
             if isFinite(r) and r > 0 then
                 segKind[i], filletRadius[i] = MDADDynamics.SEG_ARC, r
-                towArcR = towArcR or {}
-                towArcR[i] = r
+                towArcR, towArcI = towArcR or {}, towArcI or {}
+                towArcR[i], towArcI[i] = r, arcI and arcI[segSourceA[i]]
             end
         end
     end
@@ -1172,6 +1178,7 @@ function MDADFollower.begin(route, maxSpeed, navVersion, vehicleProfile, style, 
         segSourceB = segSourceB,
         filletRadius = filletRadius,
         towArcR = towArcR, -- 拖車改寫弧（剖面段索引→規劃半徑；沒拖或沒改寫＝nil）
+        towArcI = towArcI, -- 同上，→原路線第幾點的轉角（Trailer.shape segArcI）
         segAccel = segAccel,
         segBrake = segBrake,
         segLat = segLat,

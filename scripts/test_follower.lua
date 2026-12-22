@@ -5505,6 +5505,7 @@ do
         for i = 1, #clean.segArcR do
             if clean.segArcR[i] > 0 then
                 arcAfter = arcAfter + 1
+                if clean.segArcI[i] ~= 3 then aligned = false end -- 轉角索引跟著弧段走（原路線第 3 點）
                 local dx, dy = clean.pts[i * 2 + 1] - clean.pts[i * 2 - 1], clean.pts[i * 2 + 2] - clean.pts[i * 2]
                 if math.abs(math.sqrt(dx * dx + dy * dy) - 0.5) > 0.05 then aligned = false end
             end
@@ -5518,6 +5519,11 @@ do
         segSurface = { "paved", "paved", "paved", "paved" }, segArcR = { 0, 5, 0, 0 } })
     checkTrue(#merged.pts == 8 and #merged.segArcR == 3 and merged.segArcR[2] == 0,
         "(4b) 弧段後的微反折撤點：合併段 segArcR＝0（實得 " .. tostring(merged.segArcR and merged.segArcR[2]) .. "）")
+    -- (4c) 反折在弧段前面：段號前移後，弧段的半徑與轉角索引照樣對到自己那一段
+    merged = F.despikeRoute({ pts = { 0, 0, 10, 0, 10.5, 0, 10.2, 0, 20, 0, 20.5, 0.05 }, segWidth = { 8, 8, 8, 8, 8 },
+        segSurface = { "paved", "paved", "paved", "paved", "paved" }, segArcR = { 0, 0, 0, 0, 7 }, segArcI = { 0, 0, 0, 0, 9 } })
+    checkTrue(#merged.segArcI == #merged.segArcR and merged.segArcR[#merged.segArcR] == 7 and merged.segArcI[#merged.segArcI] == 9,
+        "(4c) 反折在前：弧段的轉角索引跟著走（實得 " .. table.concat(merged.segArcI, ",") .. "）")
 end
 
 scenario("1012d：弧上往彎外偏——cross-track 依側向需求 v²κ 加權（只加往外），外漂減、切內與出彎不變（正式服 0.28 左彎外側車道 40–80 km/h 擦樹）")

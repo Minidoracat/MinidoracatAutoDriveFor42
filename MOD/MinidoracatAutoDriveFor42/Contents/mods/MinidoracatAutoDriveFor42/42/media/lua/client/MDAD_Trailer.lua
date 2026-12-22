@@ -586,6 +586,7 @@ end
 -- towBlockedR＝{r1,r2,...}（每個不可過轉角的路口方塊半對角線＝兩臂半路寬的斜邊；Driver 改道避讓圈要蓋住整個轉角）、
 -- segArcR＝每段的規劃圓弧半徑（0＝不是弧）：改寫線 0.5m 一點、遠超 Follower 圓角 source 容量，不標的話 Follower 只看到
 -- 逐點小折線——沒有弧段前饋、切線追蹤與弧上即時帽，純追跡切弦內切（正式服 0.23.0 拖車轉角 ld 0.5–1.55m）。
+-- segArcI＝那段弧屬於原路線第幾點的轉角（0＝不是弧）：換單彎半徑要認得是哪一個彎，用座標猜在折返路線上會認錯（1222e）。
 -- 同一個原始 route table 快取（Driver 用原始 identity 比對 cutover）。
 local cacheA, cacheB = nil, nil -- 最近兩條（現行＋cutover 新線）；不用弱表
 
@@ -599,8 +600,8 @@ function T.shape(route, tow, tractorHalfW, tractorFront, exit, caps)
     local np = #pts / 2
     local g = { L2 = tow.L2, rear = tow.hitchToRear, hw = tow.halfW,
         front = tractorFront or 4, thw = tractorHalfW or 1.2 }
-    local out, ow, os, oa, blocked, blockedR, arcN = {}, {}, {}, {}, {}, {}, 0
-    local exitEnd, clipped
+    local out, ow, os, oa, oi, blocked, blockedR, arcN = {}, {}, {}, {}, {}, {}, {}, 0
+    local exitEnd, clipped, node
     -- fold＝true（轉角規劃出來的點）：新點讓上一段反向（>90°；規劃點 0.5m 一點、圓弧 R≥4，正常每點
     -- 只轉幾度）就撤掉上一點再比。相鄰轉角段很短時，前一個轉角的轉出點已畫進本段、本轉角的外靠點又從
     -- 段中起算＝線往回折（0.13.1 正式服 StepVan＋掛車：90° 左轉接 13m 後 28° 彎，改寫線在 (10853,9976)
@@ -614,15 +615,17 @@ function T.shape(route, tow, tractorHalfW, tractorFront, exit, caps)
             if ux * vx + uy * vy > 0 then break end
             if exitEnd and k <= exitEnd then clipped = true end
             out[k], out[k - 1] = nil, nil
-            ow[#ow], os[#os], oa[#oa] = nil, nil, nil
+            ow[#ow], os[#os], oa[#oa], oi[#oi] = nil, nil, nil, nil
             k = k - 2
         end
-        if k >= 2 then ow[#ow + 1], os[#os + 1], oa[#oa + 1] = w, surf, arcR or 0 end
+        arcR = arcR or 0
+        if k >= 2 then ow[#ow + 1], os[#os + 1], oa[#oa + 1], oi[#oi + 1] = w, surf, arcR, arcR > 0 and node or 0 end
         out[k + 1], out[k + 2] = x, y
     end
     push(pts[1], pts[2], sw[1], ss[1])
     local exitNode, exitUsed
     for i = 2, np - 1 do
+        node = i
         local px, py = pts[i * 2 - 3], pts[i * 2 - 2]
         local nx, ny = pts[i * 2 - 1], pts[i * 2]
         local qx, qy = pts[i * 2 + 1], pts[i * 2 + 2]
@@ -716,10 +719,10 @@ function T.shape(route, tow, tractorHalfW, tractorFront, exit, caps)
     if exit and not exitEnd then return nil, "no-vertex" end
     push(pts[np * 2 - 1], pts[np * 2], sw[np - 1], ss[np - 1])
     -- 最後一段寬度／路面補齊（push 以「前一段」屬性記，最後一點需要 np-1 段）
-    while #ow < #out / 2 - 1 do ow[#ow + 1], os[#os + 1], oa[#oa + 1] = sw[np - 1], ss[np - 1], 0 end
+    while #ow < #out / 2 - 1 do ow[#ow + 1], os[#os + 1], oa[#oa + 1], oi[#oi + 1] = sw[np - 1], ss[np - 1], 0, 0 end
     local shaped = {}
     for k, v in pairs(route) do shaped[k] = v end
-    shaped.pts, shaped.segWidth, shaped.segSurface, shaped.segArcR, shaped.towArcN = out, ow, os, oa, arcN
+    shaped.pts, shaped.segWidth, shaped.segSurface, shaped.segArcR, shaped.segArcI, shaped.towArcN = out, ow, os, oa, oi, arcN
     shaped.towBlocked, shaped.towBlockedR = blocked, blockedR
     shaped.towSource = route
     if plain then cacheB, cacheA = cacheA, { route = route, tow = tow, shaped = shaped } end
