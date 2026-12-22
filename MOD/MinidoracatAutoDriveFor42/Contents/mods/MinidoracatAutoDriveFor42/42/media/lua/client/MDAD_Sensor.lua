@@ -1400,6 +1400,16 @@ local function seekSeg(p, idx, s)
     return idx
 end
 
+-- 弧上第 idx 段往鄰段 j 要轉的角：鄰段也是弧＝轉到兩段的平均、是相切的直線＝轉到那條直線的朝向；差太多（折點）不轉。
+local function arcTurn(p, idx, j)
+    local h = p.segH[j]
+    if h == nil then return 0 end
+    h = h - p.segH[idx]
+    if h > math.pi then h = h - 2 * math.pi elseif h < -math.pi then h = h + 2 * math.pi end
+    if h > 0.35 or h < -0.35 then return 0 end
+    return p.segKind[j] == MDADDynamics.SEG_ARC and h * 0.5 or h
+end
+
 -- 算出弧長 s 處的中心點與橫向法向，就地寫進 state（不回 table）。
 -- 法向：段朝向 h 的前向是 (cos h, sin h)，數學逆時針轉 90° 得 (-sin h, cos h)，
 -- 與 MDADFollower 的 heading 慣例同一個平面定義；PZ 世界 Y 向南，此方向＝
@@ -1416,12 +1426,16 @@ local function centerAt(state, p, s)
     local ax, ay = p.x[idx], p.y[idx]
     state.cx = ax + (p.x[idx + 1] - ax) * t
     state.cy = ay + (p.y[idx + 1] - ay) * t
-    local h = p.segH[idx]
+    local h, kind = p.segH[idx], p.segKind
+    if kind and kind[idx] == MDADDynamics.SEG_ARC then
+        -- 弧在表裡是一段段短弦，照弦的朝向取樣時法向在接點跳一下，彎外兩側之間的格子就掃不到；弧內改用連續的朝向
+        h = h + arcTurn(p, idx, idx - 1) * (1 - t) + arcTurn(p, idx, idx + 1) * t
+    end
     state.nx = -sin(h)
     state.ny = cos(h)
 end
 
--- 本站（centerAt 之後）到下一站的步長。下一段是弧而且一步就到（含剛好踩在弧起點）也照弧的步長。
+-- 本站（centerAt 之後）到下一站的步長。一步之內碰得到的弧（含剛好踩在弧起點、中間隔著短直段）都照弧的步長，取最緊的。
 -- segKind／filletRadius 與 segH 平行；沒有這兩欄的剖面＝沒有圓角資料，照舊步長。
 local function stepAfter(state, p, s, fine)
     local ds = fine and FINE_STEP or SCAN_STEP
@@ -1429,9 +1443,10 @@ local function stepAfter(state, p, s, fine)
     if kind == nil or fr == nil then return ds end
     local idx, ARC = state.segIdx, MDADDynamics.SEG_ARC
     local r = kind[idx] == ARC and fr[idx] or 0
-    if kind[idx + 1] == ARC and p.s[idx + 1] <= s + ds then
-        local nr = fr[idx + 1]
-        if r <= 0 or nr < r then r = nr end
+    local j = idx + 1
+    while j < p.n and p.s[j] <= s + ds do
+        if kind[j] == ARC and (r <= 0 or fr[j] < r) then r = fr[j] end
+        j = j + 1
     end
     if r <= 0 then return ds end
     local bias = state.bandBias

@@ -300,14 +300,14 @@ do
     local function corner(k) local p = route.pts return T.cornerOf(p[2*k-3],p[2*k-2],p[2*k-1],p[2*k],p[2*k+1],p[2*k+2],8,8) end
     for k = 2, 3 do
         local plan, n, xs = T.bendPlan(corner(k), tow, 0.79, 4, 18)
-        local bent = plan and radii(T.shape(route, tow, 0.79, 4, plan)) or {}
+        local bent = plan and radii(T.shape(route, tow, 0.79, 4, nil, { [k] = plan.R })) or {}
         check(plan and plan.R == 18 and plan.a == 0 and n > 20 and xs[1] ~= nil and base[1] > 18
             and bent[k - 1] == 18 and bent[4 - k] == base[4 - k],
             string.format("(bend) 只有第 %d 個彎換成 R18（原 %s → %s）", k - 1, table.concat(base, "/"), table.concat(bent, "/")))
     end
     check(T.shape(route, tow, 0.79, 4) == before, "(bend-cache) 換小半徑不寫進路線快取")
-    local none, why = T.shape(route, tow, 0.79, 4, { nx = 1, ny = 1, bend = 18 })
-    check(none == nil and why == "no-vertex", "(bend-vertex) 路線上沒有那個轉角就不換")
+    local both = radii(T.shape(route, tow, 0.79, 4, nil, { [2] = 18, [3] = 12 }))
+    check(both[1] == 18 and both[2] == 12, "(bend-both) 兩個彎的上限同時生效（" .. table.concat(both, "/") .. "）")
 end
 for _, route in ipairs({
     { pts = { 6476.29,14609.36, 6592.01,14608.09, 6493,14558.5 }, segWidth = { 6, 8 } },

@@ -546,12 +546,12 @@ function T.planCorner(c, g)
 end
 
 -- 單彎換小半徑（1222c，Driver Drive.towBendTry）：同一個轉角把半徑上限壓到 capR 重排，外靠量、掛車出路容許、切點份額照
--- planCorner 原規則。回 (plan, 點數, 座標暫存 XS、YS)；plan.bend＝capR，交給 shape 當 exit 只改這一個轉角。
+-- planCorner 原規則。回 (plan, 點數, 座標暫存 XS、YS)；採用時把 plan.R 放進 shape 的 caps（轉角索引→上限）。
 function T.bendPlan(c, tow, thw, front, capR)
     c.capR = capR
     local plan = T.planCorner(c, { L2 = tow.L2, rear = tow.hitchToRear, hw = tow.halfW, front = front, thw = thw })
     if not plan then return nil end
-    plan.nx, plan.ny, plan.bend = c.nx, c.ny, capR
+    plan.nx, plan.ny = c.nx, c.ny
     local n = candidate(c, plan.a, plan.b, plan.R, plan.ramp, plan.approach, plan.exitLen, nil)
     return plan, n, XS, YS
 end
@@ -589,10 +589,11 @@ end
 -- 同一個原始 route table 快取（Driver 用原始 identity 比對 cutover）。
 local cacheA, cacheB = nil, nil -- 最近兩條（現行＋cutover 新線）；不用弱表
 
-function T.shape(route, tow, tractorHalfW, tractorFront, exit)
+function T.shape(route, tow, tractorHalfW, tractorFront, exit, caps)
     if type(route) ~= "table" or type(tow) ~= "table" then return route end
-    if not exit and cacheA and cacheA.route == route and cacheA.tow == tow then return cacheA.shaped end
-    if not exit and cacheB and cacheB.route == route and cacheB.tow == tow then return cacheB.shaped end
+    local plain = not exit and not caps -- 改過彎的不進快取
+    if plain and cacheA and cacheA.route == route and cacheA.tow == tow then return cacheA.shaped end
+    if plain and cacheB and cacheB.route == route and cacheB.tow == tow then return cacheB.shaped end
     local pts, sw, ss = route.pts, route.segWidth, route.segSurface
     if type(pts) ~= "table" or type(sw) ~= "table" or type(ss) ~= "table" then return route end
     local np = #pts / 2
@@ -640,12 +641,9 @@ function T.shape(route, tow, tractorHalfW, tractorFront, exit)
             if j == exitNode then c.entryRoom = (c.armIn or c.lenIn) - exitUsed end
         end
         local here = exit and exit.nx == nx and exit.ny == ny and (not exit.index or exit.index == i)
-        if here and exit.bend then
-            if not c then return nil, "no-corner" end
-            c.capR, exitEnd = exit.bend, 0
-        end
+        if c and caps then c.capR = caps[i] end
         local plan = c and T.planCorner(c, g) or nil
-        if here and not exit.bend then
+        if here then
             if not plan then return nil, "no-corner" end
             if c.entryRoom and (exit.distIn > c.entryRoom
                     or exit.a ~= 0 and exit.approach - exit.sIn > c.entryRoom) then return nil, "entry-room" end
@@ -724,7 +722,7 @@ function T.shape(route, tow, tractorHalfW, tractorFront, exit)
     shaped.pts, shaped.segWidth, shaped.segSurface, shaped.segArcR, shaped.towArcN = out, ow, os, oa, arcN
     shaped.towBlocked, shaped.towBlockedR = blocked, blockedR
     shaped.towSource = route
-    if not exit then cacheB, cacheA = cacheA, { route = route, tow = tow, shaped = shaped } end
+    if plain then cacheB, cacheA = cacheA, { route = route, tow = tow, shaped = shaped } end
     return shaped
 end
 
@@ -1024,7 +1022,7 @@ function T.guard(s, vehicle, now, speedKmh)
     if phi and (abs(phi) > T.HITCH_SLOW or (finite(up) and up < T.TILT_SLOW)) then cap = T.CRAWL_KMH end
     -- 剖面實際建構的那條（Driver.profileRouteOf：清過微反折再改寫）；拿原始路線重算會把資料殘點
     -- 當成不可過轉角（2026-09-28 正式服 SemiTruck 在 (5180,11145) 反折點前停下交還）
-    local shaped = s.profileRoute or T.shape(s.route, tow, nil, nil, nil)
+    local shaped = s.profileRoute or T.shape(s.route, tow, nil, nil, nil, nil)
     local vx, vy = vehicle:getX(), vehicle:getY()
     local d, bx, by = T.nearestBlocked(shaped, vx, vy)
     if d then

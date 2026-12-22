@@ -85,6 +85,7 @@ IsoObjectType = { isMoveAbleObject = "isMoveAbleObject" }
 
 loadProduction("shared/MDAD_Dynamics.lua")
 loadProduction("shared/MDAD_Follower.lua") -- scenarioArcCoverage 用它建真圓角剖面
+loadProduction("client/MDAD_Trailer.lua") -- 同上：拖車改寫弧
 loadProduction("client/MDAD_Sensor.lua")
 
 -- =====================================================================
@@ -918,7 +919,7 @@ local function scenarioArcCoverage()
         local cx, cy = math.floor(p.x[ia]), math.floor(p.y[ia])
         for gx = cx - 40, cx + 40 do for gy = cy - 40, cy + 40 do
             local px, py = gx + 0.5, gy + 0.5
-            local bd, bl, bs = 1e18, 0, 0
+            local bd, bl, bs, bi, bu = 1e18, 0, 0, 0, 0
             for i = 1, p.n - 1 do
                 local ax, ay, dx, dy = p.x[i], p.y[i], p.x[i + 1] - p.x[i], p.y[i + 1] - p.y[i]
                 local l2 = dx * dx + dy * dy
@@ -926,11 +927,14 @@ local function scenarioArcCoverage()
                 local ex, ey = px - ax - dx * u, py - ay - dy * u
                 local d2 = ex * ex + ey * ey
                 if d2 < bd then
-                    bd, bl, bs = d2, -ex * math.sin(p.segH[i]) + ey * math.cos(p.segH[i]), p.s[i] + u * p.segLen[i]
+                    bd, bl, bs, bi, bu = d2, -ex * math.sin(p.segH[i]) + ey * math.cos(p.segH[i]), p.s[i] + u * p.segLen[i], i, u
                 end
             end
+            -- 最近點落在弧的頂點上＝彎外的楔形區，也算核心帶；弧以外的折點不算
+            local wedge = (bu == 0 or bu == 1) and bi >= ia and bi < ib
+            if wedge then bl = bl < 0 and -math.sqrt(bd) or math.sqrt(bd) end
             if bs > sa - 15 and bs < sb + 12 and math.abs(bl - eff) <= half - 1.2
-                    and math.abs(math.abs(bl) - math.sqrt(bd)) < 1e-6 then
+                    and (wedge or math.abs(math.abs(bl) - math.sqrt(bd)) < 1e-6) then
                 local h = hits[gx * KEY_MUL + gy]
                 local r = (h and h.n or 0) / rounds
                 if r < 1 then
@@ -951,6 +955,18 @@ local function scenarioArcCoverage()
         { "(broad) 12 m 路大圓角", broad, 2, 0 }, { "(stay) 停留繞行、帶心偏外 6 m", left, 6, 0 },
         { "(wide1) 寬帶一級", left, 0, 1 }, { "(wide2) 寬帶二級、小圓角", tight, 0, 2 },
     }
+    -- 拖車改寫弧（0.5 m 一點、弧長不整除時夾著短直段）：真的 bendPlan → shape → Follower
+    local tow = { L2 = 2.13, hitchToRear = 3.2, halfW = 0.68, trailLen = 5.1 }
+    local pts, w8, ss = { 100, 100, 180, 100, 180, 180 }, { 8, 8 }, { "paved", "paved" }
+    for R = 4, 10, 2 do
+        local plan = assert(MDADTrailer.bendPlan(MDADTrailer.cornerOf(100, 100, 180, 100, 180, 180, 8, 8), tow, 0.79, 4, R))
+        local bent = assert(MDADTrailer.shape({ pts = pts, segWidth = w8, segSurface = ss }, tow, 0.79, 4, nil, { [2] = R }))
+        local p = assert(MDADFollower.begin(bent, 120, 4, vp))
+        while not MDADFollower.stepBuild(p, 100000) do end
+        for level = 0, 2 do
+            cases[#cases + 1] = { "(tow) 拖車改寫弧 R" .. plan.R .. " 帶寬 " .. level .. " 級", p, 0, level }
+        end
+    end
     local crash
     for i, c in ipairs(cases) do
         local bad, worst, hits = gaps(c[2], c[3], c[4])
