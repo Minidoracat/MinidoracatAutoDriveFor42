@@ -1,0 +1,9 @@
+youtube:UAeUFjFvx2Q
+gif/follow-route.gif
+gif/tow-trailer-turn.gif
+gif/arrive-and-stop.gif
+en/02-hud-theme-wings-route.jpg
+en/10-dash-modern-en.jpg
+en/11-dash-retro-en.jpg
+en/05-autodrive-items-en.jpg
+en/06-autodrive-route-intersection-en.jpg

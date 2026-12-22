@@ -1,60 +1,50 @@
-[h1]🚗 Minidoracat MiniMap - AutoDrive[/h1]
-[h3]By Minidoracat[/h3]
+[b]在地图上选个目的地，车自己开过去，到了自己停。[/b]
+能拖挂车；碰一下方向盘就换你开。
 
-[hr][/hr]
+[img]https://images.steamusercontent.com/ugc/14196771969586262166/DD0976D292947C9BF9B5CCC1B1945E1AD5F2A516/[/img]
+[i]沿着蓝色路线，自己过弯、自己转进路口。[/i] ▶ [url=https://www.bilibili.com/video/BV1JEhX6fE8V]看宣传片[/url]
 
-用 GPS 导航仪规划道路路线，自动驾驶模块就会沿路开过去、到达目的地停车。
+必装：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]Minidoracat MiniMap[/url]、[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3789836701]Minidoracat UI Library[/url]｜单人、多人都能用｜可以中途加入
+⚠️ 移除后，本 MOD 的维修手册、GPS 和自动驾驶模块会消失，装在车上的也一样。
 
-[h2]📦 需要安装[/h2]
-[list]
-[*] 必装主 MOD：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]Minidoracat MiniMap[/url]
-[*] 必装 UI 框架：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3789836701]Minidoracat UI Library[/url]
-[*] 不兼容：Navigator（两者都用车辆仪表上方区域）
-[*] 拖车助推类 MOD（如 Ultimate Towing、Effortless Towing）：可以一起用；自动驾驶期间不应用它的助推，自己开车时照常生效
-[*] [b]中途加入／移除：[/b]都可以；移除后 GPS、自驾模块与车上装好的设备会消失
-[*] [b]界面语言：[/b]繁體中文、简体中文、English、日本語、한국어、Русский、Español、Português、Türkçe、Français、Polski、Deutsch（翻译有问题请反馈）
-[/list]
-系列 MOD 请都更新到最新版，更新后重新启动游戏。
+[h2]✨ 三个重点[/h2]
+[h3]选好地点就出发[/h3]
+一趟最多排 16 个目标，一站接一站开；想多待的点可以设成停靠。
 
-[h2]🚀 快速上手[/h2]
+[h3]拖着集装箱也能开[/h3]
+[img]https://images.steamusercontent.com/ugc/10387525297756457360/AF324AFC30C0BB3EE20F47203FC3FFB15FE8096D/[/img]
+靠右走、弯前减速，路被挡住会找空隙、倒车或改道，但还是可能撞到。僵尸能躲就躲，躲不开不会停车。
+
+[h3]随时换你开[/h3]
+碰方向盘、油门或刹车就换你，行程保留；也能设成松手后自动恢复。
+
+[h2]🚀 怎么开始[/h2]
 [olist]
-[*] 获取 [b]GPS 导航仪[/b]与[b]自动驾驶模块[/b]，搜刮位置与零件见完整说明
-[*] 站在车旁，[b]右键点击车辆或从车辆维修面板[/b]安装
-[*] 打开世界地图点击目的地规划路线
-[*] 坐上驾驶座，按仪表板上方的[b]启动自动驾驶[/b]
+[*] [b]拿自动驾驶模块：[/b]去军事基地的电子设备储藏、无线电工厂或电子产品店找，或学配方自己做（电工 6 级、螺丝刀）
+[*] [b]装上车：[/b]带螺丝刀、电工 1 级，在车旁右键点车 →「安装自动驾驶模块」（车上要有电瓶）
+[*] [b]选目的地：[/b]先坐上驾驶座，再开世界地图，在目的地点右键 →「设定导航目标」（沙盒要求时才需要 GPS）
+[*] [b]出发：[/b]发动引擎、停稳，按仪表板上方的「启动自动驾驶」，人要留在驾驶座
 [/olist]
 
-[h2]✨ 主要功能[/h2]
-[list]
-[*] [b]车载设备[/b]：GPS 与自驾模块是真正的车辆零件，可搜刮、合成或学配方
-[*] [b]多目标行程[/b]：最多 16 个目标，停靠点会等你按「继续自动驾驶」
-[*] [b]驾驶仪表与语音[/b]：可选现代或复古仪表，语音有 11 种语言、三种声音
-[*] [b]速度档位[/b]：一般档位舒适驾驶，MAX 过弯与绕行更积极
-[*] [b]随时接手[/b]：碰方向盘、油门或刹车就交还操控，行程保留
-[*] [b]智能行车[/b]：靠右避障、遇弯减速，路口停稳后可驶入短直车道
-[*] [b]堵死自救与改道[/b]：卡住会倒车脱困，路堵死时会从路外绕过或请求替代路线
-[*] [b]服务器可调[/b]：耗电、油耗、合成、搜刮与诊断收集均可在沙盒选项中设置
-[/list]
-🗺️ 地图 MOD 能否导航与自驾，取决于地图作者是否提供正确的道路数据。
-📖 [b]每项功能的详细说明、设置与常见问题：[/b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817845856]自動駕駛 AutoDrive MOD 完整說明：裝置取得、行程、駕駛行為與道路需求[/url]（繁体中文）
+[h2]❓ 常被问的[/h2]
+[b]做模块要的调频器去哪里找？[/b]军事基地的电子设备储藏、无线电工厂；拆东西拆不到。电工 6 级能自己做（电子废料 4、无线电接收器 1、电线 1）。
+[b]配方去哪里学？[/b]读「电子导航维修手册」（书店、图书馆、电子产品店）；电工 8 级也会自动学会。
+[b]玩到一半才加，还找得到吗？[/b]可以，找还没生成过物品的容器；没人去过的地方最容易。
+[b]不想找模块，可以直接用吗？[/b]沙盒关掉「自动驾驶需要自动驾驶模块」，支持的车就能免装。管理员可用代码 MinidoracatAutoDrive.AutopilotModule 生成。
+[b]MOD 地图能用吗？[/b]要看地图有没有正确的道路数据，[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817840347]支持列表在这里[/url]。
 
-[h2]🔗 Minidoracat 全系列[/h2]
-其他作品都在[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat 全系列收藏[/url]，按需自选订阅。
-作者的服务器：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]Minidoracat B42 PVE 服务器 MOD 合集[/url]（台湾主机、纯 PVE）。
+[h2]➕ 还有这些[/h2]
+11 款仪表板；11 种语言的语音；一键回家；用手机 App 叫车过来（要装兼容 MOD）；沙盒可调耗电、油耗和搜刮。
+📖 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817845856]完整说明：材料、设置、开不快的原因[/url]（繁体中文）
 
-[h2]💬 反馈与交流[/h2]
-[list]
-[*] [b]QQ交流群：[/b]1131095572（MOD问题反馈、更新通知）
-[*] GitHub Issues：https://github.com/Minidoracat/MinidoracatAutoDriveFor42/issues
-[*] Discord：https://discord.gg/Gur2V67
-[/list]
+[h2]📦 选装与语言[/h2]
+选装：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3816406671]Minidoracat 地图手表[/url]（有电、装了定位模块，戴着就能代替 GPS）
+不能和 Navigator 一起用。拖车助推 MOD 可搭配 Ultimate Towing、Effortless Towing。
+界面语言：繁體中文、简体中文、English、日本語、한국어、Русский、Español、Português、Türkçe、Français、Polski、Deutsch（翻译有问题请反馈）
 
-[h2]☕ 支持作者[/h2]
-觉得有帮助的话，请在这页点个 👍 赞、到 GitHub 给个 ⭐ 星星，让更多玩家找得到它。
-MOD 永远免费。喜欢的话可以请我喝杯咖啡，赞助会用在服务器与 MOD 开发上；源代码公开在 GitHub。
-[url=https://ko-fi.com/minidoracat][img]https://raw.githubusercontent.com/Minidoracat/workshop-resources/refs/heads/main/badges/badge_kofi.png[/img][/url] [url=https://github.com/Minidoracat/MinidoracatAutoDriveFor42][img]https://raw.githubusercontent.com/Minidoracat/workshop-resources/refs/heads/main/badges/badge_github.png[/img][/url]
-
-[b]#Minidoracat[/b]
+🔗 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat 全系列合集[/url]｜[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]作者的服务器 MOD 合集[/url]（台湾主机、纯 PVE）
+💬 QQ交流群：1131095572（MOD问题反馈、更新通知）｜[url=https://github.com/Minidoracat/MinidoracatAutoDriveFor42/issues]反馈问题（GitHub）[/url]｜[url=https://discord.gg/Gur2V67]Discord[/url]
+☕ 觉得有帮助，请在这页点个 👍 赞。MOD 永远免费，也可以[url=https://ko-fi.com/minidoracat]请我喝杯咖啡[/url]。
 
 Workshop ID: 3792675881
 Mod ID: MinidoracatAutoDriveFor42
