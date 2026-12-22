@@ -428,6 +428,7 @@ Separate 0–500% power and extra-fuel settings for GPS and autodrive (default 5
 [*] Stop the server and back up the Uploads folder in both locations.
 [*] Move the whole Uploads folder out of the mod_storage location. Do not just delete the files inside it, and do not leave an empty Uploads folder.
 [*] Start the server. It continues from the older location, or starts fresh if there is nothing there. Records you moved away can only be read from your backup.
+[*] Wait until a player who shares diagnostics finishes one autodrive trip, then check the server log. Nothing is checked at startup.
 [*] If it is still paused, stop the server and move the Uploads folder out of both locations. Collection then starts fresh.
 [/olist]
 Do not delete the state file or overwrite the new folder with the old one.

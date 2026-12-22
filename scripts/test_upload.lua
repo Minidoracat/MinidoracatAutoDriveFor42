@@ -3279,9 +3279,13 @@ scenario("1223: resume after 0.41.0 wrote into the new root")
     resumes("only clips arrived in the gap")
     check(fs.new[sum(2)]:sub(1, #row(3)) == row(3), "current legacy summary is copied before appending")
     old, new = gap()
-    old[idx], new[idx] = head .. c(1) .. c(2) .. "S\t2\n", head .. "S\t1\n"
+    old[idx], new[idx], old[sum(2)] = head .. c(1) .. c(2) .. "S\t2\n", head .. "S\t1\n", row(30)
     set(old, new)
     checkEq(resumes("legacy newer than the new root"), 1, "possible gap in older data is announced")
+    old, new = gap()
+    new[sum(2)] = row(2)
+    set(old, new)
+    resumes("next slot holds the previous cycle")
     old, new = gap()
     old[idx], new[idx], new[sum(1)] = nil, nil, nil
     old[sum(1)], old[sum(2)], old[clip1], new[clip2] = nil, nil, nil, nil
@@ -3295,6 +3299,22 @@ scenario("1223: resume after 0.41.0 wrote into the new root")
         ["legacy already has a state file"] = function(o) o[state] = "ready\n" end,
         ["new index missing"] = function(o, n) n[idx] = nil end,
         ["empty first summary with nothing before it"] = function(o, n) n[sum(1)] = "" end,
+        ["empty second summary with no first one"] = function(o, n)
+            n[idx], n[sum(2)], n[sum(1)], o[sum(1)] = head .. c(1) .. "S\t2\n", "", nil, nil
+        end,
+        ["same before the first migration"] = function(o, n)
+            o[idx], o[sum(2)], o[sum(1)] = head .. c(1) .. "S\t2\n", "", nil
+            for k in pairs(copy(n)) do n[k] = nil end
+        end,
+        ["empty summary after a finished move"] = function(o, n)
+            o[idx], o[sum(2)], o[state] = head .. c(1) .. "S\t2\n", "", "ready\n"
+            for k in pairs(copy(n)) do n[k] = nil end
+        end,
+        ["same in the new root"] = function(o, n)
+            n[idx], n[sum(2)], n[state] = head .. c(1) .. "S\t2\n", "", "ready\n"
+        end,
+        ["lost switch row, current in both roots"] = function(o, n) n[sum(2)] = row(50) end,
+        ["lost switch row, current only in the legacy root"] = function(o, n) n[sum(1)], n[sum(2)] = nil, row(50) end,
     }) do
         old, new = gap()
         change(old, new)
@@ -3317,6 +3337,39 @@ scenario("1223: resume after 0.41.0 wrote into the new root")
     set({ [idx] = head .. c(1) .. "S\t2\n", [clip1] = "legacy", [sum(1)] = full, [sum(2)] = "" }, {})
     checkEq(resumes("interrupted rotation before the first migration"), 0, "plain migration is not announced as resumed")
     check(fs.new[sum(1)] == full and S._stats().sumIdx == 2, "full previous summary is kept and rotation is redone")
+
+    -- 每寫一次就當機一次再重開：只能接著收（內容齊全）或停收留證，不能帶著半份資料變成 ready。
+    local writer = fs.writer
+    for label, change in pairs({
+        ["append only"] = function() end,
+        ["copy the current summary"] = function(o, n) n[sum(1)] = nil end,
+        ["step back and copy"] = function(o, n)
+            n[idx], n[sum(1)], n[sum(2)] = head .. c(1) .. "S\t2\n" .. c(2), nil, ""
+        end,
+    }) do
+        for k = 0, 9 do
+            old, new = gap()
+            change(old, new)
+            set(old, new)
+            local before, kept, left = copy(old), new[sum(1)] or old[sum(1)], k
+            function fs:writer(path, append)
+                if left <= 0 then error("crash") end
+                left = left - 1
+                return writer(self, path, append)
+            end
+            local done = send(901)
+            fs.writer = writer
+            S._reset()
+            local again = send(902)
+            check(same(before, fs.old) and fs.new[clip2] == "newer1"
+                and (again and fs.new[state] == "ready\n" and fs.new[sum(1)]:sub(1, #kept) == kept
+                    or not again and fs.new[state] == "pending\n"), label .. ": crash after write " .. k)
+            if done then
+                check(k > 1 and again, label .. ": finishes after " .. k .. " writes")
+                break
+            end
+        end
+    end
     fs.close()
 end)()
 

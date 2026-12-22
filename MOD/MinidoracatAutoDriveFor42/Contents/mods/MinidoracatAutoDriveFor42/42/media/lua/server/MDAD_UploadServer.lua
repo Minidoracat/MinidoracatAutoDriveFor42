@@ -137,18 +137,25 @@ local function writeRows(path, text, offset)
     end) and (offset ~= nil or lengthIs(path, #text, true))
 end
 
--- 只有舊根可讀時不能直接 append。雙根無已核實的切換紀錄也不可猜哪份完整。
-local function source(path, ready)
+-- 只有舊根可讀時不能直接 append。兩根都有時，只有 ready 或 load() 認定可接手才用私根那份，否則不猜。
+local function source(path, dual)
     local here = FS.exists(path, false)
     if here == nil then return nil end
     local old = FS.exists(path, true)
-    if old == nil or (here and old and not ready) then return nil end
+    if old == nil or (here and old and not dual) then return nil end
     if not here and old then return "legacy" end
     return here and "current" or "missing"
 end
 
 local function summaryPath(i)
     return ROOT .. "/summary-" .. i .. ".log"
+end
+
+-- 這份摘要第一列的伺服器時間；沒檔、空檔或讀不到＝0。
+local function startedAt(i)
+    return tonumber(readFile(summaryPath(i), function(r)
+        return string.match(FS.line(r:readLine()) or "", '^%{"srv":(%d+),')
+    end) or 0) or 0
 end
 
 -- ModStorage.validName 逐段檢查，資料夾也受副檔名限制。
@@ -326,7 +333,7 @@ local function load()
     if idx ~= "missing" and not (readFile(INDEX, replay) and lengthIs(INDEX, indexBytes, true)) then
         return pause("index-invalid")
     end
-    -- ready 不能替未驗證的其他槽背書，下一次輪替就可能覆寫它。
+    -- 其餘 7 份只認在哪一根、不核對內容：索引說它們是上一輪的，下一次輪替就會覆寫私根那份。
     local roots = {}
     for i = 1, SUM_FILES do
         local root = source(summaryPath(i), marker or adopt)
@@ -335,14 +342,20 @@ local function load()
         roots[i] = root
     end
     local src = roots[sumIdx]
-    -- 0.41.0 換摘要檔是先寫空檔再追加，斷在中間會留下空的目前檔。退回前一份，下一列放不下時照新順序再換。
-    local back = not marker and src ~= "missing" and lengthIs(summaryPath(sumIdx), 0, false)
+    -- 0.41.0 換摘要檔是先寫空檔、追加 S 列、再追加摘要，三步都不核對（只有兩根都沒狀態檔才可能是它留下的）。
+    -- S 列沒寫進去時，私根的下一份比目前這份新，照索引接手會在下次輪替蓋掉它：停收留給人工。
+    local nxt = sumIdx % SUM_FILES + 1
+    if state == false and roots[nxt] == "current" and startedAt(nxt) > startedAt(sumIdx) then
+        return pause("summary-newer")
+    end
+    -- 斷在空檔就退回前一份，下一列放不下時照新順序再換。前一份必須在，不能當成新服的第 1 份。
+    local back = state == false and src ~= "missing" and lengthIs(summaryPath(sumIdx), 0, false)
     if back then
         sumIdx = (sumIdx + SUM_FILES - 2) % SUM_FILES + 1
         src = roots[sumIdx]
     end
     if marker and src == "legacy" then return pause("summary-legacy-only") end
-    if sumIdx ~= 1 and src == "missing" then return pause("summary-missing") end
+    if (back or sumIdx ~= 1) and src == "missing" then return pause("summary-missing") end
     local path = summaryPath(sumIdx)
     local history = src == "legacy" and {} or nil
     if src ~= "missing" then
