@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1219b"
+Drive.REV = "1222a"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -1987,6 +1987,7 @@ local function releaseDodge(s)
     s.stayNextB = nil
     s.dodgeGuardHardN = nil -- 承諾鎖定的點雲基準（守護 lazy init）
     s.dodgeGuardBand, s.dodgeBandBias = nil, nil -- 守護驗過的帶心／承諾中釘住的帶心（釋放後帶心回行駛線）
+    s.dodgeSeen, s.guardWhy = nil, nil -- 承諾線驗過的硬物格（Drive.guardNewHard）／上一個守護輪重驗的理由（telemetry gw）
     s.dodgeMarginS = nil    -- commit／守護輪最緊點的弧長（過了就重掃一次放寬餘裕）
     s.dodgeDemoteS, s.dodgeDemoteM = nil, nil -- guardDemote 記下的回線段最緊點（[a,c] 掃掠看不到它）
     s.dodgeGuardFailed = false -- 物理重驗已判死（持平輪不得以「信任承諾」推翻）
@@ -9715,6 +9716,7 @@ local function collectPhys(s, vehicle, fx, fy, expL, latDev)
         phys.residentLane = MDADFollower.laneBiasAt(s.profile, s.residentBias or 0, s.fstate.idx, s.lastSNow, nil)
     end
     phys.dodgeTier = s.dodging and s.dodgeTier or nil
+    phys.guardWhy = s.guardWhy
     phys.stateError, phys.invalid = s.stateError, s.invalid
     -- 2026-09-04 issue #1/#2 復盤缺口：兩份報告都數不出 forceBrake／build 次數、
     -- 量不到玩家 fps——只能從取樣間隔反推。三個純量補上。
@@ -12747,6 +12749,7 @@ function Drive.extendDodgeExit(s, sen, playerNum)
     s.lastOvN, s.lastOvS0, s.lastOvEndS, s.tmpOvEndS = n, s0, covered, covered
     s.dodgeMargin, s.dodgeMarginS = margin, mi and sen.hardS and sen.hardS[mi] or 1e9
     s.dodgeGuardHardN, s.dodgeGuardBand = sen.hardN, sen.completedBandBias -- 加長的線是在這張快照驗的
+    Drive.guardSeed(s, sen)
     -- 新線從 rs 重建、點序位移，舊表對不上：清掉，下一個持平輪的補掃（新 ovS0）重收
     s.dodgeClrN, s.dodgeEnvN = 0, 0
     -- 出口側移量與空間帽照承諾時的算法重算（新出口段的連續落點、較長的過渡）
@@ -12773,7 +12776,7 @@ function Drive.extendDodgeExit(s, sen, playerNum)
     diagEvent(s, playerNum, "dodge", { phase = "extend", c = c, d = d2, len = room, m = margin, rs = rs,
         why = short and "short" or arcWhy or (nextRoom and "next" or nil), blocker = nextB, l = nextL, dbl = s.dodgeBaseL,
         x = arcWhy and s.exitArcX or nil, y = arcWhy and s.exitArcY or nil, kra = arcWhy and s.exitArcKra or nil,
-        want = arcWhy and s.exitArcCap or nil })
+        want = arcWhy and s.exitArcCap or nil, scanS = sen.scanS })
     if getDebug() then -- telemetry: dodge phase=extend（why short／arc／next、blocker＝下一群 b2、l＝那群縫 lane、arc 的 x／y／kra／want）
         print(string.format("%spn=%d dodge exit %s: c=%.1f d %.1f -> %.1f (exit %.1f -> %.1f) m=%.2f rs=%.1f next=%s,%s arc=%s",
             LOG, playerNum, short and "shortened" or "extended", c, c + have, d2, have, room, margin, rs,
@@ -14539,9 +14542,10 @@ function Drive.exitStay(s, sen, playerNum, floorD, nextB, nextL)
     sen.scanBias = offL
     s.dodgeMargin, s.dodgeMarginS = margin, nil -- 最緊點未知：下一個持平輪 guard-pass 重掃
     s.dodgeGuardHardN, s.dodgeGuardBand = sen.hardN, sen.completedBandBias -- 停留線是在這張快照驗的
+    s.dodgeSeen = nil -- 下一輪 guard-pass 整條重掃時重記
     s.dodgeClrN, s.dodgeEnvN = 0, 0
     diagEvent(s, playerNum, "dodge", { phase = "extend", why = "stay", c = c, d = dStay, rs = rs, m = margin,
-        blocker = nextB, l = nextL, offL = offL, detail = why, dbl = baseL })
+        blocker = nextB, l = nextL, offL = offL, detail = why, dbl = baseL, scanS = sen.scanS })
     if getDebug() then -- telemetry: dodge phase=extend why=stay（blocker／l＝回線 lane 上下一群的 b2／縫、detail＝停留 lane 看下一群）
         print(string.format("%spn=%d dodge exit -> stay: offL=%.2f c=%.1f d=%.1f m=%.2f rs=%.1f next=%.1f,%.2f stay-lane=%s",
             LOG, playerNum, offL, c, dStay, margin, rs, nextB, nextL, tostring(why)))
@@ -15181,6 +15185,52 @@ local function guardDemote(s, sen, pm, mi, cOver, cHit, playerNum)
     diagEvent(s, playerNum, "dodge", { phase = "demote", why = "guard",
         m = margin, s = s.dodgeMarginS, rs = s.lastSNow })
     return margin
+end
+
+-- 承諾線驗過的硬物格（1222a；正式服 0.43.0 事故路口：線在看不到彎外路障的那一輪加長，之後看見了、點數只多 1，
+-- 守護照「點雲持平」信任，撞上）。鍵＝整數世界格（Sensor KEY_MUL 同式）：停著的車在格內微動、每輪取樣抖動都不算新，
+-- 每格最多換來一次重驗，不違反 2026-09-01「確定可過就鎖定」。guardSeed 在線換過（加長）那一輪照當輪快照重記——
+-- 那一輪沒看到的格之後出現要再驗；承諾與停留轉換留 nil，第一個守護輪整條重掃時才記。
+function Drive.guardSeed(s, sen)
+    local seen, hx, hy = {}, sen.hardX, sen.hardY
+    for i = 1, sen.hardN do
+        local x, y = hx[i], hy[i]
+        seen[(x - x % 1) * 100000 + y - y % 1] = true
+    end
+    s.dodgeSeen = seen
+end
+
+-- 本輪有沒有沒驗過的硬物格落在剩餘承諾線（取樣點 k 起）的外框內；有就記下、回 true（呼叫端當輪重驗原線）。
+-- 外框外的不記：線往前加長、格子之後才進框時仍算新。
+function Drive.guardNewHard(s, sen, k)
+    local seen = s.dodgeSeen
+    if seen == nil then
+        Drive.guardSeed(s, sen)
+        return false
+    end
+    local hx, hy, found = sen.hardX, sen.hardY, false
+    local x0, x1, y0, y1
+    for i = 1, sen.hardN do
+        local x, y = hx[i], hy[i]
+        local key = (x - x % 1) * 100000 + y - y % 1
+        if not seen[key] then
+            if x0 == nil then
+                local fs, pad = s.fstate, s.bodyReach + 2 -- 車身外接圓＋餘裕與障礙半徑（合計 <2m）；多框到的只多一次重驗
+                local ox, oy = fs.ovX, fs.ovY
+                x0, x1, y0, y1 = 1e9, -1e9, 1e9, -1e9
+                for j = k, fs.ovN do
+                    local px, py = ox[j], oy[j]
+                    if px < x0 then x0 = px end
+                    if px > x1 then x1 = px end
+                    if py < y0 then y0 = py end
+                    if py > y1 then y1 = py end
+                end
+                x0, x1, y0, y1 = x0 - pad, x1 + pad, y0 - pad, y1 + pad
+            end
+            if x >= x0 and x <= x1 and y >= y0 and y <= y1 then seen[key], found = true, true end
+        end
+    end
+    return found
 end
 
 -- 守護遠端判死就釋放重規劃（1012；正式服 takeover-after-blocked F1 八個片段）：commit 時最緊點在 50–75m 外、餘裕略低於
@@ -16905,8 +16955,8 @@ local function replan(s, vehicle, playerNum)
             -- （plan＋shape＋世界掃掠）即鎖定——桿、牆不會自己移動，每輪
             -- 幾何重驗只是讓掃描量化相位重擲骰子（±5cm 抖動 × 邊際縫＝
             -- 「遠距 commit、一靠近就釋放」的一犯再犯根因，s016-s022 七輪）。
-            -- 守護重驗只留給動態世界（移動車輛可能開進承諾線）；真接觸由
-            -- contact fail-closed（currentBlocked → 立即停）兜底。
+            -- 守護重驗只留給動態世界（移動車輛可能開進承諾線）與線旁第一次出現的硬物格
+            -- （Drive.guardNewHard，每格一次）；真接觸由 contact fail-closed（currentBlocked → 立即停）兜底。
             local guardOk, guardMargin = false, 0
             if MDAD.sandbox("ObstaclePolicy", POLICY_DODGE) == POLICY_DODGE
                     and (fs.ovN or 0) >= 2 then
@@ -16923,7 +16973,10 @@ local function replan(s, vehicle, playerNum)
                 local guardK = (s.lastSNow - fs.ovS0) / MDADFollower.OV_STEP + 1
                 guardK = guardK - guardK % 1
                 if guardK < 1 then guardK = 1 end
-                if Drive.movingWithin(s, fs.ovEndS) or worldGrew then
+                local newHard = Drive.guardNewHard(s, sen, guardK)
+                s.guardWhy = (Drive.movingWithin(s, fs.ovEndS) and "moving") or (worldGrew and "grew")
+                    or (newHard and not s.dodgeGuardFailed and "new") or nil -- 已判死的線不因別處的新硬物翻案
+                if s.guardWhy then
                     s.dodgeGuardHardN, s.dodgeGuardBand = sen.hardN, sen.completedBandBias
                     local hitS, hitPh, hitSk, hitX, hitY, pm, mi
                     guardOk, guardMargin, hitS, hitPh, hitSk, hitX, hitY, mi = sweepLine(
@@ -16987,6 +17040,7 @@ local function replan(s, vehicle, playerNum)
                     if wantTable then s.dodgeClrRetryS0 = fs.ovS0 end
                     if guardOk and (s.dodgeMarginS == nil or wantTable
                             or s.lastSNow > s.dodgeMarginS + s.vehicleProfile.halfL + 1) then
+                        s.guardWhy = wantTable and "table" or "pass"
                         local ok2, mg2, _, _, _, _, _, mi2 = sweepLine(
                             s, fs.ovX, fs.ovY, fs.ovN, fs.ovS0, fs.ovEndS,
                             fs.offA, fs.offB, fs.offC, fs.offD,
@@ -16999,12 +17053,12 @@ local function replan(s, vehicle, playerNum)
                                 s.dodgeMargin, s.dodgeMarginS, guardMargin =
                                     s.dodgeDemoteM, s.dodgeDemoteS, s.dodgeDemoteM
                             end
-                        elseif s.dodgeCrawl then
-                            s.dodgeMarginS = 1e9 -- 物理檔承諾本來就掃不過帶餘裕：不再重掃
                         else
-                            -- 巡航承諾在持平輪掃不過帶餘裕＝有東西進了線（session-008 的
+                            -- 持平輪掃不過帶餘裕＝有東西進了線（session-008 的
                             -- guard-pass 就是先於 worldGrew 一輪看到 −0.21）：同 worldGrew
-                            -- 分支做物理複驗——過＝降物理承諾，不過＝判死（煞停錨＝命中點）
+                            -- 分支做物理複驗——過＝降物理承諾，不過＝判死（煞停錨＝命中點）。低速承諾也一樣：
+                            -- physical 是最窄的承諾檔，還掃不過就是正撞（1222a；舊制當「本來就掃不過」、
+                            -- 最緊點鎖 1e9 不再看，事故路口三趟以 8–29 km/h 撞上）
                             local ok3, pm3, hitS3, hitPh3, _, hitX3, hitY3, mi3 = sweepLine(
                                 s, fs.ovX, fs.ovY, fs.ovN, fs.ovS0, fs.ovEndS,
                                 fs.offA, fs.offB, fs.offC, fs.offD,
@@ -17127,7 +17181,8 @@ local function replan(s, vehicle, playerNum)
                             bv = s.blockedEntryKmh, -- bv＝判堵當下車速 km/h（1017c）
                             -- 1026g T13：承諾 tier／承諾帽、群起點 b 與車弧長 rs（rs+bodyReach ≥ b＝guard-far 不放）、停止線剩餘、爬行秒數
                             tier = s.dodgeTier, cap = s.dodgeBaseCap, b = s.fstate.offB, rs = s.lastSNow,
-                            gsl = s.gbSg, gcs = s.gbCs })
+                            gsl = s.gbSg, gcs = s.gbCs,
+                            crawl = s.dodgeCrawl == true, detail = s.guardWhy }) -- 1222a：承諾檔與這一輪為什麼重驗（同樣本 gw）
                     end
                     if getDebug() then -- telemetry: blocked why=guard 事件（上方）
                         print(LOG .. "pn=" .. playerNum .. " dodge guard failed: hold & brake")
@@ -17768,6 +17823,7 @@ local function replan(s, vehicle, playerNum)
                 sen.scanBias = s.dodgeBandBias
             end
             s.dodgeGuardBand = sen.completedBandBias -- 守護：帶心跟驗證時不同就重驗（停留進入段帶心換到停留 lane）
+            s.dodgeSeen = nil -- 新線的第一個守護輪整條重掃時重記（Drive.guardNewHard）
             s.trafficLate = false
             -- 玩家可見的減速要有理由：繞行開始提示一次（持續繞行時 sig 每輪微變、
             -- replan 反覆進來，靠 dodgeNotified 防轟；clear/blocked 時重臂）
@@ -17808,7 +17864,8 @@ local function replan(s, vehicle, playerNum)
                 xa = s.dodgeArcMode, xa0 = s.dodgeArcLen0,
                 x = s.dodgeArcMode and s.exitArcX or nil, y = s.dodgeArcMode and s.exitArcY or nil,
                 kra = s.dodgeArcMode and s.exitArcKra or nil, want = s.dodgeArcMode and s.exitArcCap or nil,
-                xpr = (s.exitPadN or 0) > 0 and s.exitPadN or nil }) -- 出口檔位擋下的命中與帶拒收數（Drive.sweepHit、sweepLine）
+                xpr = (s.exitPadN or 0) > 0 and s.exitPadN or nil, -- 出口檔位擋下的命中與帶拒收數（Drive.sweepHit、sweepLine）
+                scanS = sen.scanS }) -- 1222a：這張快照的輪首弧長（離線重算取樣站位，查某一格那一輪掃不掃得到）
             s.exitArcHeld, s.exitPadHeld = nil, nil -- 新承諾：arc-hold／exit-pad 去重重來
             Drive.proofTightArm(s, playerNum) -- 停下之後的窄線爬行（TUNE.PROOF_TIGHT_KMH）
             if getDebug() then -- telemetry: dodge commit 事件（cap 分解同欄）

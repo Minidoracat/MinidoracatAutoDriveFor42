@@ -531,6 +531,8 @@ check(string.find(body, '"actualSurfaceId":2', 1, true) ~= nil,
     "sensor actual surface id recorded")
 check(string.find(body, '"roundStartedAt":39950', 1, true) ~= nil,
     "sensor round start timestamp recorded")
+check(string.find(body, '"scanS":10', 1, true) ~= nil,
+    "sensor round start arc length recorded (1222a)")
 check(string.find(body, '"completedBandBias":1.25', 1, true) ~= nil,
     "sensor completed band bias recorded")
 check(string.find(body, '"wideDoneLevel":2', 1, true) ~= nil,
@@ -1723,7 +1725,7 @@ do
             nil, nil, nil, nil, nil, nil, nil, nil, nil, false, false, false, false, false, phys)
     end
     s(9400000, { yawPeak = 2.5, hardBrakeLatch = "blocked-approach", trfLeadGap = 12.5, trfLeadV = 3, trfLeadVd = 2.5,
-        zombieWhy = "gap", zombieWant = 1.25, residentLane = 1.5 })
+        zombieWhy = "gap", zombieWant = 1.25, residentLane = 1.5, guardWhy = "new" })
     s(9400300, {})
     nowMs = 9401000
     MDADDiagnostics.stop(0, "end")
@@ -1734,10 +1736,10 @@ do
     end
     first, second = first or "", second or ""
     for _, kv in ipairs({ '"yrp":2.5', '"hbp":"blocked-approach"', '"tlg":12.5', '"tlv":3', '"tlvd":2.5', '"zwh":"gap"',
-            '"zwt":1.25', '"rsl":1.5' }) do
+            '"zwt":1.25', '"rsl":1.5', '"gw":"new"' }) do
         check(string.find(first, kv, 1, true) ~= nil, "(codes) sample writes " .. kv)
     end
-    for _, k in ipairs({ "yrp", "hbp", "tlg", "tlv", "tlvd", "zwh", "zwt", "rsl" }) do
+    for _, k in ipairs({ "yrp", "hbp", "tlg", "tlv", "tlvd", "zwh", "zwt", "rsl", "gw" }) do
         checkEq(countNeedle(second, '"' .. k .. '":'), 0, "(omit) absent " .. k .. " is not written")
     end
 end

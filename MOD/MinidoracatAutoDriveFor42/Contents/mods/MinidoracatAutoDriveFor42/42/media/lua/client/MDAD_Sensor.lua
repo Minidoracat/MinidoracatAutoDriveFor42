@@ -127,12 +127,17 @@ local LAT_N = 14
 -- 斜向／彎道步：1m×1m 取樣格一旋轉就會漏格（旋轉的單位點陣與世界格密度相同，有的格兩點、有的零點），
 -- 漏哪格隨每輪起點相位變——E2E zombie-sp turn（0925）彎心殭屍每隔一兩輪就「消失」，軟縫在閃／不閃間
 -- 來回跳。軸對齊步維持原取樣；非對齊步改 0.5m 橫向×0.5m 步長：點陣覆蓋半徑 0.35 < 格內切圓 0.5，
--- 任何旋轉都保證每格至少一點。多出的點絕大多數被 visited 去重擋掉（不扣預算），只有原本漏掉的格
--- 才真的查世界。
+-- 任何旋轉都保證每格至少一點（方向不變的路段；弧上見 ARC_OUTER_STEP）。多出的點絕大多數被 visited 去重
+-- 擋掉（不扣預算），只有原本漏掉的格才真的查世界。
 local LAT_FINE = {}
 for i = 1, 27 do LAT_FINE[i] = -6.5 + (i - 1) * 0.5 end
 local LAT_FINE_N = 27
 local FINE_STEP = 0.5
+-- 弧上與進弧前一步（1222a，正式服 0.43.0：6 m 路 90° 彎彎外的路障隨輪首相位時有時無，線在掃不到的那一輪承諾、
+-- 撞上）：站距以路線中心量，掃描帶外緣兩站的實際間距是 1＋外緣／R 倍。改成外緣間距 ≤ ARC_OUTER_STEP——配 0.5m
+-- 橫向，點陣覆蓋半徑 0.39 < 0.5。下限只防極小半徑把一段弧切成上千步。
+local ARC_OUTER_STEP = 0.6
+local ARC_STEP_MIN = 0.05
 local ALIGN_EPS = 1e-3 -- 法向分量小於此值＝軸對齊
 local CORRIDOR_HALF = 7
 -- 寬帶（0929p，使用者裁定「允許繞到道路之外的地方繞路」）：14m 大路整條擋死時一般帶全在路面內、無縫可找。
@@ -1416,6 +1421,26 @@ local function centerAt(state, p, s)
     state.ny = cos(h)
 end
 
+-- 本站（centerAt 之後）到下一站的步長。下一段是弧而且一步就到（含剛好踩在弧起點）也照弧的步長。
+-- segKind／filletRadius 與 segH 平行；沒有這兩欄的剖面＝沒有圓角資料，照舊步長。
+local function stepAfter(state, p, s, fine)
+    local ds = fine and FINE_STEP or SCAN_STEP
+    local kind, fr = p.segKind, p.filletRadius
+    if kind == nil or fr == nil then return ds end
+    local idx, ARC = state.segIdx, MDADDynamics.SEG_ARC
+    local r = kind[idx] == ARC and fr[idx] or 0
+    if kind[idx + 1] == ARC and p.s[idx + 1] <= s + ds then
+        local nr = fr[idx + 1]
+        if r <= 0 or nr < r then r = nr end
+    end
+    if r <= 0 then return ds end
+    local bias = state.bandBias
+    if bias < 0 then bias = -bias end
+    local arc = ARC_OUTER_STEP / (1 + (state.latArr[state.latArrN] + bias) / r)
+    if arc < ARC_STEP_MIN then arc = ARC_STEP_MIN end
+    return arc < ds and arc or ds
+end
+
 --------------------------------------------------------------------------------
 -- 輪次生命週期
 --------------------------------------------------------------------------------
@@ -1499,7 +1524,7 @@ local function beginRound(state, p, sNow, vehicle, now, len, cell)
     -- 這同時處理了 s0 > s1（車已在路線末端）的情況：第一次換步就結束本輪。
     state.curS = s0 - SCAN_STEP
     state.curL = latN + 1
-    state.latN, state.fineStep = latN, false
+    state.latN, state.fineStep, state.nextStep = latN, false, SCAN_STEP
 
     state.segIdx = seekSeg(p, state.baseIdx, s0)
     state.baseIdx = state.segIdx
@@ -1690,7 +1715,7 @@ function MDADSensor.newState()
         curS = 0,
         endS = 0,
         curL = LAT_N + 1,
-        latN = LAT_N, fineStep = false, -- 目前這一步的橫向取樣數／是否細取樣（非軸對齊步）
+        latN = LAT_N, fineStep = false, nextStep = SCAN_STEP, -- 目前這一步的橫向取樣數／是否細取樣（非軸對齊步）／到下一站的步長
         -- 本輪的橫向取樣組（一般帶或寬帶，beginRound 鎖定）＋Driver 的寬帶要求與完成快照的帶寬
         latArr = LAT, latArrN = LAT_N, latFine = LAT_FINE, latFineN = LAT_FINE_N,
         wideReq = false, wideRound = false, wideLong = false, wideDone = false, corridorHalf = CORRIDOR_HALF,
@@ -1823,7 +1848,7 @@ function MDADSensor.reset(state)
     state.curS = 0
     state.endS = 0
     state.curL = LAT_N + 1
-    state.latN, state.fineStep = LAT_N, false
+    state.latN, state.fineStep, state.nextStep = LAT_N, false, SCAN_STEP
     state.latArr, state.latArrN, state.latFine, state.latFineN = LAT, LAT_N, LAT_FINE, LAT_FINE_N
     state.wideRound, state.wideLong, state.wideDone, state.corridorHalf = false, false, false, CORRIDOR_HALF
     state.wideRoundLevel, state.wideDoneLevel, state.corridorInner = 0, 0, nil
@@ -1952,7 +1977,7 @@ function MDADSensor.step(state, profile, sNow, vehicle, now, cell)
         local li = state.curL
         if li > state.latN then
             -- 換到下一步：算一次中心點與法向（一次 sin + 一次 cos，攤在 10 格上）
-            local s = state.curS + (state.fineStep and FINE_STEP or SCAN_STEP)
+            local s = state.curS + state.nextStep
             if s > state.endS then
                 finishRound(state, now)
                 return true
@@ -1962,6 +1987,7 @@ function MDADSensor.step(state, profile, sNow, vehicle, now, cell)
             local nx, ny = state.nx, state.ny
             local fine = (nx > ALIGN_EPS or nx < -ALIGN_EPS) and (ny > ALIGN_EPS or ny < -ALIGN_EPS)
             state.fineStep = fine
+            state.nextStep = stepAfter(state, profile, s, fine)
             state.latN = fine and state.latFineN or state.latArrN
             li = 1
         end

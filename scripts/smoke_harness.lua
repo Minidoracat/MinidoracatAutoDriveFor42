@@ -29655,9 +29655,10 @@ drive.scenarioProofStop(true)
 
 -- (proof-tight) 1006p 使用者裁定 P5 方案 B：持續命中停下之後，規劃接著承諾的窄線（m < need）經過命中的車輛時，車身碰得到
 --   命中點的範圍內速度帽壓在 TUNE.PROOF_TIGHT_KMH（不被 GO 的 MIN_EXEC 抬回 8）、車尾越過命中點才解除（E2E 1006n f350van：
---   proof stop 後承諾 m 0.40／need 0.80 的線，12 km/h 擦上 van）。版面同 (proof-stop)，van 往北移到 y 36.6：規劃在證明線
---   第 3 輪命中前就自己承諾 probe-straight m≈0.42／need 0.8，所以這裡把 TUNE.PROOF_STOP_ROUNDS 暫降為 2，讓停下點在那次
---   承諾之前成立（誘發「停下→窄線承諾」的順序；武裝、帽、解除走的都是 production）。mode：nil＝車輛；"rock"＝命中物不是車
+--   proof stop 後承諾 m 0.40／need 0.80 的線，12 km/h 擦上 van）。版面同 (proof-stop)，van 移到 (76.8, 36.5)：規劃在證明線
+--   第 3 輪命中前就自己承諾 probe-straight m≈0.4／need 0.8，所以這裡把 TUNE.PROOF_STOP_ROUNDS 暫降為 2，讓停下點在那次
+--   承諾之前成立（誘發「停下→窄線承諾」的順序；武裝、帽、解除走的都是 production）。位置選在起步點往前挪 0–1.9 m 都會承諾的
+--   那一塊（1222a：原本的 76.3, 36.6 在 16 個起步點只有 2 個成立，一輪掃描早一幀完成就整組紅）。mode：nil＝車輛；"rock"＝命中物不是車
 --   （proofHitTrack 收到 veh=false）；"wide"＝承諾餘裕不窄（武裝判定時把 m 看成 need）——後兩者帽不得出現、照原速度帳通過。
 function drive.scenarioProofTight(mode)
     scenario("停下之後窄線經過命中的車：通過前壓 3 km/h、車尾過了解除" .. (mode and "（對照：" .. mode .. "）" or ""))
@@ -29681,7 +29682,7 @@ function drive.scenarioProofTight(mode)
     end
     local rounds = T.PROOF_STOP_ROUNDS
     T.PROOF_STOP_ROUNDS = 2
-    drive.proofVanRun("(proof-tight)", 76.3, 36.6, 30, function(st, sCar, elapsed)
+    drive.proofVanRun("(proof-tight)", 76.8, 36.5, 30, function(st, sCar, elapsed)
         if drive.traceProof and (math.floor(elapsed * 50 + 0.5) % 10 == 0) then
             io.stderr:write(string.format("  [tight%s] t=%.2f s=%.2f x=%.2f y=%.2f v=%.1f reg=%s cap=%s ptc=%s ptx=%s dg=%s m=%s n=%s it=%s\n",
                 mode or "", elapsed, sCar, dveh._x, dveh._y, dveh._speed, tostring(dveh._regSpeed),
@@ -29691,18 +29692,18 @@ function drive.scenarioProofTight(mode)
         if narrow == nil and st.dodging then narrow = st.dodgeMargin < st.dodgeNeed end
         if st.lastCapReason == "proof-tight" then sawCap = true end
         if st.proofTightX ~= nil then armed = true end
-        -- 車身碰得到停下點（車心距 ≤ bodyReach）的那一段：記實速與 regulator 命令
+        if armed and relF == nil and st.proofTightX == nil then
+            local h = st.lastVehicleHeading
+            relF = (stopX - dveh._x) * math.cos(h) + (stopY - dveh._y) * math.sin(h)
+            relDodging = st.dodging
+        end
+        -- 車身碰得到停下點（車心距 ≤ bodyReach）的那一段、解除之前：記實速與 regulator 命令
         if stopX ~= nil and narrow ~= nil and relF == nil then
             local dx, dy = stopX - dveh._x, stopY - dveh._y
             if math.sqrt(dx * dx + dy * dy) <= st.bodyReach then
                 if dveh._speed > zoneMax then zoneMax = dveh._speed end
                 if (dveh._regSpeed or 0) > zoneReg then zoneReg = dveh._regSpeed end
             end
-        end
-        if armed and relF == nil and st.proofTightX == nil then
-            local h = st.lastVehicleHeading
-            relF = (stopX - dveh._x) * math.cos(h) + (stopY - dveh._y) * math.sin(h)
-            relDodging = st.dodging
         end
         if st.currentBlocked then contactV = dveh._speed return true end
         if mode == nil then return relF ~= nil end
@@ -34280,6 +34281,168 @@ function drive.scenarioGuardFar()
     SandboxVars = oldSand
 end
 drive.scenarioGuardFar()
+
+-- 1222a 承諾線上後來才看見的硬物（正式服 0.43.0 事故路口：承諾那一輪掃不到彎外路障，之後看見了卻照開、撞上）。
+--   牆在 x=60 y −2..2，承諾繞行、逐點淨距表收完、守護已信任這條線（那一輪 0 次掃掠）之後才放東西：
+--   (new-hit)    保持段線上冒出一格硬物（點數只多 1，不到 worldGrew 的 +2）＝同一輪重驗、判死煞停；事件帶 detail=new。
+--   (new-comfort) 只碰到舒適餘裕的細桿＝降成物理承諾續走，不判死。
+--   (new-once)   線外框內、不碰線的硬物＝只重驗一次，下一輪回到 0 次掃掠；判決與承諾不變。
+--   (new-out)    線外框外的硬物不重驗。
+--   (new-dead)   已判死的線：別處再冒新硬物也不重驗翻案。
+--   (crawl-hit)  低速（物理檔）承諾、通過最緊點的重掃看見線上硬物＝判死（舊制把失敗當「本來就掃不過」、
+--                最緊點鎖 1e9 不再看）。那一格先記成看過，只留重掃這條路。
+--   (crawl-ok)   同上但只碰到舒適餘裕＝照舊低速續走，最緊點是那根桿、不是 1e9。
+--   (seen-*)     Drive.guardNewHard 直接問：同一格內微動不算新、換格才算；線加長重記後，加長那輪沒看到的格再出現要算新。
+--   違規證明：守護條件拿掉新格＝(new-hit) 紅；拿掉外框＝(new-out) 紅；不記看過＝(new-once) 紅；加回 crawl 分支＝
+--   (crawl-hit) 紅；判死後照樣重驗＝(new-dead) 紅；加長後不重記＝(ext-seen) 紅（1114h 到站守門情境的 (ext) 旁）。
+function drive.scenarioGuardNewHard()
+    scenario("1222a：承諾之後才看見的硬物要重驗原線——擋線就停、只碰餘裕就降速，沒有新東西就不重掃")
+    local oldSand = SandboxVars
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 120, RightLaneBias = 0 })
+    local wasMs = drive.frameMs(10)
+    local Dr = MDAD.Drive
+    local oldKeep, tune = Dr.keepRightTarget, Dr.debugTune()
+    local farWas = tune.GUARD_FAR_MARGIN_M
+    Dr.keepRightTarget = function() return 0 end
+    tune.GUARD_FAR_MARGIN_M = 1e9 -- 判決留在 session 給斷言看（遠端釋放由 (gfar) 驗）
+    local oldEvent, oldSample, events = MDADDiagnostics.event, MDADDiagnostics.sample, {}
+    MDADDiagnostics.event = function(_, name, a) events[#events + 1] = { name = name, a = a } end
+    MDADDiagnostics.sample = function() return true end
+    local function find(name, why)
+        for i = #events, 1, -1 do
+            if events[i].name == name and events[i].a and events[i].a.why == why then return events[i].a end
+        end
+    end
+    local function round()
+        driveReset(dveh)
+        drive.scanRound(true)
+    end
+    -- 承諾線上弧長 s 處往旁邊偏 off 公尺的格
+    local function cellAt(st, s, off)
+        local fs = st.fstate
+        local k = math.floor((s - fs.ovS0) / MDADFollower.OV_STEP) + 1
+        return math.floor(fs.ovX[k]), math.floor(fs.ovY[k] + (off or 0))
+    end
+    local function solid(x, y) drive.putSolid(x, y, "harness_new_hard") end
+    -- 細桿只能放格子中心：沿回線段找「線旁 1.0 m 剛好是格心」的弧長（舒適檔 1.1 m 碰得到、物理檔 0.8 m 碰不到）
+    local function postCell(st, s)
+        local fs = st.fstate
+        for k = math.floor((s - fs.ovS0) / MDADFollower.OV_STEP) + 1, fs.ovN do
+            local cy = math.floor(fs.ovY[k] - 1)
+            if math.abs(fs.ovY[k] - (cy + 0.5) - 1) < 0.03 then
+                return math.floor(fs.ovX[k]), cy, fs.ovS0 + (k - 1) * MDADFollower.OV_STEP
+            end
+        end
+    end
+    local function arm(tag)
+        drive.fillWorld(-10, 200, -16, 16)
+        for y = -2, 2 do drive.putSolid(60, y, "harness_new_wall") end
+        armDrive()
+        local st = Dr.debugSession(0)
+        st.diag = true
+        setHeading(dveh, 0)
+        dveh._x, dveh._y, dveh._speed = 10, 0, 20
+        for _ = 1, 4 do round() end
+        for i = #events, 1, -1 do events[i] = nil end
+        checkTrue(st.dodging == true and not st.blocked and not st.dodgeCrawl and (st.dodgeClrN or 0) > 0
+                and st.dodgeMarginS ~= nil and st.sweepCount == 0,
+            tag .. " 前置：巡航承諾、淨距表收完、這一輪 0 次掃掠（dodging=" .. tostring(st.dodging) .. " crawl="
+            .. tostring(st.dodgeCrawl) .. " clrN=" .. tostring(st.dodgeClrN) .. " sweeps=" .. tostring(st.sweepCount) .. "）")
+        return st, (st.fstate.offB + st.fstate.offC) / 2 + 8
+    end
+    local function state(st)
+        return "blocked=" .. tostring(st.blocked) .. " failed=" .. tostring(st.dodgeGuardFailed) .. " crawl="
+            .. tostring(st.dodgeCrawl) .. " sweeps=" .. tostring(st.sweepCount) .. " mS=" .. tostring(st.dodgeMarginS)
+    end
+    -- (new-hit)
+    local st, sHold = arm("(new-hit)")
+    local hn = st.sensor.hardN
+    solid(cellAt(st, sHold))
+    round()
+    local ev = find("blocked", "guard")
+    checkTrue(st.sensor.hardN == hn + 1 and st.blocked == true and st.dodgeGuardFailed == true,
+        "(new-hit) 線上只多一格硬物：同一輪重驗、判死（hn " .. hn .. "→" .. st.sensor.hardN .. " " .. state(st) .. "）")
+    checkTrue(ev ~= nil and ev.detail == "new" and ev.crawl == false,
+        "(new-hit) 判堵事件記得是新硬物觸發、承諾檔（detail=" .. tostring(ev and ev.detail) .. " crawl="
+        .. tostring(ev and ev.crawl) .. "）")
+    -- (new-dead)：擋線那格拿掉、別處換一格新的——判死不翻案
+    drive.clearCell(cellAt(st, sHold))
+    solid(cellAt(st, sHold - 6, 4))
+    round()
+    checkTrue(st.blocked == true and st.dodgeGuardFailed == true and st.sweepCount == 0,
+        "(new-dead) 已判死的線不因別處的新硬物重驗翻案（" .. state(st) .. "）")
+    Dr.stop(0, nil)
+    -- (new-comfort)
+    st, sHold = arm("(new-comfort)")
+    local cx, cy = postCell(st, sHold)
+    drive.putPost(cx, cy, "harness_new_post")
+    round()
+    checkTrue(st.dodging == true and not st.blocked and st.dodgeCrawl == true,
+        "(new-comfort) 只碰到舒適餘裕：降成物理承諾續走（" .. state(st) .. "）")
+    Dr.stop(0, nil)
+    -- (new-once)／(new-out)
+    st, sHold = arm("(new-once)")
+    solid(cellAt(st, sHold, 5))
+    round()
+    local first = st.sweepCount
+    round()
+    checkTrue(first == 1 and st.sweepCount == 0 and st.dodging == true and not st.blocked and not st.dodgeCrawl,
+        "(new-once) 不碰線的新硬物只重驗一次（第一輪 " .. tostring(first) .. " 次、下一輪 " .. state(st) .. "）")
+    solid(math.floor(st.fstate.ovX[st.fstate.ovN]) + 12, 0)
+    round()
+    checkTrue(st.sweepCount == 0 and st.dodging == true and not st.blocked,
+        "(new-out) 承諾線外框外的新硬物不重驗（" .. state(st) .. "）")
+    Dr.stop(0, nil)
+    -- (crawl-hit)／(crawl-ok)
+    local function crawl(tag, post)
+        local s, hold = arm(tag)
+        local x, y
+        if post then
+            x, y, hold = postCell(s, hold)
+            drive.putPost(x, y, "harness_new_post")
+        else
+            x, y = cellAt(s, hold)
+            solid(x, y)
+        end
+        s.dodgeCrawl, s.dodgeMarginS = true, nil
+        s.dodgeSeen = s.dodgeSeen or {}
+        s.dodgeSeen[x * 100000 + y] = true
+        round()
+        return s, hold
+    end
+    st = crawl("(crawl-hit)")
+    checkTrue(st.blocked == true and st.dodgeGuardFailed == true,
+        "(crawl-hit) 低速承諾重掃看見線上硬物：判死（" .. state(st) .. "）")
+    Dr.stop(0, nil)
+    st, sHold = crawl("(crawl-ok)", true)
+    checkTrue(st.dodging == true and not st.blocked and st.dodgeCrawl == true and st.dodgeMarginS ~= nil
+            and math.abs(st.dodgeMarginS - sHold) < 4,
+        "(crawl-ok) 低速承諾只碰到舒適餘裕：照舊低速續走、最緊點是那根桿（s=" .. tostring(sHold) .. " " .. state(st) .. "）")
+    Dr.stop(0, nil)
+    -- (seen-*)：直接問 predicate
+    local s = { bodyReach = 3, fstate = { ovX = {}, ovY = {}, ovN = 40 } }
+    for i = 1, 40 do s.fstate.ovX[i], s.fstate.ovY[i] = 100 + i, 50 end
+    local sen = { hardN = 2, hardX = { 110.4, 120.4 }, hardY = { 52.4, 52.4 } }
+    Dr.guardSeed(s, sen)
+    checkTrue(not Dr.guardNewHard(s, sen, 1), "(seen-same) 記過的兩格不算新")
+    sen.hardX[1], sen.hardY[1] = 110.6, 52.55
+    checkTrue(not Dr.guardNewHard(s, sen, 1), "(seen-jitter) 停著的車在同一格內微動不算新")
+    sen.hardX[1] = 111.2
+    checkTrue(Dr.guardNewHard(s, sen, 1) and not Dr.guardNewHard(s, sen, 1), "(seen-move) 換到新格算一次、只算一次")
+    sen.hardX[1], sen.hardY[1] = 105.5, 50.5
+    checkTrue(not Dr.guardNewHard(s, sen, 30), "(seen-behind) 車後方、剩餘線外框外的新格不算")
+    sen.hardN = 1
+    Dr.guardSeed(s, sen) -- 線加長那一輪沒看到第二顆
+    sen.hardN = 2
+    checkTrue(Dr.guardNewHard(s, sen, 1), "(seen-extend) 線加長後重記：加長那輪沒看到的格再出現要重驗")
+    tune.GUARD_FAR_MARGIN_M = farWas
+    MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
+    Dr.keepRightTarget = oldKeep
+    drive.fillWorld(-2, 70, -7, 7)
+    drive.frameMs(wasMs)
+    SandboxVars = oldSand
+end
+drive.scenarioGuardNewHard()
 
 -- (launch) 1012 起步已判堵仍先衝（正式服 0.28 49powerWagonPD 兩趟：0.5 秒內 0→10–12 km/h、1–2m 外的停止線一秒鎖輪）：
 --   判堵／繞行延後在離起步點 TUNE.LAUNCH_HOLD_M 內、車速 ≤ LAUNCH_HOLD_ENTRY_KMH 時成立＝閂上，目標夾在 Drive.launchCap
@@ -39580,7 +39743,10 @@ function drive.scenarioEndArrive()
             fs.offD = fs.offC + 8
             st.sensor.scanEndS = 95
             st.dodgeExtendFailS = nil
+            st.dodgeSeen = { [123] = true } -- 1222a：先前看過、加長這一輪沒看到的格
             local okE = Dr.extendDodgeExit(st, st.sensor, 0)
+            checkTrue(okE == true and st.dodgeSeen ~= nil and st.dodgeSeen[123] == nil,
+                "(ext-seen) 出口加長後，看過的硬物格照這一輪重記（沒看到的格之後再出現要重驗；" .. tostring(okE) .. "）")
             local lE = laneAt(stopS, fs.offC, fs.offD - fs.offC, fs.offL, st.dodgeBaseL)
             checkTrue(okE == true and fs.offD > prof.length and math.abs(lE) <= lim + 1e-6,
                 "(ext) 出口加長超過終點：停點處偏移仍在到站圈內（加長 " .. tostring(okE) .. "、d " .. tostring(fs.offD)

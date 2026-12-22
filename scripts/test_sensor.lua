@@ -17,6 +17,7 @@ MDADSensor 走廊掃描的離線測試：載入**真正的** production Lua，�
 
 本檔載入的 production（真檔，無任何 source-text 斷言）：
     shared/MDAD_Dynamics.lua
+    shared/MDAD_Follower.lua（只用來建圓角剖面）
     client/MDAD_Sensor.lua
 
 假 PZ 面只補 MDADSensor.step 真的會碰的那幾個：cell:getGridSquare、square 的六個
@@ -83,6 +84,7 @@ IsoObjectType = { isMoveAbleObject = "isMoveAbleObject" }
 -- getClimateManager 故意不定義：契約說天氣 API 缺席時 rain 留 nil（下游視為濕）
 
 loadProduction("shared/MDAD_Dynamics.lua")
+loadProduction("shared/MDAD_Follower.lua") -- scenarioArcCoverage 用它建真圓角剖面
 loadProduction("client/MDAD_Sensor.lua")
 
 -- =====================================================================
@@ -857,6 +859,108 @@ local function scenarioDiagonalCoverage()
     checkEq(missedRounds, 0, "七個起點相位都收到全部 24 隻（漏收的輪數）")
     PROFILE.x, PROFILE.y, PROFILE.segH = keep.x, keep.y, keep.segH
     resetWorld()
+end
+
+-- =====================================================================
+-- 彎道外側覆蓋（1222a，正式服 0.43.0 事故路口：6 m 路 90° 左彎彎外的路障，車每前進 0.3 m 就有一輪掃不到，
+-- 承諾與加長的線都在掃不到的那一輪通過）：站距以路線中心量，彎外兩站之間的實際距離是 1＋|l|/R 倍，固定步長
+-- 會漏格，漏哪格隨輪首起點的小數位變。這裡用真圓角剖面、真 Sensor 跑 100 個起點相位：掃描帶核心（帶緣內縮
+-- 1.2 m）裡的每一格每一輪都要查到；**從沒查到的格也算漏**（只比「時有時無」會漏掉整格掃不到的情況）。
+-- 違規證明：弧段步長拿掉＝全部紅；只看本段不看下一段＝(entry) 紅；帶心不算進外緣＝(left) 紅。
+-- =====================================================================
+
+local function scenarioArcCoverage()
+    scenario("1222a 彎道外側：任何起點相位，掃描帶裡的每一格每一輪都查得到")
+    local keep, oldGet = PROFILE, W.cell.getGridSquare
+    local vp = { valid = true, geometryValid = true, halfW = 0.815, halfL = 2.06, rMin = 2.8,
+        wheelbase = 2.6, delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 120 }
+    local function build(pts, w)
+        local ws, ss = {}, {}
+        for i = 1, #pts / 2 - 1 do ws[i], ss[i] = w, "paved" end
+        local p = assert(MDADFollower.begin({ pts = pts, segWidth = ws, segSurface = ss }, 120, 4, vp))
+        while not MDADFollower.stepBuild(p, 100000) do end
+        return p
+    end
+    local function arcRange(p)
+        local a, b
+        for i = 1, p.n - 1 do
+            if p.segKind[i] == MDADDynamics.SEG_ARC then a = a or i; b = i + 1 elseif a then break end
+        end
+        return a, b
+    end
+    -- 回傳核心帶裡漏過的格數與最差那格的命中率；at＝固定的輪首弧長（nil＝100 個相位）
+    local function gaps(p, bias, level, at)
+        local ia, ib = arcRange(p)
+        assert(ia, "剖面沒有圓角弧")
+        local sa, sb = p.s[ia], p.s[ib]
+        local half = level == 2 and 19.5 or (level == 1 and 13.5 or 6.5)
+        local eff = level > 0 and 0 or bias
+        local hits, gen = {}, 0
+        function W.cell:getGridSquare(gx, gy, z)
+            local h = hits[gx * KEY_MUL + gy]
+            if h == nil then h = { n = 0, g = 0 }; hits[gx * KEY_MUL + gy] = h end
+            if h.g ~= gen then h.g, h.n = gen, h.n + 1 end
+            return oldGet(self, gx, gy, z)
+        end
+        PROFILE = p
+        local rounds = at and 1 or 100
+        for k = 1, rounds do
+            gen = k
+            resetWorld()
+            local st = newSensor(120, 4, at or sa - 30 - (k - 1) * 0.01)
+            st.scanBias = bias
+            if level > 0 then st.wideReq, st.wideLevelReq = "stop", level end
+            assert(runRound(st) and st.scanEndS > sb + 15, "這一輪沒掃過弧後 15 m")
+        end
+        W.cell.getGridSquare = oldGet
+        PROFILE = keep
+        local bad, worst = 0, 1
+        local cx, cy = math.floor(p.x[ia]), math.floor(p.y[ia])
+        for gx = cx - 40, cx + 40 do for gy = cy - 40, cy + 40 do
+            local px, py = gx + 0.5, gy + 0.5
+            local bd, bl, bs = 1e18, 0, 0
+            for i = 1, p.n - 1 do
+                local ax, ay, dx, dy = p.x[i], p.y[i], p.x[i + 1] - p.x[i], p.y[i + 1] - p.y[i]
+                local l2 = dx * dx + dy * dy
+                local u = l2 > 0 and math.max(0, math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) or 0
+                local ex, ey = px - ax - dx * u, py - ay - dy * u
+                local d2 = ex * ex + ey * ey
+                if d2 < bd then
+                    bd, bl, bs = d2, -ex * math.sin(p.segH[i]) + ey * math.cos(p.segH[i]), p.s[i] + u * p.segLen[i]
+                end
+            end
+            if bs > sa - 15 and bs < sb + 12 and math.abs(bl - eff) <= half - 1.2
+                    and math.abs(math.abs(bl) - math.sqrt(bd)) < 1e-6 then
+                local h = hits[gx * KEY_MUL + gy]
+                local r = (h and h.n or 0) / rounds
+                if r < 1 then
+                    bad = bad + 1
+                    if r < worst then worst = r end
+                end
+            end
+        end end
+        return bad, worst, hits
+    end
+    local left = build({ 13480, 1552, 13400, 1552, 13361, 1552, 13361, 1601, 13280, 1601 }, 6)
+    local right = build({ 13480, 1552, 13400, 1552, 13361, 1552, 13361, 1503, 13280, 1503 }, 6)
+    local tight = build({ 13480, 1552, 13400, 1552, 13361, 1552, 13361, 1601, 13280, 1601 }, 4.4)
+    local broad = build({ 13480, 1552, 13400, 1552, 13361, 1552, 13361, 1601, 13280, 1601 }, 12)
+    local cases = {
+        { "(left) 6 m 路左彎、靠右 1.5", left, 1.5, 0 }, { "(left-0) 6 m 路左彎、置中", left, 0, 0 },
+        { "(right) 6 m 路右彎、偏左 1.5", right, -1.5, 0 }, { "(tight) 4.4 m 路小圓角", tight, 1, 0 },
+        { "(broad) 12 m 路大圓角", broad, 2, 0 }, { "(stay) 停留繞行、帶心偏外 6 m", left, 6, 0 },
+        { "(wide1) 寬帶一級", left, 0, 1 }, { "(wide2) 寬帶二級、小圓角", tight, 0, 2 },
+    }
+    local crash
+    for i, c in ipairs(cases) do
+        local bad, worst, hits = gaps(c[2], c[3], c[4])
+        if i == 1 then crash = hits[13366 * KEY_MUL + 1548] end
+        checkEq(bad, 0, c[1] .. "：漏過的格數（最差命中率 " .. string.format("%.2f", worst) .. "）")
+    end
+    checkEq(crash and crash.n, 100, "(crash) 事故路障那一格：100 個相位都查得到")
+    -- (entry) 剛好有一站踩在弧起點：弧前那一站就要縮短步長（下一段是弧，比較含等號）
+    local bend = build({ 13480, 1552, 13400, 1552, 13361, 1552, 13319, 1594 }, 4.4)
+    checkEq((gaps(bend, 0, 2, bend.s[arcRange(bend)] - 30)), 0, "(entry) 取樣站剛好踩在弧起點")
 end
 
 -- =====================================================================
@@ -1747,6 +1851,7 @@ do
 end
 scenarioTiltedOutline()
 scenarioDrivewayProbe()
+scenarioArcCoverage()
 
 closeScenario()
 print()

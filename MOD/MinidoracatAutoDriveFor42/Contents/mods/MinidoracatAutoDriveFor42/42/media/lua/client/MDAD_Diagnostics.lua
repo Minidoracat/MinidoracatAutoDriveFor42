@@ -270,6 +270,8 @@ local EK = {
     "clips",
     -- 1213a leg end（Driver Drive.legEndNote，GH#9）：實際跟的路線最後一點（why＝arrived／road_end，tx ty d 沿用上面的鍵）
     "ex", "ey",
+    -- 1222a dodge commit／extend：這張快照的輪首弧長（樣本 sen.scanS 同值；blocked why=guard 另帶既有鍵 crawl、detail＝樣本 gw）
+    "scanS",
 }
 
 local function logOnce(msg)
@@ -1166,6 +1168,7 @@ local function encodeSensor(s, sensor, force)
     if finite(sensor.roundStartedAt) then
         bits = bits .. ',"roundStartedAt":' .. tostring(sensor.roundStartedAt)
     end
+    if finite(sensor.scanS) then bits = bits .. ',"scanS":' .. tostring(sensor.scanS) end -- 1222a：本輪掃描起點弧長（取樣相位）
     if finite(sensor.completedBandBias) then
         bits = bits .. ',"completedBandBias":' .. tostring(sensor.completedBandBias)
     end
@@ -1530,6 +1533,7 @@ local function encodePhys(phys)
     addStr("dodgeTier", "tier")
     -- 2026-10-10 遙測補強（皆有值才寫）：
     addNum("yawPeak", "yrp")          -- 上一筆取樣到這一筆之間的最大 |yr|（rad/s；閂到下一筆，比照 fbl／xcw）
+    addStr("guardWhy", "gw")          -- 1222a：承諾中上一個守護輪為什麼重驗原線（moving／grew／new／table／pass；沒重驗＝省略）
     addStr("hardBrakeLatch", "hbp")   -- 上一筆取樣到這一筆之間最後一個 hard-brake 理由（閂到下一筆；hbr 只記當幀）
     addNum("trfLeadGap", "tlg")       -- 跟車 lead 車距 m（Drive.trafficScan 每輪寫；沒 lead＝省略）
     addNum("trfLeadV", "tlv")         -- 跟車 lead 沿線速度 m/s（倒退或對向夾 0；1017b 起＝min(回報, 差分)）
