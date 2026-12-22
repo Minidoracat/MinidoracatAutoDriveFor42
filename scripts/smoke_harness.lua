@@ -34472,7 +34472,7 @@ function drive.scenarioTowLine()
         engineRunning = true, mass = 1200, speed = 0, maxSpeed = 100,
         bodyW = 1.58, bodyL = 4.2, comX = 0, comZ = 0, profileFull = true,
         enginePower = 3000, brakingForce = 100, wheelFriction = 1.5, tireFriction = 1.5 })
-    local heading, trailLen, oldApi = true, 5.1, MinidoracatMiniMapAPI.navApiVersion
+    local heading, trailLen, geo, oldApi = true, 5.1, {}, MinidoracatMiniMapAPI.navApiVersion
     MinidoracatMiniMapAPI.navApiVersion = 9
     local trailer = { getUpVectorDot = function() return 1 end, getLinearVelocity = function(_, out) return out:set(0, 0, 0) end,
         getForwardVector = function(_, out)
@@ -34492,8 +34492,10 @@ function drive.scenarioTowLine()
         drive.putRoad(56, 63, -4, 130)
         setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 60, RightLaneBias = 0 })
         MDADTrailer.attach = function()
-            return { trailer = trailer, L2 = 2.13, hitchZ = -1.89, hitchX = 0, boxBack = 1.6, boxSide = 0, halfW = 0.68,
+            local t = { trailer = trailer, L2 = 2.13, hitchZ = -1.89, hitchX = 0, boxBack = 1.6, boxSide = 0, halfW = 0.68,
                 halfL = 1.6, hitchToRear = 3.2, trailLen = trailLen, mass = 500, axisSign = 1 }
+            for key, v in pairs(geo) do t[key] = v end
+            return t
         end
         dveh._x, dveh._y = 25, 0
         setHeading(dveh, 0)
@@ -34764,6 +34766,52 @@ function drive.scenarioTowLine()
     rounds(5)
     checkTrue(cuts("apply") == 1 and not e and st.blocked and st.towLineWhy == "off" and Dr.blockedAtStop(st, dveh._x, dveh._y),
         "(tb-new) 找縫說淨空也要重驗新東西（" .. why(st) .. "）")
+    -- 證明過之後才冒出的東西（1222g）。(tb-keep) 只有寬掛車構得到、牽引車那條線是淨空：不能停一輪就忘掉又開過去；拿走就放行
+    geo = { halfW = 1.1, L2 = 4.2, hitchToRear = 5.6, halfL = 2.8, boxBack = 2.8, trailLen = 7.49 }
+    st = arm(bend(58, 3))
+    e = st.blocked
+    drive.putPost(64, 6)
+    rounds(1)
+    b = st.blocked
+    rounds(8)
+    checkTrue(cuts("apply") == 1 and not e and b and st.blocked and st.towLineWhy == "trailer" and st.towStop ~= nil,
+        "(tb-keep) 掛車會掃到的新東西一直擋著（第一輪=" .. tostring(b) .. " " .. why(st) .. " tlw=" .. tostring(st.towLineWhy) .. "）")
+    drive.clearCell(64, 6)
+    rounds(8)
+    checkTrue(not st.blocked, "(tb-keep) 拿走就放行（" .. why(st) .. "）")
+    -- (tb-late) 已承諾彎後的繞行，彎裡才冒出掛車會掃到的桿：承諾線也要停
+    geo = { halfW = 1.05, L2 = 3.2, hitchToRear = 4.5, halfL = 2.25, boxBack = 2.25, trailLen = 6.39 }
+    st = arm(function() bend(57, 3)() drive.putPost(80, 20) end)
+    rounds(4)
+    e = st.dodging
+    drive.putPost(60, 2)
+    rounds(2)
+    checkTrue(e and st.blocked and st.towLineWhy == "trailer" and Dr.blockedAtStop(st, dveh._x, dveh._y),
+        "(tb-late) 承諾之後才冒出、只有掛車掃得到的桿也要停（承諾=" .. tostring(e) .. " tlw=" .. tostring(st.towLineWhy) .. " " .. why(st) .. "）")
+    geo = {}
+    -- (tb-short) 換好後的證明只到掛車出彎：之後彎後冒出短牆，要停在彎前，不能開進彎才停
+    st = arm(bend(58, 3))
+    e = st.blocked
+    for i = -1, 1 do drive.putSolid(78 + i, 18 - i, "harness_tb_wall") end
+    rounds(3)
+    checkTrue(not e and st.blocked and st.towStop ~= nil and st.towStop.s < 47, "(tb-short) 彎後的新牆停在彎前（" .. why(st)
+        .. " s=" .. tostring(st.towStop and st.towStop.s) .. "）")
+    -- (tb-after) 新東西在彎後、從它前面就讓得開：照常繞過去，不為它停在彎前；繞行從更前面就開始、中間還有彎＝沒避開，照停
+    st = arm(post)
+    e = st.blocked
+    drive.putPost(60, 28)
+    rounds(4)
+    st.towHold, st.towLineAt = false, 60
+    b = Dr.towGate(st, 0, "dodge", 26) .. Dr.towGate(st, 0, "dodge", 70)
+    checkTrue(b == "blockedblocked", "(tb-after) 繞行沒避開擋線的東西就不算（" .. b .. "）")
+    checkTrue(not e and st.dodging and not st.blocked, "(tb-after) 彎後的新桿照常繞（dodging=" .. tostring(st.dodging) .. " " .. why(st) .. "）")
+    -- (tb-side) 車偏離 0.34 m 時路旁冒出構不到的桿：證明過的舊桿不重新要求多留偏差，不停
+    st = arm(bend(57, 3))
+    e = st.blocked
+    dveh._x, dveh._y = 43, -0.34
+    drive.putPost(48, -4)
+    rounds(5)
+    checkTrue(not e and not st.blocked, "(tb-side) 路旁構不到的新桿不翻舊桿的案（" .. why(st) .. " tlw=" .. tostring(st.towLineWhy) .. "）")
     -- (tb-two) 相鄰兩個彎內側各有一根：各自縮、互不還原，幾輪內就收斂
     st = arm(function()
         drive.fillWorld(-10, 190, -20, 130)
