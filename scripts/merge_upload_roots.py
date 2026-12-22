@@ -289,7 +289,9 @@ def plan(old_root, new_root):
         return [int(t) for t in re.findall(r'\{"srv":(\d+)', body)]
 
     name, following = f"summary-{s_cur}.log", f"summary-{s_cur % SUM_FILES + 1}.log"
-    cur = writes[name] if name in writes else text(read_summary(os.path.join(new_root, name)))
+    cur = text(read_summary(os.path.join(new_root, name)))
+    if cur != "":  # 私根是空檔時伺服器會退回前一份，不能拿舊根同名那份補上就當完整
+        cur = writes.get(name, cur)
     after = text(read_summary(os.path.join(new_root, following))) or ""
     floor = min(times(cur)) if cur else 0 if cur is None and s_cur == 1 else math.inf
     if units(after) > SUM_FILE_MAX:
@@ -297,7 +299,7 @@ def plan(old_root, new_root):
     elif after and max(times(after)) >= floor:
         conflicts.append(f"私根 {following} 比索引指的目前檔 {name} 新：索引少一列 S，要人工核對")
     # 寫 ready 之前照候選 load() 的判法看目前檔，否則開服仍會停寫。
-    conflicts.extend(check_current(new_root, s_cur, "合併後", writes.get(f"summary-{s_cur}.log")))
+    conflicts.extend(check_current(new_root, s_cur, "合併後", cur))
     if not conflicts:
         writes["storage-state.txt"] = "ready\n"
     return writes, notes, conflicts
@@ -423,8 +425,8 @@ def self_test():
     assert rc == 2 and set(got) == {"MERGE.txt"} and "summary-next" in got["MERGE.txt"], got
     rc, got = case(old, dict(new, **{"summary-3.log": s(20, 8) + "\n"}))  # 上一輪留下的下一份：照常合併
     assert rc == 0 and got["storage-state.txt"] == "ready\n", got
-    rc, got = case(old, dict(new, **{"summary-2.log": "", "summary-3.log": s(900, 9) + "\n"}))
-    assert rc == 2 and "索引少一列 S" in got["MERGE.txt"], got
+    rc, got = case(old, dict(new, **{"summary-2.log": "", "summary-3.log": s(90, 9) + "\n" + s(20, 8) + "\n"}))
+    assert rc == 2 and set(got) == {"MERGE.txt"} and "空檔" in got["MERGE.txt"], got  # 舊根同名那份不能補上空檔
     rc, got = case(dict(old, **{"index.txt": idx_old.replace("S\t2", "S\t1")}),  # 換檔斷在空檔：只報空檔
                    dict(new, **{"summary-1.log": s(300, 3) + "\n", "summary-2.log": "", "summary-3.log": s(20, 8) + "\n"}))
     assert rc == 2 and "空檔" in got["MERGE.txt"] and "索引少一列 S" not in got["MERGE.txt"], got
