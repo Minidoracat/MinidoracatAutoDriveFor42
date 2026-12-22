@@ -151,24 +151,27 @@ local function summaryPath(i)
     return ROOT .. "/summary-" .. i .. ".log"
 end
 
--- 逐列核對一份摘要，回傳長度、第一列和最後一列的伺服器時間；空檔長度是 0。讀不到、格式不對或過長回 false。
+-- 逐列核對一份摘要，回傳長度、最早和最晚的伺服器時間；空檔長度是 0。讀不到、格式不對或過長回 false。
 local function scan(i, keep)
-    local size, first, last = 0, nil, nil
+    local size, oldest, newest = 0, nil, nil
     local ok = readFile(summaryPath(i), function(r)
         while true do
             local line = FS.line(r:readLine())
             if not line then return r:read() == -1 end
             size = size + #line + 1
-            local srv = string.match(line, '^%{"srv":(%d+),"u":"')
-            if not srv or size > SUM_FILE_MAX or not string.find(line, '","t":"sum"', 1, true)
-                    or string.sub(line, -1) ~= "}" then return false end
-            last = tonumber(srv)
-            first = first or last
+            if size > SUM_FILE_MAX or not string.match(line, '^%{"srv":%d+,"u":"')
+                    or not string.find(line, '","t":"sum"', 1, true) or string.sub(line, -1) ~= "}" then return false end
+            local at = 1
+            while at do -- 換行沒寫進去時兩筆會黏成一列，每一筆的時間都要看
+                local t = tonumber(string.match(string.sub(line, at), '^%{"srv":(%d+)') or 0)
+                oldest, newest = math.min(oldest or t, t), math.max(newest or t, t)
+                at = string.find(line, '{"srv":', at + 1, true)
+            end
             if keep then keep[#keep + 1] = line end
         end
     end)
     if not ok or not lengthIs(summaryPath(i), size, size > 0) then return false end
-    return size, first, last
+    return size, oldest, newest
 end
 
 -- ModStorage.validName 逐段檢查，資料夾也受副檔名限制。
@@ -367,17 +370,17 @@ local function load()
     if (back or sumIdx ~= 1) and src == "missing" then return pause("summary-missing") end
     local path = summaryPath(sumIdx)
     local history = src == "legacy" and {} or nil
-    local size, first = 0, 0
+    local size, oldest = 0, 0
     if src ~= "missing" then
-        size, first = scan(sumIdx, history)
+        size, oldest = scan(sumIdx, history)
         if not size or size == 0 then return pause("summary-invalid") end
     end
     -- S 列沒寫進去時，新摘要會落在私根的下一份（連清空都失敗就接在上一輪後面），照索引接手會在下次輪替蓋掉它。
-    -- 上一輪留下的必定整份早於目前這份；不是或讀不懂就停收，留給人工。
+    -- 上一輪留下的每一筆都該早於目前這份的每一筆；不是或讀不懂就停收，留給人工。
     if state == false and roots[nxt] == "current" then
-        local nextSize, _, last = scan(nxt, nil)
+        local nextSize, _, newest = scan(nxt, nil)
         if not nextSize then return pause("summary-next") end
-        if nextSize > 0 and last >= first then return pause("summary-newer") end
+        if nextSize > 0 and newest >= oldest then return pause("summary-newer") end
     end
     sumBytes = size
     local rewrite = idx ~= "current" or rows > live + 2 or back

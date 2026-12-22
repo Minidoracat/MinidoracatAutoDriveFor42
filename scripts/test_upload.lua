@@ -3336,6 +3336,16 @@ scenario("1223: resume after 0.41.0 wrote into the new root")
         end,
         ["lost switch row in the same millisecond"] = function(o, n) n[sum(2)] = row(4) return "summary-newer" end,
         ["lost switch row and lost clearing"] = function(o, n) n[sum(2)] = row(2) .. row(50) return "summary-newer" end,
+        ["lost switch row, clock went back later"] = function(o, n) n[sum(2)] = row(50) .. row(2) return "summary-newer" end,
+        ["lost switch row, clock was ahead before"] = function(o, n)
+            n[sum(1)], n[sum(2)] = row(60) .. row(4), row(50)
+            return "summary-newer"
+        end,
+        ["lost switch row and a lost line feed"] = function(o, n)
+            n[sum(2)] = row(2):sub(1, -2) .. row(50)
+            return "summary-newer"
+        end,
+        ["next summary is too long"] = function(o, n) n[sum(2)] = row(2):rep(1048576 // #row(2) + 1) return "summary-next" end,
         ["next summary has a damaged start"] = function(o, n) n[sum(2)] = "broken\n" .. row(50) return "summary-next" end,
         ["next summary cannot be read"] = function(o, n)
             n[sum(2)], fs.unreadable = row(50), sum(2)
