@@ -272,6 +272,8 @@ local EK = {
     "ex", "ey",
     -- 1222a dodge commit／extend：這張快照的輪首弧長（樣本 sen.scanS 同值；blocked why=guard 另帶既有鍵 crawl、detail＝樣本 gw）
     "scanS",
+    -- 1222b blocked：拖車原線證明（Driver Drive.towLineClear）不放的原因、照原線的實體淨距 m、改寫弧弧尾弧長
+    "tlw", "tlm", "arcE",
 }
 
 local function logOnce(msg)

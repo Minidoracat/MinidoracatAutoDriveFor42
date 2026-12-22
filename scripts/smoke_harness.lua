@@ -34444,6 +34444,115 @@ function drive.scenarioGuardNewHard()
 end
 drive.scenarioGuardNewHard()
 
+-- 1222b：拖車彎前候選鏈一條都不能疊側移（towarc／tow-entry），全滅前先證明車本來要走的線兩節都過得去（Drive.towLineClear）。
+--   L 形 8 m 路、小拖車；硬物放在改寫弧外側，實體淨距足夠、但在找縫淨距內。離線證明只驗幾何；實車內偏由 E2E 驗。
+-- 違規證明：拿掉 replan 的 towLineClear 呼叫＝(tl-pass)／(tl-second) 紅；掛車只驗停車輪廓＝(tl-trailer) 紅；不查線尾＝(tl-cover) 紅。
+function drive.scenarioTowLine()
+    scenario("1222b：拖車彎前判堵前先證明原線——車頭和掛車都過得去就照原線走，會碰到、沒看全或讀不到掛車朝向照舊停")
+    local Dr = MDAD.Drive
+    local oldSandbox, oldVeh, oldGet, oldAttach = SandboxVars, dveh, getSpecificPlayer, MDADTrailer.attach
+    local oldRoute, oldTx, oldTy, oldState = drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state
+    local oldKeep, oldEvent, oldSample = Dr.keepRightTarget, MDADDiagnostics.event, MDADDiagnostics.sample
+    local wasMs, events = drive.frameMs(10), {}
+    Dr.stop(0, nil)
+    Dr.keepRightTarget = function() return 0 end
+    MDADDiagnostics.event = function(_, name, a) events[#events + 1] = { name = name, a = a or {} } end
+    MDADDiagnostics.sample = function() return true end
+    getSpecificPlayer = function(n) if n == 0 then return dp end end
+    dveh = newVehicle({ battery = newItem("Base.CarBattery", { uses = 0.8 }),
+        engineRunning = true, mass = 1200, speed = 0, maxSpeed = 100,
+        bodyW = 1.58, bodyL = 4.2, comX = 0, comZ = 0, profileFull = true,
+        enginePower = 3000, brakingForce = 100, wheelFriction = 1.5, tireFriction = 1.5 })
+    local heading, oldApi = true, MinidoracatMiniMapAPI.navApiVersion
+    MinidoracatMiniMapAPI.navApiVersion = 9
+    local trailer = { getUpVectorDot = function() return 1 end, getLinearVelocity = function(_, out) return out:set(0, 0, 0) end,
+        getForwardVector = function(_, out)
+            return out:set(heading and dveh._fwdX or 0, 0, heading and dveh._fwdY or 0)
+        end }
+    local function find(name, phase)
+        for i = #events, 1, -1 do
+            if events[i].name == name and (phase == nil or events[i].a.phase == phase) then return events[i].a end
+        end
+    end
+    local function arm(setup)
+        Dr.stop(0, nil)
+        clearList(events)
+        heading = true
+        drive.fillWorld(-10, 90, -20, 130)
+        drive.putRoad(-10, 63, -4, 3)
+        drive.putRoad(56, 63, -4, 130)
+        setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 60, RightLaneBias = 0 })
+        MDADTrailer.attach = function()
+            return { trailer = trailer, L2 = 2.13, hitchZ = -1.89, hitchX = 0, boxBack = 1.6, boxSide = 0, halfW = 0.68,
+                halfL = 1.6, hitchToRear = 3.2, trailLen = 5.1, mass = 500, axisSign = 1 }
+        end
+        dveh._x, dveh._y = 25, 0
+        setHeading(dveh, 0)
+        dveh._speed, dveh._steering, dveh._stopped = 20, 0, false
+        dveh._engine, dveh._driver = true, dp
+        dp._vehicle, dp._dead, dp._local = dveh, false, true
+        drive.nav.route = { pts = { 0, 0, 60, 0, 60, 120 }, segSurface = { "paved", "paved" }, segWidth = { 8, 8 },
+            len = 180, cost = 180, avoidPenalty = 0 }
+        drive.nav.tx, drive.nav.ty, drive.nav.state = 60, 120, "ok"
+        setup()
+        Dr.start(dp)
+        local st = Dr.debugSession(0)
+        if not st then return nil end
+        st.diag = true
+        for _ = 1, 4 do driveReset(dveh) drive.scanRound(true) end
+        return Dr.debugSession(0)
+    end
+    local function why(st)
+        local b = find("blocked")
+        return "blocked=" .. tostring(st.blocked) .. " shape=" .. tostring(b and b.shape) .. " tlw=" .. tostring(b and b.tlw)
+            .. " tlm=" .. tostring(b and b.tlm)
+    end
+    local function post() drive.putPost(52, 1) end
+    -- (tl-pass) 彎口外側細桿：離車道 1 m 出頭，側移候選全拒（towarc／tow-entry），照原線兩節都有 0.3 m 以上
+    local st = arm(post)
+    local e = find("dodge", "tow-line")
+    checkTrue(st.profile.towArcR ~= nil and next(st.profile.towArcR) ~= nil, "(tl-arc) fixture：路口改成拖車大彎")
+    checkTrue(not st.blocked and not st.dodging and e ~= nil and e.m >= 0.3 and e.m < 1 and e.s > e.c and e.d >= e.c + 5.1,
+        "(tl-pass) 原線兩節都過得去就照原線走，不判堵（" .. why(st) .. " m=" .. tostring(e and e.m) .. "）")
+    -- (tl-hit) 同一個彎、細桿往內一格：原線會碰到＝照舊判堵，事件寫得出照原線的淨距與弧尾
+    st = arm(function() drive.putPost(52, 0) end)
+    local b = find("blocked")
+    checkTrue(st.blocked and b ~= nil and b.tlw == "tractor" and b.tlm < 0.3 and b.arcE > st.lastSNow and not find("dodge", "tow-line"),
+        "(tl-hit) 原線會碰到照舊停（" .. why(st) .. "）")
+    -- (tl-trailer) 彎內側：車頭過得去、掛車內切後不到 0.3 m＝不放
+    st = arm(function() drive.putPost(58, 7) end)
+    b = find("blocked")
+    checkTrue(st.blocked and b ~= nil and b.tlw == "trailer", "(tl-trailer) 掛車過不去照舊停（" .. why(st) .. "）")
+    -- (tl-second) 彎後遠處整排牆：停得下來而且停住時掛車已出彎＝先放前面這根，接近帽指向那道牆；牆緊接彎尾＝不放
+    local function wall(y) return function()
+        post()
+        for x = 53, 67 do drive.putSolid(x, y, "harness_tl_wall") end
+    end end
+    st = arm(wall(34))
+    e = find("dodge", "defer")
+    checkTrue(not st.blocked and e ~= nil and e.why == "tow-line" and st.dodgeDeferCap > 0 and st.dodgeDeferS > 80,
+        "(tl-second) 遠處的牆留到彎後再處理（" .. why(st) .. " cap=" .. tostring(st.dodgeDeferCap) .. " s=" .. tostring(st.dodgeDeferS) .. "）")
+    st = arm(wall(14))
+    checkTrue(st.blocked and find("dodge", "defer") == nil, "(tl-near) 牆緊接彎尾：停住時掛車還在彎裡，不開進去（" .. why(st) .. "）")
+    -- (tl-cover) 掛車離開細桿前的路還沒載入；(tl-pose) 讀不到掛車朝向
+    st = arm(function()
+        post()
+        for x = -10, 90 do for y = 8, 130 do drive.world[x * 100000 + y] = nil end end
+    end)
+    b = find("blocked")
+    checkTrue(st.blocked and b ~= nil and b.tlw == "cover", "(tl-cover) 沒看全就不放（" .. why(st) .. "）")
+    st = arm(function() post() heading = false end)
+    b = find("blocked")
+    checkTrue(st.blocked and b ~= nil and b.tlw == "tow-heading", "(tl-pose) 掛車朝向不明就不放（" .. why(st) .. "）")
+    Dr.stop(0, nil)
+    drive.frameMs(wasMs)
+    Dr.keepRightTarget, MDADDiagnostics.event, MDADDiagnostics.sample = oldKeep, oldEvent, oldSample
+    MDADTrailer.attach, getSpecificPlayer, dveh, SandboxVars = oldAttach, oldGet, oldVeh, oldSandbox
+    MinidoracatMiniMapAPI.navApiVersion = oldApi
+    drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
+end
+drive.scenarioTowLine()
+
 -- (launch) 1012 起步已判堵仍先衝（正式服 0.28 49powerWagonPD 兩趟：0.5 秒內 0→10–12 km/h、1–2m 外的停止線一秒鎖輪）：
 --   判堵／繞行延後在離起步點 TUNE.LAUNCH_HOLD_M 內、車速 ≤ LAUNCH_HOLD_ENTRY_KMH 時成立＝閂上，目標夾在 Drive.launchCap
 --   （停點前以滑行減速度降到 TUNE.LAUNCH_HOLD_KMH 的包絡），閂到判堵解除。
@@ -37961,6 +38070,18 @@ function drive.scenarioCornerCut()
             "(exit-projection) 新線較長，舊剖面實際回正點仍含完整車頭可通過")
         checkTrue(not attempt(function(st) st.sensor.scanEndS = projectSL(st, 60, -42) + 0.5 end).towExit,
             "(exit-nose) 回正點在可視範圍內但車頭超出就不承諾")
+        -- 只因看不夠遠而沒試成：地圖每多載入 4 m 才還一次機會，看得全就試成；掃得到障礙的失敗不重試（1222b）
+        s = attempt(function(st) st.sensor.scanEndS = st.lastSNow + 25 end)
+        s.sensor.scanEndS = s.lastSNow + 28
+        local early = Dr.towExitAgain(s)
+        s.sensor.scanEndS = projectSL(s, 60, -42) + s.bodyReach + 1
+        local again = Dr.towExitAgain(s)
+        Dr.cornerCutPlan(s, dveh, 0)
+        checkTrue(not early and again and s.towExit ~= nil and not Dr.towExitAgain(s),
+            "(exit-again) 第一次前方沒載入完，載入後補試一次就成（多 3 m=" .. tostring(early) .. "、看得全=" .. tostring(again) .. "）")
+        s = attempt(nil, true)
+        s.sensor.scanEndS = s.sensor.scanEndS + 20
+        checkTrue(not s.towExit and not Dr.towExitAgain(s), "(exit-again-hit) 掃到障礙的不因載入更多就重試")
         s = attempt()
         s.mode = "settle"
         local recovering = Dr.takeTowExit(s, 0, s.route, false, false)
