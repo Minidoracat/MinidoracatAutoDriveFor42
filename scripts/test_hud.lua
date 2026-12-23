@@ -3133,6 +3133,16 @@ panel:refresh(nowMs)
 checkEq(panel._statusText, "ENGINE OFF", "inactive reason uses short HUD label")
 checkEq(panel.actionButton.tooltip, "ENGINE REASON", "full reason remains tooltip")
 checkEq(panel._capText, "30", "inactive HUD recomputes cap via Drive.effectiveCap")
+-- 1224a Tesla 插著充電線（Drive.pluggedIn）：停用態有自己的短標籤，完整句子進 tooltip。違規證明：REASON_KEYS 拿掉那列＝紅。
+texts.UI_MinidoracatAutoDrive_HUDStatusPluggedIn = "UNPLUG FIRST"
+texts.UI_MinidoracatAutoDrive_PluggedIn = "CABLE SENTENCE"
+state.startReason = "UI_MinidoracatAutoDrive_PluggedIn"
+panel:refresh(nowMs)
+check(panel._statusText == "UNPLUG FIRST" and panel.actionButton.tooltip == "CABLE SENTENCE",
+    "plugged-in reason: own short label, full sentence in the tooltip (" .. tostring(panel._statusText) .. " / "
+        .. tostring(panel.actionButton.tooltip) .. ")")
+state.startReason = "UI_MinidoracatAutoDrive_EngineOff"
+panel:refresh(nowMs)
 
 -- 被迫停止的原因（1005h，Drive.hudStopReason）：停用態狀態列換成停止短標籤，狀態字與主鈕 tooltip＝完整原因＋停了多久
 -- （整分鐘；不到一分鐘說「剛剛」）；沒列到的原因鍵退 other；紀錄沒了就回到啟動守門。
@@ -4658,6 +4668,20 @@ check(panel._statusText == string.rep("T", 60) and panel._showStatusText
 state.stopKey, state.stopAgoMs = nil, nil
 texts.UI_MinidoracatAutoDrive_HUDStatusStop_trailer = nil
 options:apply()
+
+-- 1224a 插線短標籤也在 STATUS_WIDTH_KEYS。違規證明：STATUS_WIDTH_KEYS 拿掉 HUDStatusPluggedIn＝紅。
+do
+    local key, savedReason = "UI_MinidoracatAutoDrive_HUDStatusPluggedIn", state.startReason
+    local oldText = texts[key]
+    texts[key], state.startReason = string.rep("P", 90), "UI_MinidoracatAutoDrive_PluggedIn"
+    options:apply()
+    panel:refresh(nowMs)
+    check(panel._statusText == string.rep("P", 90) and panel._showStatusText
+            and panel._statusX + textManager:MeasureStringX(UIFont.Small, panel._statusText) <= panel._speedX,
+        "measured long plugged-in label ends before speed column")
+    texts[key], state.startReason = oldText, savedReason
+    options:apply()
+end
 
 -- 自動掛回三段的短標籤（1017g）也在 STATUS_WIDTH_KEYS：比其他狀態字都長也不壓速度欄；等掛車那段以最大參數量寬
 -- 違規證明：STATUS_WIDTH_KEYS 拿掉任一鍵＝這條紅。

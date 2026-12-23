@@ -212,6 +212,7 @@ local STATUS_KEYS = {
 -- 回傳的自訂鍵）走 NotReady 退路，完整原因照樣進 actionButton tooltip。
 local REASON_KEYS = {
     UI_MinidoracatAutoDrive_EngineOff = "UI_MinidoracatAutoDrive_HUDStatusEngineOff",
+    UI_MinidoracatAutoDrive_PluggedIn = "UI_MinidoracatAutoDrive_HUDStatusPluggedIn", -- Tesla 插著充電線（Drive.pluggedIn）
     UI_MinidoracatAutoDrive_RouteNotReady = "UI_MinidoracatAutoDrive_HUDStatusNoRoute",
     UI_MinidoracatAutoDrive_NeedGPS = "UI_MinidoracatAutoDrive_HUDStatusNoGPS",
     -- 裝了地圖錶時的缺 GPS（MDAD.navDeviceReason）：短標籤也提到錶的定位模組
@@ -304,6 +305,7 @@ local STATUS_WIDTH_KEYS = {
     "UI_MinidoracatAutoDrive_HUDStatusSlow_plan",
     "UI_MinidoracatAutoDrive_HUDStatusReady",
     "UI_MinidoracatAutoDrive_HUDStatusEngineOff",
+    "UI_MinidoracatAutoDrive_HUDStatusPluggedIn",
     "UI_MinidoracatAutoDrive_HUDStatusNoRoute",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPS",
     "UI_MinidoracatAutoDrive_HUDStatusNoGPSOrWatch",

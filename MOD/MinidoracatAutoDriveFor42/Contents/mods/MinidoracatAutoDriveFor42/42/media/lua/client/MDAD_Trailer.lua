@@ -733,17 +733,16 @@ end
 -- 車頭—掛車折角（有號，rad，正＝牽引車航向比掛車大）與掛車 upVectorDot。掛車航向取拖行軸
 -- （forward×axisSign，朝掛點）：倒著拖的車 forward 朝後，直接拿 forward 會讓直線時折角量成 180°。
 function T.state(vehicle, tow)
+    local v = nil -- 在 pcall 外歸還：讀取中途丟錯也不漏（掛車剛消失的那幾幀）
     local ok, phi, up = pcall(function()
-        local a = BaseVehicle.allocVector3f()
-        local b = BaseVehicle.allocVector3f()
-        vehicle:getForwardVector(a)
-        tow.trailer:getForwardVector(b)
-        local h1 = atan2(a:z(), a:x())
-        local h2 = atan2(b:z(), b:x()) + (tow.axisSign == -1 and math.pi or 0)
-        BaseVehicle.releaseVector3f(a)
-        BaseVehicle.releaseVector3f(b)
+        v = BaseVehicle.allocVector3f()
+        vehicle:getForwardVector(v)
+        local h1 = atan2(v:z(), v:x())
+        tow.trailer:getForwardVector(v)
+        local h2 = atan2(v:z(), v:x()) + (tow.axisSign == -1 and math.pi or 0)
         return wrap(h1 - h2), tow.trailer:getUpVectorDot()
     end)
+    if v then BaseVehicle.releaseVector3f(v) end
     if not ok then return nil, nil end
     return phi, up
 end
@@ -772,17 +771,18 @@ end
 
 -- 掛車車身（倒車後方探測用）：中心、拖行軸（forward×axisSign，朝掛點；探測往它的反方向）、半寬、半長。
 function T.body(tow)
+    local v = nil
     local ok, x, y, fx, fy = pcall(function()
         local tr = tow.trailer
-        local c = tr:getWorldPos(tow.comX, 0, tow.comZ, Vector3f.new())
-        local f = BaseVehicle.allocVector3f()
-        tr:getForwardVector(f)
-        local l = sqrt(f:x() * f:x() + f:z() * f:z())
+        v = BaseVehicle.allocVector3f()
+        tr:getWorldPos(tow.comX, 0, tow.comZ, v)
+        local cx, cy = v:x(), v:y()
+        tr:getForwardVector(v)
+        local l = sqrt(v:x() * v:x() + v:z() * v:z())
         local sg = tow.axisSign == -1 and -1 or 1
-        local ux, uy = sg * f:x() / l, sg * f:z() / l
-        BaseVehicle.releaseVector3f(f)
-        return c:x(), c:y(), ux, uy
+        return cx, cy, sg * v:x() / l, sg * v:z() / l
     end)
+    if v then BaseVehicle.releaseVector3f(v) end
     if not ok then return nil end
     return x, y, fx, fy, tow.halfW, tow.halfL
 end
@@ -915,16 +915,15 @@ end
 -- 量不到掛點名或讀取失敗回 nil。樣本 thd（sampleState）與繩索倒車上限（ropeRoom）共用。
 function T.hitchDist(vehicle, tow)
     if tow.hitchSelf == nil or tow.hitchOther == nil then return nil end
-    local hd = nil
+    local hd, v = nil, nil
     pcall(function()
-        local a = BaseVehicle.allocVector3f()
-        local b = BaseVehicle.allocVector3f()
-        local pa = vehicle:getTowingWorldPos(tow.hitchSelf, a)
-        local pb = tow.trailer:getTowedByWorldPos(tow.hitchOther, b)
-        hd = dist(pa:x(), pa:y(), pb:x(), pb:y())
-        BaseVehicle.releaseVector3f(a)
-        BaseVehicle.releaseVector3f(b)
+        v = BaseVehicle.allocVector3f()
+        local p = vehicle:getTowingWorldPos(tow.hitchSelf, v) -- 沒有這個掛點回 nil：p:x() 丟錯＝量不到
+        local ax, ay = p:x(), p:y()
+        p = tow.trailer:getTowedByWorldPos(tow.hitchOther, v)
+        hd = dist(ax, ay, p:x(), p:y())
     end)
+    if v then BaseVehicle.releaseVector3f(v) end
     return hd
 end
 
@@ -1029,13 +1028,13 @@ function T.guard(s, vehicle, now, speedKmh)
     local vx, vy = vehicle:getX(), vehicle:getY()
     local d, bx, by = T.nearestBlocked(shaped, vx, vy)
     if d then
+        local f = nil
         local okF, fx, fy = pcall(function()
-            local f = BaseVehicle.allocVector3f()
+            f = BaseVehicle.allocVector3f()
             vehicle:getForwardVector(f)
-            local x, y = f:x(), f:z()
-            BaseVehicle.releaseVector3f(f)
-            return x, y
+            return f:x(), f:z()
         end)
+        if f then BaseVehicle.releaseVector3f(f) end
         if okF and (bx - vx) * fx + (by - vy) * fy > 0 then
             local room = d - T.CORNER_STOP_M
             if room <= 1 then

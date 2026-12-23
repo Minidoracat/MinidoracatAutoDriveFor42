@@ -849,7 +849,7 @@ function MinidoracatAutoDriveAPI.hasNavDevice(playerNum)
     return hasNavDevice(player, playerNum, true) == true
 end
 
--- ===== 召喚 API（summonApiVersion = 2；契約唯一來源就是這一段）=====
+-- ===== 召喚 API（summonApiVersion = 3；契約唯一來源就是這一段）=====
 -- 呼叫端偵測 type(MinidoracatAutoDriveAPI) == "table"、summonApiVersion 是 number 且 >= 1、要用的函式是 function。
 -- 版本只增不減，改語意就加版本。對外文字不點名呼叫端。三種召喚：mode="come"（到我這裡，預設）、"target"（開到指定地點，
 -- 帶地面座標 x, y）、"dumb"（前進／後退：直線、不轉向、不取路線；dir=1 前進、-1 倒車）。
@@ -870,8 +870,9 @@ end
 --     本機保證載入距離)；summonReasonText(code) → 停止碼的顯示文字。
 --   兩端：summonRange() → 沙盒 SummonMaxDistance（格，0＝關閉）。
 -- 停止碼見 MDAD.SUMMON_CODES；起步失敗的鍵是 UI_MinidoracatAutoDrive_Summon*，以及沿用的 EngineOff／NeedModule／
--- NeedGPS（或 NeedGPSOrWatch）／NavApiMissing。
-MinidoracatAutoDriveAPI.summonApiVersion = 2
+-- NeedGPS（或 NeedGPSOrWatch）／NavApiMissing；v3 起客戶端 canSummon 對插著充電線的車（MinidoracatTeslaAPI.isPluggedIn）
+-- 回 PluggedIn，召喚途中插線＝停止碼 FAULT。伺服器 startSummon 不查插線，由呼叫端自己擋。
+MinidoracatAutoDriveAPI.summonApiVersion = 3
 MDAD.SUMMON_RANGE_MAX = 64
 MDAD.KEY_SUMMON_INVALID = "UI_MinidoracatAutoDrive_SummonInvalid"
 MDAD.KEY_SUMMON_SAFEHOUSE = "UI_MinidoracatAutoDrive_SummonSafehouse"

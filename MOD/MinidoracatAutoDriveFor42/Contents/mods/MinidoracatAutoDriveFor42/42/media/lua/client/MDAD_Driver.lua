@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1223d"
+Drive.REV = "1224a"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -1725,6 +1725,16 @@ function Drive.crossesAnyAvoid(route, more)
     return false
 end
 
+-- Tesla 插著充電線（選配 MinidoracatTeslaFor42，無 require=；1224a）：插線時它每幀關掉 regulator、不讓車動，自駕啟動了也只會停在
+-- 原地、最後以卡住交還。正在充、暫停充電、充滿沒拔都算（MinidoracatTeslaAPI.isPluggedIn 只看線）。API 不在、丟錯＝當作沒插。
+Drive.KEY_PLUGGED_IN = "UI_MinidoracatAutoDrive_PluggedIn"
+function Drive.pluggedIn(vehicle)
+    local api = MinidoracatTeslaAPI
+    if type(api) ~= "table" or type(api.isPluggedIn) ~= "function" then return false end
+    local ok, on = pcall(api.isPluggedIn, vehicle)
+    return ok and on == true
+end
+
 -- 自駕先決條件（啟動與每幀共用同一份）。回 nil＝可以開／可以繼續，否則回翻譯鍵；第二回傳＝KEY_ENGINE 是哪一關
 -- （engine＝引擎沒轉、battery＝電瓶沒電；1017 遙測拆開，玩家看到的鍵不變——2026-10-17 裁定照舊交還）。
 -- context 直接餵給 MDAD.navGate："draw" 走 1 秒快取（每幀呼叫用），nil 走即時查詢。
@@ -1745,6 +1755,7 @@ local function driveGate(playerObj, vehicle, playerNum, context, summon)
     -- 1026g：同一個讀值順手記引擎進入 Running 的時間（Drive.engineSeen；engine off 的 erm）
     local on = vehicle:isEngineRunning()
     Drive.engineSeen(playerNum, vehicle, on)
+    if Drive.pluggedIn(vehicle) then return Drive.KEY_PLUGGED_IN end -- 排在引擎前：拔了線才發得動、才開得走
     if not on then return KEY_ENGINE, "engine" end
     if not MDAD.isBatteryLive(vehicle) then return KEY_ENGINE, "battery" end
     if MDAD.sandbox("NeedItemForAutoDrive", true) == true and not MDAD.isAutoInstalled(vehicle) then
@@ -1862,9 +1873,10 @@ end
 -- 語音通知只在受困交還／抵達收尾時可要求暫停；只在等語音時掛事件。
 -- FMODSoundEmitter.isPlaying(ref) 含尚未開始播放的 toStart（:600-614），不能用固定延遲截句。
 -- event 為 nil＝不播語音（Voice.play 不認得的事件回 false）、只照暫停選項處理（道路終點沒有語音，見到站收尾的 road_end）。
+-- 給了 pauseOption 時回暫停的結果：paused＝已暫停、pending＝等語音念完、not-applied＝叫了但沒停住，其餘＝沒暫停的原因。
 local cancelPendingPause
 local function voice(event, playerNum, pauseOption)
-    if Drive.summons[playerNum] then return end -- 召喚中不念駕駛語音（「請接管方向盤」這類對車外的人沒有意義）
+    if Drive.summons[playerNum] then return "summon" end -- 召喚中不念駕駛語音（「請接管方向盤」這類對車外的人沒有意義）
     if cancelPendingPause then cancelPendingPause() end
     local v = MDAD.Voice
     local ok, played, ref
@@ -1873,22 +1885,26 @@ local function voice(event, playerNum, pauseOption)
     local playerObj = getSpecificPlayer(playerNum)
     local vehicle = playerObj and playerObj:getVehicle()
     local function allowed()
-        if isClient() or isServer() or getNumActivePlayers() ~= 1 or isGamePaused()
-                or sessions[playerNum] or not playerObj or not vehicle
-                or getSpecificPlayer(playerNum) ~= playerObj or playerObj:isDead()
-                or playerObj:getVehicle() ~= vehicle or manualInput(vehicle) then return false end
+        if isClient() or isServer() then return false, "multiplayer" end
+        if getNumActivePlayers() ~= 1 then return false, "split" end
+        if isGamePaused() then return false, "already-paused" end
+        if sessions[playerNum] then return false, "session" end
+        if not playerObj or getSpecificPlayer(playerNum) ~= playerObj or playerObj:isDead() then return false, "player" end
+        if not vehicle or playerObj:getVehicle() ~= vehicle then return false, "vehicle" end
+        if manualInput(vehicle) then return false, "manual" end
         local on, hud = true, MDAD.HUD
         if type(hud) == "table" and type(hud[pauseOption]) == "function" then
             local readOk, value = pcall(hud[pauseOption])
             if readOk then on = value == true end
         end
-        return on
+        return on, "option-off"
     end
-    if not allowed() then return end
+    local may, why = allowed()
+    if not may then return why end
     -- 語音關閉／缺席／失敗，或無法追蹤播放狀態時直接暫停，不留下無限等待。
     if not (ok and played == true and ref and type(v.isPlaying) == "function") then
         setGameSpeed(0)
-        return
+        return isGamePaused() and "paused" or "not-applied" -- 沒有速度控制時 setGameSpeed 靜靜不做事（LuaManager.java:7887-7894）
     end
     local deadline, nextCheck = getTimestampMs() + TUNE.PAUSE_VOICE_TIMEOUT_MS, 0
     local poll
@@ -1910,6 +1926,7 @@ local function voice(event, playerNum, pauseOption)
     end
     cancelPendingPause = cancel
     Events.OnTickEvenPaused.Add(poll)
+    return "pending"
 end
 
 function Drive.isPausePending()
@@ -1994,6 +2011,7 @@ local function releaseDodge(s)
     s.dodgeDemoteS, s.dodgeDemoteM = nil, nil -- guardDemote 記下的回線段最緊點（[a,c] 掃掠看不到它）
     s.dodgeGuardFailed = false -- 物理重驗已判死（持平輪不得以「信任承諾」推翻）
     s.guardHitS, s.guardHitPhase = nil, nil -- 守護命中點及剖面階段；X/Y 隨 S 一起失效
+    s.guardStayS = nil -- 上次試「不回線」的車位弧長（Drive.guardStay）
     s.dodgeTier = nil -- 承諾來自哪一檔（telemetry dodge commit 事件）
     s.dodgeExitNeed = nil -- 物理承諾的出口檔位（Drive.extendDodgeExit 掃加長用；P33 1128a）
     s.dodgeTight = false
@@ -7985,7 +8003,10 @@ end
 -- 同一個方法、mul 取負：同一個作用點、等量反向，力與偏航力矩一起抵消，車速與車頭都不再被拖。接觸照抄引擎：
 -- >1 km/h（:3080-3081；引擎沒發動時 session 早在 driveGate 收掉）、離車心 max(半寬,半長)+1.3 內、車身框（以重心偏移為中心）外 0.3m 內
 -- （testCollisionWithObject :5368-5451）；側面＝接觸點的本地橫向超過 0.98 倍半寬（isPositionOnLeftOrRight :1961-1971）。
--- 候選只在路外／繞行／回線／倒車時抓。方法呼叫失敗＝bushOff "call"：Sensor 寬帶改回避開樹叢，事件記一次原因。
+-- 鋪面上跟線也抵消（1224a）：路緣的樹叢照樣拖車（E2E bushedge-sp：直路 70 km/h 車身壓兩欄 × 10 格，不抵消掉到 1.8 km/h）。
+-- 車位讀 getWorldPos（物理引擎當下的位置，引擎判接觸用的就是它），不讀 getX／getY：那要等車輛自己 update 才寫入，而玩家與車誰
+-- 先 update 每次開遊戲不一定（IsoCell.objectList 是 HashSet），玩家先＝慢一幀、進段漏抵出段多推（同場景 74.6 km/h 超速）。
+-- 方法呼叫失敗＝bushOff "call"：Sensor 寬帶改回避開樹叢，事件記一次原因。
 function Drive.bushCancel(s, vehicle, now)
     s.bushContactN = 0
     local sen, vp = s.sensor, s.vehicleProfile
@@ -8000,16 +8021,21 @@ function Drive.bushCancel(s, vehicle, now)
     local spd = vehicle:getCurrentSpeedKmHour()
     if not finite(spd) then return end
     if spd < 0 then spd = -spd end
-    if spd <= 1 or not (s.physicalOffroad == true or s.dodging == true or s.returnActive == true
-            or s.mode == "unstick" or s.mode == "settle") then
+    if spd <= 1 then
         s.bushN, s.bushScanMs = 0, 0 -- 一動起來就重抓
         return
     end
+    if s.bushN <= 0 and now < s.bushScanMs then return end -- 附近沒有樹叢：重抓前不必讀車位
     -- 照抄引擎就用引擎的車身框（script extents），不是規劃寬 halfW：機車 MOD 的 halfW 墊到 FOOTPRINT_W_MIN，
     -- 拿它判接觸會抵消引擎根本沒施的阻力＝淨前推、越快越推（E2E 1005k 哈雷樹叢地 0.8 秒 0→49 km/h）
     local hw, hl = vp.bodyW * 0.5, vp.halfL
     local reach = (hw > hl and hw or hl) + 1.3 -- 引擎的粗篩半徑（testCollisionWithObject selfRadius）
-    local vx, vy = vehicle:getX(), vehicle:getY()
+    local vec = BaseVehicle.allocVector3f()
+    vehicle:getWorldPos(0, 0, 0, vec) -- 出 (世界 x, 世界 y, z)；getForwardVector 出的平面座標在 x、z
+    local vx, vy = vec:x(), vec:y()
+    vehicle:getForwardVector(vec)
+    local fx, fy = vec:x(), vec:z()
+    BaseVehicle.releaseVector3f(vec)
     if now >= s.bushScanMs then
         s.bushScanMs = now + TUNE.BUSH_SCAN_MS
         -- 下次重抓前車還會開 spd×間隔：候選半徑多留這段再加 1m
@@ -8022,10 +8048,6 @@ function Drive.bushCancel(s, vehicle, now)
     -- loopK——步進那一幀量到的 fdt 是前一個沒步進的輕幀，loopK 系統性大於幀數，多抵消＝和車速成正比的淨前推（見上方哈雷）。
     local nf = Drive.wdOn and Drive.loopTk or 1
     if nf < 1 then nf = 1 elseif nf > TUNE.LOOP_K_MAX then nf = TUNE.LOOP_K_MAX end
-    local fwd = BaseVehicle.allocVector3f()
-    vehicle:getForwardVector(fwd)
-    local fx, fy = fwd:x(), fwd:z()
-    BaseVehicle.releaseVector3f(fwd)
     local fl = finite(fx) and finite(fy) and fx * fx + fy * fy or 0
     if fl < 1e-6 then return end
     fl = sqrt(fl)
@@ -8092,20 +8114,7 @@ function Drive.buildBushCancel(s, vehicle, now)
         s.bushBuildHold = true
         return
     end
-    Drive.bushCancelLive(s, vehicle, now)
-end
-
--- physicalOffroad 沒有新值可讀時的樹叢抵消（1202a）：建表幀不跑 stepFollow、不更新它；換路線（cutover）把它清成 false、
--- 到第一個快照（updateReturnSnapshot）前都是 false（s.offroadStale）。這時改看引擎當下的 isDoingOffroad（快照寫的就是它），
--- 呼叫完還原，不動 traction、輔助推力等其他讀者看到的值。
-function Drive.bushCancelLive(s, vehicle, now)
-    local po = s.physicalOffroad
-    if not po then
-        local ok, off = pcall(jget, vehicle, "isDoingOffroad")
-        s.physicalOffroad = ok and off == true
-    end
     Drive.bushCancel(s, vehicle, now)
-    s.physicalOffroad = po
 end
 
 -- 判堵停止線（blockedNear 判距；接近包絡、telemetry、stepFollow 同一個數）。拖車多留掛車跟上側移的跑道
@@ -11817,7 +11826,7 @@ local function updateReturnSnapshot(s, vehicle, playerNum, latSigned)
     local sen = s.sensor
     if s.rain ~= sen.rain then s.rain = sen.rain end
     local okOff, physical = pcall(jget, vehicle, "isDoingOffroad")
-    s.physicalOffroad, s.offroadStale = okOff and physical == true, nil
+    s.physicalOffroad = okOff and physical == true
     local actual = sen.actualSurfaceId or 0
     local mismatch = s.navVersion >= 4
         and s.currentSurfaceId == MDADFollower.SURFACE_PAVED
@@ -12345,6 +12354,8 @@ function Drive.towBendTry(s, vehicle, playerNum)
     local u = prof.s[ts.b] - rs + r0 * math.tan(c.turnAbs * 0.5) -- 車到轉角頂點還有幾公尺（沿線）
     local front, rMin = MDADTrailer.hitchFront(tow, vp.halfL), math.max(vp.rMin, MDADTrailer.minTurnR(tow.L2), MDADTrailer.R_MIN)
     local body, build = s.sweepHitBody, s.dodgeBuildReason
+    local proof = s.towProof -- 試算的彎線撞到的格不是現行線的證據（Drive.sweepHit 記進 towProof.hit、Drive.towGate 讀），試完還原
+    local proofHit = proof and proof.hit
     local lx, ly, r, found, margin, why = s.tmpOvX, s.tmpOvY, r0, nil, nil, "sweep"
     while not found and r - 2 >= rMin do
         local plan, n, xs, ys = MDADTrailer.bendPlan(c, tow, vp.halfW, front, r - 2)
@@ -12381,6 +12392,7 @@ function Drive.towBendTry(s, vehicle, playerNum)
         end
     end
     s.sweepHitBody, s.dodgeBuildReason = body, build
+    if proof then proof.hit = proofHit end
     if not found then tb.tried[k] = r0 end
     diagEvent(s, playerNum, "cut", { phase = found and "plan" or "none", kind = "tow-bend", why = not found and why or nil,
         x = c.nx, y = c.ny, r = r, r0 = r0, d = margin, hitX = hx, hitY = hy, rs = rs })
@@ -14783,17 +14795,18 @@ end
 -- （保持段已被守護驗過），c 之後的下一群交給停留鏈（提早釋放、續鏈、重錨）。
 -- 停留線從車位重建（sweepStay；現行線先換到第三張工作表，掃不過換回、舊線原封不動，同一位置前進 EXIT_EXTEND_RETRY_M 再試），
 -- 成功後的狀態同停留承諾（dodgeStay、stayLanePending、laneChained、帶心跟停留 lane），之後交給停留鏈。回 true＝已改停留。
+-- floorD 為 nil＝回線段已被守護判死（Drive.guardStay）：回線走不了是已知的，不問「照舊回線行不行」。
 function Drive.exitStay(s, sen, playerNum, floorD, nextB, nextL)
     local fs = s.fstate
     local baseL, offL, c, rs = s.dodgeBaseL, fs.offL, fs.offC, s.lastSNow
     -- 下一群的偏到位點在地板出口線尾之前＝現行出口本來就從它旁邊讓過（守護掃過到 d＋車身），交給下一群交接（1002t (beside)）
-    if not finite(nextB) or not finite(nextL) or nextB <= floorD
-            or (type(s.tow) ~= "table" and shiftFits(s, baseL, nextL, nextB - floorD - 1)) then
+    if floorD and (not finite(nextB) or not finite(nextL) or nextB <= floorD
+            or (type(s.tow) ~= "table" and shiftFits(s, baseL, nextL, nextB - floorD - 1))) then
         return false
     end
     local b = fs.offB
     if b < rs + 1 then b = rs + 1 end -- 已在保持段：停留線的進入段就是車位→offL
-    local allowed, why = stayAllowed(s, sen, sen.hardN or 0, b, c, offL)
+    local allowed, why, b2, o2 = stayAllowed(s, sen, sen.hardN or 0, b, c, offL)
     if not allowed then return false end
     -- 現行承諾線（fs.ovX 與 tmpOv 是同一個陣列）先換到第三張表：sweepStay 寫 tmpOv、kinProof／towFold 寫 tmpOv2
     local endS = s.tmpOvEndS -- sweepStay 會改寫；掃不過要連同工作表換回
@@ -14812,14 +14825,17 @@ function Drive.exitStay(s, sen, playerNum, floorD, nextB, nextL)
         s.tmpOvY, s.tmpOv3Y = s.tmpOv3Y, s.tmpOvY
         s.tmpOvEndS = endS
         s.dodgeExtendFailS = rs
-        diagEvent(s, playerNum, "dodge", { phase = "extend", why = "stay-fail", c = c, rs = rs, m = margin,
-            blocker = nextB, l = nextL, offL = offL, detail = why, dbl = baseL })
-        if getDebug() then -- telemetry: dodge phase=extend why=stay-fail
-            print(string.format("%spn=%d dodge exit stay failed: offL=%.2f c=%.1f rs=%.1f next=%.1f,%.2f stay-lane=%s",
-                LOG, playerNum, offL, c, rs, nextB, nextL, tostring(why)))
+        diagEvent(s, playerNum, "dodge", { phase = "extend", why = floorD and "stay-fail" or "guard-stay-fail", c = c, rs = rs,
+            m = margin, blocker = nextB, l = nextL, offL = offL, detail = why, dbl = baseL,
+            hitS = s.guardHitS, hitX = s.guardHitX, hitY = s.guardHitY })
+        if getDebug() then -- telemetry: dodge phase=extend why=stay-fail／guard-stay-fail
+            print(string.format("%spn=%d dodge exit stay failed: offL=%.2f c=%.1f rs=%.1f next=%s,%s stay-lane=%s",
+                LOG, playerNum, offL, c, rs, tostring(nextB), tostring(nextL), tostring(why)))
         end
         return false
     end
+    -- 停留 lane 上的下一群塞不進側移：速度對它煞停（同候選鏈的停留）
+    if not floorD and why == "dodge" and finite(b2) and b2 > c and not shiftFits(s, offL, o2, b2 - c - 1) then s.stayNextB = b2 end
     s.lastOvN, s.lastOvS0, s.lastOvEndS = n, s0, s.tmpOvEndS
     s.dodgeStay, s.dodgeCrawl = true, true -- 停留承諾一律爬行分類（候選鏈 adopt 同款）
     s.dodgeCommittedLength = s.dodgeEntryLength
@@ -14831,12 +14847,37 @@ function Drive.exitStay(s, sen, playerNum, floorD, nextB, nextL)
     s.dodgeGuardHardN, s.dodgeGuardBand = sen.hardN, sen.completedBandBias -- 停留線是在這張快照驗的
     s.dodgeSeen = nil -- 下一輪 guard-pass 整條重掃時重記
     s.dodgeClrN, s.dodgeEnvN = 0, 0
-    diagEvent(s, playerNum, "dodge", { phase = "extend", why = "stay", c = c, d = dStay, rs = rs, m = margin,
-        blocker = nextB, l = nextL, offL = offL, detail = why, dbl = baseL, scanS = sen.scanS })
-    if getDebug() then -- telemetry: dodge phase=extend why=stay（blocker／l＝回線 lane 上下一群的 b2／縫、detail＝停留 lane 看下一群）
-        print(string.format("%spn=%d dodge exit -> stay: offL=%.2f c=%.1f d=%.1f m=%.2f rs=%.1f next=%.1f,%.2f stay-lane=%s",
-            LOG, playerNum, offL, c, dStay, margin, rs, nextB, nextL, tostring(why)))
+    diagEvent(s, playerNum, "dodge", { phase = "extend", why = floorD and "stay" or "guard-stay", c = c, d = dStay, rs = rs,
+        m = margin, blocker = nextB, l = nextL, offL = offL, detail = why, dbl = baseL, scanS = sen.scanS,
+        hitS = s.guardHitS, hitX = s.guardHitX, hitY = s.guardHitY })
+    if getDebug() then -- telemetry: dodge phase=extend why=stay／guard-stay（blocker／l＝回線 lane 上下一群的 b2／縫、detail＝停留 lane 看下一群）
+        print(string.format("%spn=%d dodge exit -> stay: offL=%.2f c=%.1f d=%.1f m=%.2f rs=%.1f next=%s,%s stay-lane=%s",
+            LOG, playerNum, offL, c, dStay, margin, rs, tostring(nextB), tostring(nextL), tostring(why)))
     end
+    return true
+end
+
+-- 守護判死在回線段（p4）時，先試「不回線」（1224a；正式服 0.43.0：3071 趟有 33 趟在繞過第一台後判堵急停，同一路口佔 16 趟——
+-- 第二台停在第一台過去 47 m 處、承諾之後才進可視範圍，回線段掃到它；玩家接手後都是留在繞行的 lane 上直接開過去）：
+-- 車道已經讓出來了，擋住的只有「回原車道」那一段，所以改成同一 offL 的停留（Drive.exitStay：整條停留線重新掃過才換，掃不過
+-- 原線原封不動、照舊判堵煞停）。遠的先讓 Drive.guardFarRelease 整條重規劃；這裡只收近的。不換邊、不換 offL＝不違反承諾鎖定。
+-- 不做：移動車或對向車擋的（不停在會有車來的 lane 上等）、拖車、脫困中；已過 c＝保持段沒了，exitStay 不收。同一位置失敗後前進
+-- EXIT_EXTEND_RETRY_M 再試（判死的線每輪都會再問一次）。
+function Drive.guardStay(s, sen, playerNum)
+    local fs, rs = s.fstate, s.lastSNow
+    if not s.dodgeGuardFailed or s.guardHitPhase ~= 4 or not finite(s.guardHitX) or s.dodgeStay or s.tow
+            or s.episodeActive or s.returnActive or s.currentBlocked or s.invalid or s.dynamicsFault
+            or s.recoverWhy ~= nil or s.recoverPulse or sen.hardOverflow or sen.trfOverflow
+            or s.trafficLate or s.trfOnYield or Drive.movingWithin(s, fs.ovEndS)
+            or MDAD.sandbox("ObstaclePolicy", POLICY_DODGE) ~= POLICY_DODGE
+            or not finite(fs.offB) or not finite(fs.offC) or not finite(s.dodgeBaseL)
+            or (finite(s.guardStayS) and rs < s.guardStayS + TUNE.EXIT_EXTEND_RETRY_M) then
+        return false
+    end
+    s.guardStayS = rs
+    if not Drive.exitStay(s, sen, playerNum, nil, nil, nil) then return false end
+    s.dodgeGuardFailed, s.guardHitS, s.guardHitPhase = false, nil, nil
+    s.dodgeDemoteS, s.dodgeDemoteM = nil, nil -- 舊回線段的最緊點
     return true
 end
 
@@ -17384,6 +17425,10 @@ local function replan(s, vehicle, playerNum)
                     end
                 end
             end
+            -- 判死：遠的釋放、本輪從車位跑候選鏈（Drive.guardFarRelease，清掉 dodging）；近的、只有回線段擋到就不回線（Drive.guardStay）
+            if not guardOk and not Drive.guardFarRelease(s, vehicle, playerNum) and Drive.guardStay(s, sen, playerNum) then
+                guardOk, guardMargin = true, s.dodgeMargin
+            end
             if guardOk and Drive.extendDodgeExit(s, sen, playerNum) then guardMargin = s.dodgeMargin end
             if guardOk then
                 local minBrake, minLat = MDADFollower.minDynamics(
@@ -17445,9 +17490,7 @@ local function replan(s, vehicle, playerNum)
                     s.planSig = -1
                 end
             end
-            if not guardOk and Drive.guardFarRelease(s, vehicle, playerNum) then
-                -- 遠端判死已釋放承諾（條件見 Drive.guardFarRelease）：不轉 blocked，下方不 return、本輪從車位跑候選鏈
-            elseif not guardOk then
+            if not guardOk and s.dodging then
                 -- 守護驗證失敗：轉 blocked，剖面保留——車還在動時清剖面＝目標
                 -- 線瞬跳，近停後才清（stepFollow 收尾）。煞停基準＝守護判死的那一點
                 -- （guardHitS／X／Y；blockedNear 保留漸進接近：>BLOCK_STOP_DIST 滑行、
@@ -17496,7 +17539,7 @@ local function replan(s, vehicle, playerNum)
                         print(LOG .. "pn=" .. playerNum .. " dodge guard failed: hold & brake")
                     end
                 end
-            elseif s.blocked then
+            elseif guardOk and s.blocked then
                 -- 驗證恢復（單輪抖動自癒）：解除煞停、繼續執行剖面
                 s.blocked, s.blockFixed = false, false
                 s.blockedNotified = false
@@ -21814,7 +21857,8 @@ local function onPlayerUpdate(player, viaTick)
                     deadlineMs = now + TRIP.PREP_MS }
             end
             Drive.legEndNote(s, playerNum, vehicle, outcome, disposition)
-            diagStop(s, playerNum, "arrive")
+            -- 道路終點：暫停要等 session 清掉才判（voice 的 allowed），結果要寫進這份紀錄，由那一支自己收尾
+            if outcome ~= "road_end" then diagStop(s, playerNum, "arrive") end
             clearSession(playerNum)
             if outcome == "arrived" then
                 -- FSD 卡片「已抵達」：停靠點／整趟完成／單站都記；自動接下一段（nextPrep）與 continue 失效不記。
@@ -21847,7 +21891,8 @@ local function onPlayerUpdate(player, viaTick)
                 local roadEnd = getText(TRIP.ROAD_END)
                 HaloTextHelper.addText(player, roadEnd)
                 if MDADDiagnostics and MDADDiagnostics.toast then MDADDiagnostics.toast(roadEnd, "info") end
-                voice(nil, playerNum, "pauseOnArrival")
+                diagEvent(s, playerNum, "leg", { phase = "pause", why = voice(nil, playerNum, "pauseOnArrival") })
+                diagStop(s, playerNum, "arrive")
             elseif outcome ~= "duplicate" then
                 -- 回報沒有成立：原因給玩家看，站點不動、不自動出發。
                 haloBad(player, outcome)
@@ -22235,9 +22280,8 @@ local function onPlayerUpdate(player, viaTick)
             s.blockedNotified = false
             endReturn(s)
             s.surfaceMismatch, s.surfaceMismatchRounds = false, 0
-            -- 樹叢抵消到第一個快照前看引擎（Drive.bushCancelLive；沒有感知就沒有快照、本來也不抵消）；
-            -- 建表中換路線＝同一段連續建表，閂鎖留到真正建完
-            s.physicalOffroad, s.offroadStale = false, s.sensor and true or nil
+            s.physicalOffroad = false
+            -- 建表中換路線＝同一段連續建表，樹叢抵消的閂鎖留到真正建完
             if oldMode ~= "build" then s.bushBuildHold = nil end
             s.tractionOffroad, s.offroadFlipSince = false, 0
             s.currentSurfaceId = profile.segSurface[1]
@@ -22556,9 +22600,8 @@ local function onPlayerUpdate(player, viaTick)
     -- 主 MOD 分幀改道（Drive.detourWaitTick）：停住的呼叫點這裡重問、還在算就停著（不跑倒車與跟線、不計停等預算）
     if s.detourWait ~= nil and Drive.detourWaitTick(s, vehicle, playerNum, now) then return end
 
-    -- 樹叢阻力抵消（Drive.bushCancel）：跟線、繞行與倒車都要；讓位（玩家自己開）在上面就 return 了。換路線後到第一個快照前
-    -- physicalOffroad 還是 cutover 清的 false，改看引擎當下的越野（Drive.bushCancelLive；1202a）
-    if s.offroadStale then Drive.bushCancelLive(s, vehicle, now) else Drive.bushCancel(s, vehicle, now) end
+    -- 樹叢阻力抵消（Drive.bushCancel）：跟線、繞行與倒車都要；讓位（玩家自己開）在上面就 return 了
+    Drive.bushCancel(s, vehicle, now)
 
     -- Reverse recovery and its settle phase bypass normal follow control. Manual input
     -- already yielded above, so neither path can fight the player.
@@ -22688,7 +22731,46 @@ function Drive.watchdog(tick)
     end
 end
 
+-- 單機暫停不算進計時（1224a）：暫停時 OnPlayerUpdate 不跑、牆鐘照走，恢復第一幀會把整段暫停補進停等預算（停等中按暫停 20 秒，
+-- 一恢復就「卡住」交還），其他用牆鐘到期的看門也一樣。OnTickEvenPaused 暫停中每幀都來、恢復那一幀也比 OnPlayerUpdate 先到
+-- （IngameState.java:1338、:1527；GameWindow.java:349-363）：第一個暫停幀記起點，恢復那一幀把這些時間點一起往後推。
+-- 只列「時間點」（0／nil＝沒在計），累計量（waitAccumMs 等）不列；引擎自己用牆鐘的煞車閂（forceBrakeUntil）不列，推了會跟引擎脫節。
+-- buildPauseMs、detourWait.accMs 是別的扣時起點，漏推會把同一段再扣一次（waitTickMs 跑到未來）。
+Drive.PAUSE_KEYS = {
+    "waitTickMs", "buildPauseMs", "softHoldTick", "softCrawlTick", -- 停等
+    "progressSince", "progressUntil", "resumeProgressUntil", "verifyArmUntil", "progressPauseAt", "stepWallMs",
+    "progressBrakedSince", -- 行進監督
+    "areaWaitSince", "routeFarSince", "rotateStallSince", "startNearSince", "sinkSince", "overSince",
+    "tiltSince", "tiltClear", "towTurnUntil", "towCornerUntil", -- 到期就交還或倒車
+    "unstickUntil", "unstickStartedAt", "settleUntil", "sideBestAt", -- 倒車與側推
+    "cleanSinceMs", "yieldSinceMs", -- 讓位放手後的恢復倒數
+}
+function Drive.pauseTick()
+    if sessionCount == 0 or isClient() then Drive.pausedAt = nil; return end -- 多人不會暫停
+    if isGamePaused() then
+        if not Drive.pausedAt then Drive.pausedAt = getTimestampMs() end
+        return
+    end
+    local at = Drive.pausedAt
+    if not at then return end
+    Drive.pausedAt = nil
+    local now = getTimestampMs()
+    for _, s in pairs(sessions) do
+        local dt = now - math.max(at, s.startedMs)
+        if dt > 0 then
+            for i = 1, #Drive.PAUSE_KEYS do
+                local k = Drive.PAUSE_KEYS[i]
+                local v = s[k]
+                if type(v) == "number" and v > 0 then s[k] = v + dt end
+            end
+            local w = s.detourWait
+            if w then w.t0, w.accMs = w.t0 + dt, w.accMs + dt end
+        end
+    end
+end
+
 Events.OnPlayerUpdate.Add(onPlayerUpdate)
+Events.OnTickEvenPaused.Add(Drive.pauseTick)
 Events.OnTick.Add(Drive.watchdog)
 Drive.installImpulseGuard() -- 其他 MOD 的推力防線（Drive.addImpulse 上方註解）
 
@@ -22929,6 +23011,7 @@ function Drive.canSummon(playerNum, vehicle, opts)
     local kmh = vehicle:getCurrentSpeedKmHour()
     if not (kmh < 0.8 and kmh > -0.8) then return false, "UI_MinidoracatAutoDrive_SummonMoving" end
     if isClient() and vehicle:getNetPlayerId() ~= -1 then return false, "UI_MinidoracatAutoDrive_SummonBusy" end
+    if Drive.pluggedIn(vehicle) then return false, Drive.KEY_PLUGGED_IN end
     if not MDAD.isBatteryLive(vehicle) then return false, KEY_ENGINE end
     if MDAD.sandbox("NeedItemForAutoDrive", true) == true and not MDAD.isAutoInstalled(vehicle) then
         return false, KEY_NEED_MODULE
@@ -23070,6 +23153,7 @@ function Drive.summonKeep(sm, player, now)
     if player:getVehicle() ~= nil then return "BOARDED" end
     if v:getDriver() ~= nil then return "TAKEOVER" end
     if v:hasPassenger() then return "OCCUPIED" end
+    if Drive.pluggedIn(v) then return "FAULT" end -- 前進／後退與等路線的工作不經 driveGate
     if isClient() and not sm.authed then
         if v:getNetPlayerId() ~= player:getOnlineID() then
             if now < sm.authUntil then return "wait" end

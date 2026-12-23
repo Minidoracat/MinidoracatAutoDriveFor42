@@ -1857,6 +1857,14 @@ do
     D.stop(0, "UI_MinidoracatAutoDrive_NotDriver")
     pump(60000)
     checkEq(#clipsOf(d0), 0, "(eng-neg) an unmapped stop key raises no clip")
+    -- 1224a 插著充電線的停止是玩家自己插的線，不是故障：不出片段。違規證明：STOP_KIND 加 PluggedIn＝紅。
+    nowMs = nowMs + 3600000
+    start()
+    d0 = nowMs
+    drive(3000)
+    D.stop(0, "UI_MinidoracatAutoDrive_PluggedIn")
+    pump(60000)
+    checkEq(#clipsOf(d0), 0, "(plug-neg) a plugged-in stop raises no clip")
 end
 
 -- 1110c：自己的車低於地板／翻覆的交還出 fault 片段；片段首行 at 帶觸發當下的航向、物理高度（相對樓層）、車身朝上程度；

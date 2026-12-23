@@ -835,5 +835,67 @@ do
     check(s2.towJt == nil, "(jump-nohitch) 量不到掛點名：不記")
 end
 
+-- ⑮ 1224a 讀取失敗也要歸還向量（state／body／hitchDist／guard）：掛車剛消失的那幾幀 getter 會丟錯，舊制把歸還寫在 pcall 裡面，
+-- 每次漏一顆（或兩顆）。每個函式在每一個會讀的點各丟一次：回值是「讀不到」、借幾顆還幾顆；借不到向量也不能去還 nil。
+-- 違規證明：歸還搬回 pcall 裡＝(leak) 紅；拿掉歸還前的 nil 檢查＝(leak-noalloc) 紅。
+do
+    local alloc, release, badRelease, noAlloc = 0, 0, 0, false
+    local realAlloc, realRelease = BaseVehicle.allocVector3f, BaseVehicle.releaseVector3f
+    BaseVehicle.allocVector3f = function()
+        if noAlloc then error("pool") end
+        alloc = alloc + 1
+        return V(0, 0, 0)
+    end
+    BaseVehicle.releaseVector3f = function(v)
+        if v == nil then badRelease = badRelease + 1 end
+        release = release + 1
+    end
+    local stage, calls = 0, 0 -- 第 stage 次讀取丟錯（0＝都不丟）
+    local function read(out, x, y, z)
+        calls = calls + 1
+        if calls == stage then error("gone") end
+        return out and out:set(x, y, z)
+    end
+    local lostTow = false
+    local trailer = { getForwardVector = function(_, out) return read(out, 1, 0, 0) end,
+        getUpVectorDot = function() read() return 1 end,
+        getWorldPos = function(_, _, _, _, out) return read(out, 5, 6, 0) end,
+        getTowedByWorldPos = function(_, _, out) return read(out, 3, 0, 0) end }
+    local veh = { getForwardVector = function(_, out) return read(out, 1, 0, 0) end,
+        getTowingWorldPos = function(_, _, out) if read(out, 0, 0, 0) and not lostTow then return out end end,
+        getVehicleTowing = function() return trailer end, getX = function() return 0 end, getY = function() return 0 end }
+    local tow = { trailer = trailer, axisSign = 1, comX = 0, comZ = 0, halfW = 1, halfL = 2, hitchSelf = "trailer",
+        hitchOther = "trailerfront" }
+    local function run(fn, n, tag)
+        alloc, release, badRelease = 0, 0, 0
+        for i = 0, n do
+            stage, calls = i, 0
+            local v = fn()
+            check((v ~= nil) == (i == 0), "(leak) " .. tag .. " 第 " .. i .. " 個讀取丟錯＝" .. (i == 0 and "讀得到" or "讀不到"))
+        end
+        check(alloc == n + 1 and release == alloc and badRelease == 0,
+            "(leak) " .. tag .. " 借 " .. alloc .. " 還 " .. release)
+        stage, calls, noAlloc, alloc, release = 0, 0, true, 0, 0
+        check(fn() == nil and release == 0, "(leak-noalloc) " .. tag .. " 借不到向量：回讀不到、不亂還")
+        noAlloc = false
+    end
+    run(function() return (T.state(veh, tow)) end, 3, "state")
+    run(function() return (T.body(tow)) end, 2, "body")
+    run(function() return T.hitchDist(veh, tow) end, 2, "hitchDist")
+    lostTow, stage, calls, alloc, release = true, 0, 0, 0, 0
+    check(T.hitchDist(veh, tow) == nil and alloc == 1 and release == 1, "(leak) hitchDist 沒有那個掛點：讀不到、照樣還")
+    lostTow = false
+    -- guard：前方有不可過轉角才讀車頭方向；state（3 次讀取）＋jumpTrack 的 hitchDist（2 次）之後的第 6 次
+    for i = 0, 6, 6 do
+        stage, calls, alloc, release = i, 0, 0, 0
+        local s = { tow = tow, profileRoute = { towBlocked = { 40, 0 } }, safeCoast = 0.6 }
+        local cap, why = T.guard(s, veh, 1000, 30)
+        check(why == nil and (cap ~= nil) == (i == 0) and calls == 6 and alloc == 3 and release == 3,
+            "(leak) guard " .. (i == 0 and "讀得到：接近帽" or "讀車頭丟錯：不加帽") .. "、借 3 還 3（cap=" .. tostring(cap)
+            .. " 讀=" .. calls .. " 借=" .. alloc .. " 還=" .. release .. "）")
+    end
+    BaseVehicle.allocVector3f, BaseVehicle.releaseVector3f = realAlloc, realRelease
+end
+
 print(string.format("test_trailer: %d 項斷言、%d 項失敗", asserts, fails))
 if fails > 0 then os.exit(1) end
