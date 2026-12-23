@@ -89,9 +89,9 @@
                          那段選單或事件整個中斷；沒車時迴圈不跑、看不出來（2026-10-12 車輛膠囊、11-18 Tesla Semi、
                          11-30 AnyCar 翻正三次踩到）。用 iterator()。只抓同一個運算式接著 :get(
  18c. server／shared 的 checkPermissions（WARN，不擋）— 只在專用伺服器找得到這個玩家的連線時才查，其他一律回 true
-                         （LuaManager.java:3075-3084）：shared 的程式在客戶端與單人上對誰都是 true；伺服器上玩家斷線時
-                         連線比角色先拿掉，這段空窗內一般玩家被當成有權限（AnyCar 翻正 2026-11-30 審查）。
-                         改看 player:getRole():hasCapability(...)；只在收到玩家指令當下呼叫的寫進 verify_ignore.txt
+                         （LuaManager.java:3182-3191）：shared 的程式在客戶端與單人上對誰都是 true；伺服器上玩家斷線時
+                         連線比角色先拿掉，不能只靠它判斷權限。改看 player:getRole():hasCapability(...)。「收到玩家指令
+                         當下呼叫」不是豁免理由；同一個判斷也看了角色，或放行後沒有影響的，才寫進 verify_ignore.txt
  19. repo 專屬檢查        — scripts/verify_local.py（選用）：只有單一 MOD 用得到的靜態檢查放那裡，不改本檔
                           （本檔是家族模板的副本，照模板更新時整份覆寫）。它照本檔格式印 PASS／FAIL／SKIP／WARN 行
                           （兩個空白、狀態、兩個空白、標籤），本檔逐行轉印並算進總結；結束碼非零卻沒印 FAIL 行也算 FAIL。
@@ -1850,13 +1850,15 @@ _t = "getVehicles() 不用 get(i)（回傳 Set，用 iterator()）"
 fail(_t, veh_gets) if veh_gets else ok(_t)
 
 # ---- 18c. server／shared 的 checkPermissions（警告）----
-# checkPermissions 只在專用伺服器、找得到這個玩家的連線時才查，其他情況一律回 true（LuaManager.java:3075-3084）：
-# shared 的程式在客戶端與單人上跑時對誰都是 true；伺服器上玩家斷線時連線比角色先拿掉（UdpEngine.java:318-342、
-# GameServer.java:931-932,2666-2669），這段空窗內一般玩家被當成有權限（2026-11-30 AnyCar 翻正審查第 2 輪）。
-# 做法：看角色本身 `player:getRole() and player:getRole():hasCapability(Capability.X)`，伺服器上角色和連線的權限
-# 一起更新（GameServer.java:2869,3681-3683、RolesPacket.java:122-127）；單機的 getRole() 是 nil（pitfalls.md「多人
-# （MP）權限與同步」）。只在收到玩家指令當下呼叫（那時連線一定在）的用法：把 finding 寫進 scripts/verify_ignore.txt
-# （例 `checkPermissions in server/Foo.lua:`），上一行用 # 註明為什麼連線一定在。
+# checkPermissions 只在專用伺服器、找得到這個玩家的連線時才查，其他情況一律回 true（LuaManager.java:3182-3191）：
+# shared 的程式在客戶端與單人上跑時對誰都是 true；伺服器上玩家斷線時連線比角色先拿掉（UdpEngine.java:318-347），
+# 不能只靠它判斷權限。本檔會隨各 MOD 公開，這裡不寫哪個 MOD 有過問題；依據見 pitfalls.md。
+# 做法：看角色本身 `player:getRole() and player:getRole():hasCapability(Capability.X)`；單機的 getRole() 是 nil。
+# 主機降權時分割畫面第二位玩家的角色不會跟著換（GameServer.java:3567,3570），在意這個就角色與 checkPermissions 都要過。
+# 不能用「只在收到玩家指令當下呼叫，連線一定在」豁免（這裡 2026-12-23 以前這樣寫，是錯的）：收下請求後排的計時動作
+# complete、下一 tick 才跑的收尾都不在當下，指令處理到一半連線也可能被拿掉。能豁免的只有兩種：同一個判斷也看了角色；
+# 或逐一查過呼叫者，放行後做的事一般玩家本來就能做。把 finding 寫進 scripts/verify_ignore.txt（例
+# `checkPermissions in server/Foo.lua:`），上一行用 # 註明是哪一種與查證依據。見 pitfalls.md「多人（MP）權限與同步」。
 _CHECK_PERM = re.compile(r"(?<![\w.:])checkPermissions\s*\(")
 perm_calls = []
 for f in LUA_FILES:

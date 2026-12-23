@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD autopilota",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Wyświetlany nad oryginalną deską rozdzielczą pojazdu. Zmiany motywu i układu działają od razu.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Nie pomija już przeszkód po zewnętrznej zakrętu; z przyczepą rzadziej staje przez drzewa przy drodze.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Omija kilka wraków z rzędu, gdy jest miejsce; otarcie o krzaki nie hamuje już auta.",
     "UI_MinidoracatAutoDrive_Section": "Autopilot",
     "UI_MinidoracatAutoDrive_SectionDrive": "Autopilot: jazda",
     "UI_MinidoracatAutoDrive_SectionVoice": "Autopilot: głos i pauzy",

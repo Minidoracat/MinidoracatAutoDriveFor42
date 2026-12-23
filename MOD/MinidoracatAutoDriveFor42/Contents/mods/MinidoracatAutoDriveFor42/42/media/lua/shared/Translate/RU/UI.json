@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD автопилота",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Отображается над штатной приборной панелью машины. Изменения темы и компоновки применяются сразу.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Больше не пропускает препятствия снаружи поворотов; с прицепом реже встаёт из-за деревьев у дороги.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Объезжает несколько брошенных машин подряд, если есть место; кусты у дороги больше не тормозят.",
     "UI_MinidoracatAutoDrive_Section": "Автопилот",
     "UI_MinidoracatAutoDrive_SectionDrive": "Автопилот: вождение",
     "UI_MinidoracatAutoDrive_SectionVoice": "Автопилот: голос и паузы",

@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "Otomatik Sürüş HUD'u",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Orijinal araç gösterge panelinin üstünde görünür. Tema ve düzen değişiklikleri hemen uygulanır.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Viraj dışındaki engeller artık gözden kaçmıyor; römorkla yol kenarındaki ağaçlar için daha az duruyor.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Yer varsa art arda duran hurdaların yanından geçer; yol kenarı çalıları artık aracı yavaşlatmıyor.",
     "UI_MinidoracatAutoDrive_Section": "Otomatik Sürüş",
     "UI_MinidoracatAutoDrive_SectionDrive": "Otomatik Sürüş: Sürüş",
     "UI_MinidoracatAutoDrive_SectionVoice": "Otomatik Sürüş: Ses ve duraklatma",

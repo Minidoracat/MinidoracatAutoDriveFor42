@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "Autopilot-HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Wird über dem normalen Fahrzeug-Armaturenbrett angezeigt. Änderungen an Design und Layout gelten sofort.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Übersieht keine Hindernisse außen in Kurven mehr; hält mit Anhänger seltener wegen Bäumen am Rand.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Umfährt mehrere Wracks nacheinander, wenn Platz ist; Büsche bremsen es nicht mehr aus.",
     "UI_MinidoracatAutoDrive_Section": "Autopilot",
     "UI_MinidoracatAutoDrive_SectionDrive": "Autopilot: Fahren",
     "UI_MinidoracatAutoDrive_SectionVoice": "Autopilot: Sprache & Pausen",

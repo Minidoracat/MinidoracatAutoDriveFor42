@@ -1,21 +1,22 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.43.1[/h1]
-[i]2026-12-23[/i]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.44.0[/h1]
+[i]2026-12-24[/i]
 [b]English summary[/b]
 [list]
-[*] Obstacles and parked cars on the outside of a turn were sometimes missed, especially right after steering around something. Autodrive now keeps watching that side and slows, stops or finds another way.
-[*] If a new obstacle shows up ahead while it is already steering around another, autodrive rechecks the path at once and stops if it no longer fits.
-[*] Towing no longer stops at every bend with trees or parked cars beside it: it continues when both the vehicle and trailer fit. Trailers 10 m or longer still stop and wait.
-[*] If the trailer would clip something on the inside of a bend, autodrive pauses before the bend and takes a tighter line for that bend only.
-[*] Dedicated servers that stopped collecting shared diagnostics because the game updated to 42.23 before this mod now resume automatically. Driving was never affected.
+[*] When another wreck blocks the way right after it steers around one, autodrive now stays in that lane and passes both if there is room, instead of stopping. Towing is unchanged and still stops.
+[*] Pausing a solo game while the car waits for an obstacle no longer counts as waiting time, so it won't suddenly reroute or hand back control when you resume.
+[*] Brushing bushes along the roadside no longer drops the car to a near stop.
+[*] In a Tesla Collection car, autodrive won't start while the charge cable is plugged in and tells you to unplug it first. It used to drive off and pull the cable loose.
 [/list]
+
+[h3]✨ 新增[/h3]
+[list]
+[*] 坐 Tesla Collection 的車、充電線還插著時，自動駕駛不再啟動，會直接提示先拔掉充電線。之前會直接開走，開出一段路後把充電線扯掉。
+[/list]
+
 [h3]🔧 修正[/h3]
 [list]
-[*] 過彎時，彎道外側的路障和停車有時會看漏，繞過前一個障礙後可能直接撞上。現在會一直留意彎道外側，提早減速、停車或另找路線。很窄的小路遇到尖角時，外側仍可能看漏。
-[*] 繞行到一半，前方路線上才看見新的障礙物時，會馬上重新確認這條路線過不過得去；過不去就停下，不再照原路線開過去。
-[*] 低速繞過狹窄處時，路線上出現擋路的東西也會停下，不再繼續往前開。
-[*] 拖掛接近彎道時，彎邊有樹或停車不再一律停下等候：先確認照原本的路線，車頭和掛車都過得去就繼續開；過不去、或前方還沒看清楚時照舊停下。十公尺以上的長掛車這次不變，仍會停下等候。
-[*] 拖掛接近彎道時，如果照原本的大彎會擦到彎道內側的樹或柱子，會先在彎前停一下，只替這一個彎改走較小的弧度讓開再繼續開；其他彎的走法和速度不變，還是過不去就照舊停下。
-[*] 拖掛停在直角彎前時，如果當時前方地圖還沒載入完，載入後會再試一次沿彎道外側通過。
-[*] 拖掛正在繞過障礙、後面緊接著又有下一個障礙時，自駕不再中途出錯，會接著處理下一個障礙。
-[*] 專用伺服器有開啟「收集診斷資料」時，如果遊戲比本 MOD 先更新到 42.23，之後可能一直停收診斷資料。現在會自動恢復，接著新位置的資料收，舊位置的紀錄留在原處；資料不完整時仍會暫停，處理步驟見完整說明。這個問題不影響自動駕駛。
+[*] 路上停著好幾台廢車時，繞過第一台、正要開回原車道卻發現後面還有一台擋著，之前會直接停下，或慢慢開回原車道、停在那台車前面，常常就停在原地交還。現在會先確認繼續沿著繞行的車道開過不過得去，過得去就接著繞過下一台；過不去照舊停下。拖掛時不變，仍會停下。
+[*] 單機遊戲裡，車子停下等前方障礙時按暫停，暫停的時間不再算進等待時間。之前暫停久一點，一恢復就會馬上改道繞遠路，沒有別條路時就直接交還控制。
+[*] 沿著路邊開、車身擦到路旁的樹叢時，不會再突然掉到接近停下的速度。
+[*] 拖掛接近彎道時，有時會認錯擋路的東西在哪裡，已修正。
 [/list]

@@ -222,7 +222,7 @@ Plus a screwdriver.
 [*] [b]Following[/b]: waits when the vehicle ahead stops briefly or backs up, and passes one that stays parked if there is room.
 [*] [b]Ramps[/b]: slows before raised ramps and accelerates again once the rear clears the slope.
 [*] [b]Far-away traffic[/b] (multiplayer): the server tells autodrive about driven vehicles up to about 300 tiles ahead, so it can keep right or slow down earlier; nothing is shown on your screen (sandbox "Share far-away traffic with auto-drive", on by default).
-[*] [b]Obstacles[/b]: passes through a gap, then returns to its lane.
+[*] [b]Obstacles[/b]: passes through a gap, then returns to its lane. If another vehicle blocks the way right after, it stays in the lane it moved to and passes that one too when there is room (not while towing).
 [*] [b]Fences[/b]: broken fences and debris that the game itself lets cars through are driven over; fences that actually stop a car are still avoided.
 [/list]
 [h3]Recovery and rerouting[/h3]
@@ -369,6 +369,7 @@ Separate 0–500% power and extra-fuel settings for GPS and autodrive (default 5
 [list]
 [*] Sit in the driver's seat with the engine running, the car at a standstill, the Autopilot Module installed and a destination set (if the sandbox requires a GPS, see "GPS requirement").
 [*] [b]"Too far from the road"[/b]: autodrive won't cross open ground to reach a road more than 20 m away. Drive onto a road yourself, then start. If you're already on a road, set the destination near that road.
+[*] [b]"The charge cable is still plugged in"[/b]: unplug a Tesla Collection car before starting autodrive.
 [*] Vehicles lacking reliable body-size data refuse with a notice.
 [/list]
 [h3]Motorcycles or bicycles?[/h3]
