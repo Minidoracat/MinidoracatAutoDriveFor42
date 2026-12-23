@@ -1725,8 +1725,9 @@ function Drive.crossesAnyAvoid(route, more)
     return false
 end
 
--- Tesla 插著充電線（選配 MinidoracatTeslaFor42，無 require=；1224a）：插線時它每幀關掉 regulator、不讓車動，自駕啟動了也只會停在
--- 原地、最後以卡住交還。正在充、暫停充電、充滿沒拔都算（MinidoracatTeslaAPI.isPluggedIn 只看線）。API 不在、丟錯＝當作沒插。
+-- Tesla 插著充電線（選配 MinidoracatTeslaFor42，無 require=；1224a）：它只擋玩家踩踏板，擋不住自駕每幀重設的 regulator——不查的話
+-- 車照樣開走，約 30 m 後線被扯掉（E2E tesla-plug-sp）。正在充、暫停充電、充滿沒拔都算（MinidoracatTeslaAPI.isPluggedIn 只看線）。
+-- API 不在、丟錯＝當作沒插。
 Drive.KEY_PLUGGED_IN = "UI_MinidoracatAutoDrive_PluggedIn"
 function Drive.pluggedIn(vehicle)
     local api = MinidoracatTeslaAPI
@@ -1755,7 +1756,7 @@ local function driveGate(playerObj, vehicle, playerNum, context, summon)
     -- 1026g：同一個讀值順手記引擎進入 Running 的時間（Drive.engineSeen；engine off 的 erm）
     local on = vehicle:isEngineRunning()
     Drive.engineSeen(playerNum, vehicle, on)
-    if Drive.pluggedIn(vehicle) then return Drive.KEY_PLUGGED_IN end -- 排在引擎前：拔了線才發得動、才開得走
+    if Drive.pluggedIn(vehicle) then return Drive.KEY_PLUGGED_IN end -- 排在引擎前：不管有沒有發動都得先拔線
     if not on then return KEY_ENGINE, "engine" end
     if not MDAD.isBatteryLive(vehicle) then return KEY_ENGINE, "battery" end
     if MDAD.sandbox("NeedItemForAutoDrive", true) == true and not MDAD.isAutoInstalled(vehicle) then
@@ -22731,8 +22732,9 @@ function Drive.watchdog(tick)
     end
 end
 
--- 單機暫停不算進計時（1224a）：暫停時 OnPlayerUpdate 不跑、牆鐘照走，恢復第一幀會把整段暫停補進停等預算（停等中按暫停 20 秒，
--- 一恢復就「卡住」交還），其他用牆鐘到期的看門也一樣。OnTickEvenPaused 暫停中每幀都來、恢復那一幀也比 OnPlayerUpdate 先到
+-- 單機暫停不算進計時（1224a）：暫停時 OnPlayerUpdate 不跑、牆鐘照走，恢復第一幀會把整段暫停補進停等預算（停等 1.5 秒時按暫停
+-- 20 秒，一恢復就改道繞 644 m，E2E pause-wait-sp；沒有替代路＝「卡住」交還），其他用牆鐘到期的看門也一樣。OnTickEvenPaused
+-- 暫停中每幀都來、恢復那一幀也比 OnPlayerUpdate 先到
 -- （IngameState.java:1338、:1527；GameWindow.java:349-363）：第一個暫停幀記起點，恢復那一幀把這些時間點一起往後推。
 -- 只列「時間點」（0／nil＝沒在計），累計量（waitAccumMs 等）不列；引擎自己用牆鐘的煞車閂（forceBrakeUntil）不列，推了會跟引擎脫節。
 -- buildPauseMs、detourWait.accMs 是別的扣時起點，漏推會把同一段再扣一次（waitTickMs 跑到未來）。

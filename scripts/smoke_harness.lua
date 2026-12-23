@@ -32869,10 +32869,10 @@ function drive.scenario1224Pause()
 end
 drive.scenario1224Pause()
 
--- 1224a Tesla 插著充電線不啟動（選配 MinidoracatTeslaFor42：MinidoracatTeslaAPI.isPluggedIn；插線時它每幀關掉 regulator，
---   自駕啟動了也只會停在原地、最後以卡住交還）。
+-- 1224a Tesla 插著充電線不啟動（選配 MinidoracatTeslaFor42：MinidoracatTeslaAPI.isPluggedIn；不擋的話車會直接開走、
+--   約 30 m 後把線扯掉，E2E tesla-plug-sp 改前）。
 --   (pl-start)  插線：不啟動、提示 PluggedIn、HUD 用的 hudStartReason 同鍵；拔了就開得起來。
---   (pl-engine) 插線又熄火：先叫玩家拔線（不拔就算發動了也開不走）。
+--   (pl-engine) 插線又熄火：先叫玩家拔線。
 --   (pl-stop)   行駛中插線：以 PluggedIn 停止。
 --   (pl-safe)   沒裝 Tesla、API 沒有這個函式、丟錯、回的不是 true：當沒插，照常啟動。
 --   違規證明：driveGate 拿掉那行＝(pl-start) 紅；移到引擎檢查後面＝(pl-engine) 紅；拿掉 pcall＝(pl-safe) 紅。
