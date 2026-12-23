@@ -32842,7 +32842,7 @@ function drive.scenario1224Pause()
     s = Dr.debugSession(0)
     local bad, want = {}, { "waitTickMs", "returnHoldSince", "returnUnloadedSince", "returnBlockUntil", "startGuardOkMs",
         "rotSettleMs", "alignSince", "visFrontSince", "zombiePushSince", "zombieLaneMs", "trafficLaneMs", "trafficHoldUntil",
-        "trfKnownT", "trfFlipT", "trfGuardT", "trfSideT" }
+        "trfKnownT", "trfFlipT", "trfGuardT", "trfSideT", "lowFpsSince" }
     -- 這幾個計時不管清單怎麼改都要推（1224b：回線停等、起步近物限速、對正、會車保持、跟車倒車保護）
     for i, k in ipairs(want) do s[k] = nowMs - 100 - i end
     local pzT0 = nowMs

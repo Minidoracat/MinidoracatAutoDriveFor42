@@ -22771,7 +22771,7 @@ Drive.PAUSE_KEYS = {
     "returnHoldSince", "returnUnloadedSince", "returnBlockUntil", -- 回線停等、交還與冷卻
     "startGuardOkMs", "rotSettleMs", "alignSince", "visFrontSince", -- 起步近物限速、轉穩、對正、可視前緣停住
     "zombiePushSince", "zombieLaneMs", "trafficLaneMs", "trafficHoldUntil", -- 推殭屍、軟縫與會車側移（步長）、會車保持
-    "trfKnownT", "trfFlipT", "trfGuardT", "trfSideT", -- 認得的前車、倒車保護、旁車跟車
+    "trfKnownT", "trfFlipT", "trfGuardT", "trfSideT", "lowFpsSince", -- 認得的前車、倒車保護、旁車跟車；低幀判定
 }
 function Drive.pauseTick()
     if sessionCount == 0 or isClient() then Drive.pausedAt = nil; return end -- 多人不會暫停
