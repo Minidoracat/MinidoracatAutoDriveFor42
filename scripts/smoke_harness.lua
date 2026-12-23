@@ -22531,8 +22531,8 @@ function drive.scenarioThreeCarHandoff()
         thirdSeen = thirdSeen or (st.dodging and st.fstate.offB > 80)
     end
     observing = false
-    checkTrue(minCommand > 0 and not contact and not braked and not st.blocked and st.mode == "follow",
-        "(stay-chain) 三台連續通過：無零命令／接觸／煞車／判堵（minV=" .. tostring(minCommand) .. " contact=" .. tostring(contact)
+    checkTrue(minCommand > 0 and not contact and not braked and not st.blocked and st.mode == "follow" and thirdSeen,
+        "(stay-chain) 三台連續通過（第三台也真的繞）：無零命令／接觸／煞車／判堵（minV=" .. tostring(minCommand) .. " contact=" .. tostring(contact)
         .. " brake=" .. tostring(braked) .. " blocked=" .. tostring(st.blocked) .. " mode=" .. tostring(st.mode) .. " third="
         .. tostring(thirdSeen) .. "）")
     driveTick = originalTick
@@ -32722,6 +32722,23 @@ function drive.scenario1004d()
             and near(sOff, -0.025),
         "(bush-wd) 後備跨 2 幀（loopK 3.5）：每叢抵消 ×2；沒 tick 退 1、夾 LOOP_K_MAX、不在後備不乘（w=" .. tostring(sW)
         .. " nil=" .. tostring(sNil) .. " big=" .. tostring(sBig) .. " off=" .. tostring(sOff) .. "）")
+    -- (bush-pose) 1224b 車輛位置讀不到：那一幀不抵消、向量照還、自駕不中斷也不關掉抵消；下一幀照常。
+    --   違規證明：位置讀取移出 pcall＝紅（整個自駕被收掉）。
+    do
+        dveh._offroad, s.physicalOffroad = true, true
+        local poseFn, plantWas, hits = dveh.getWorldPos, dveh.applyImpulseFromHitPlant, 0
+        dveh.applyImpulseFromHitPlant = function() hits = hits + 1 end
+        dveh.getWorldPos = function() error("pose-fail") end
+        local live = drive.pool.live
+        frame(8)
+        local failHits, failLive, alive = hits, drive.pool.live, MDAD.Drive.debugSession(0) == s
+        dveh.getWorldPos = poseFn
+        frame(8)
+        dveh.applyImpulseFromHitPlant = plantWas
+        checkTrue(alive and failHits == 0 and failLive == live and s.bushOff == nil and hits > 0,
+            "(bush-pose) 位置讀不到：本幀不抵消、向量歸還、自駕照開，下一幀恢復（alive=" .. tostring(alive) .. " hits="
+            .. failHits .. "→" .. hits .. " live=" .. live .. "→" .. failLive .. " off=" .. tostring(s.bushOff) .. "）")
+    end
     -- (bush-fail)
     dveh._offroad, s.physicalOffroad = true, true
     -- 這段要 diag 開著才看得到事件：取樣也換成假的（真的 sample 沒有起 telemetry session，會把 s.diag 關掉）
@@ -32823,7 +32840,16 @@ function drive.scenario1224Pause()
     -- (pz-keys)
     checkTrue(armDrive(), "(pz-keys) 啟動")
     s = Dr.debugSession(0)
-    local bad = {}
+    local bad, want = {}, { "waitTickMs", "returnHoldSince", "returnUnloadedSince", "returnBlockUntil", "startGuardOkMs",
+        "rotSettleMs", "alignSince", "visFrontSince", "zombiePushSince", "zombieLaneMs", "trafficLaneMs", "trafficHoldUntil",
+        "trfKnownT", "trfFlipT", "trfGuardT", "trfSideT" }
+    -- 這幾個計時不管清單怎麼改都要推（1224b：回線停等、起步近物限速、對正、會車保持、跟車倒車保護）
+    for i, k in ipairs(want) do s[k] = nowMs - 100 - i end
+    local pzT0 = nowMs
+    drive.pauseFor(1000)
+    for i, k in ipairs(want) do if s[k] ~= pzT0 - 100 - i + 1000 then bad[#bad + 1] = k end end
+    checkTrue(#bad == 0, "(pz-must) 行為計時都跟著暫停往後推（漏：" .. table.concat(bad, ",") .. "）")
+    clearList(bad)
     for i, k in ipairs(Dr.PAUSE_KEYS) do s[k] = i % 3 == 0 and 0 or nowMs - i end
     s.waitAccumMs, s.forceBrakeUntil = 1234, nowMs + 777
     local fb = s.forceBrakeUntil
@@ -34628,7 +34654,13 @@ drive.scenarioGuardNewHard()
 --   (gs-chain)  已續鏈（正式服主案：dbs=chain）在同一側照樣能停留；(gs-side) 已續鏈在另一側＝照舊判堵。
 --   (gs-wall)   停留線自己也掃到東西＝照舊判堵煞停、原線不動、記一次 guard-stay-fail；同一位置不重試，前進 5 m 才再試。
 --   (gs-not-*)  不該停留的情況逐一直呼：都不轉；拿掉那個條件就轉（證明不是別的條件擋住）。
---   違規證明：guardStay 恆 false＝(gs) 紅；不清判決＝(gs) 紅；拿掉各條件＝對應 (gs-not-*) 紅；拿掉節流＝(gs-wall) 紅。
+--   (gs-trf-*)  1224b 帶外的對向車或還沒有速度的車會經過繞行 lane＝不停留；同向車＝可停留（對照）。
+--   (gs-aligned)／(gs-askew)  1224b 換線時車身貼著原線＝留用「已過入口」；偏開了＝要重新對正。
+--   (gs-tight)  1224b 回線段只剩實體餘裕（第二台在線尾外 3.45 m）：先改停留，不降成整條 5–10 km/h。(gs-next) 停留後前瞻只看停留 lane。
+--   (gs-done)   1224b 停留線在兩次掃描之間走完：釋放的那一幀就接停留 lane，不被當成偏離原車道而轉低速回線。
+--   違規證明：guardStay 恆 false＝(gs) 紅；不清判決＝(gs) 紅；拿掉各條件＝對應 (gs-not-*) 紅；拿掉節流＝(gs-wall) 紅；
+--   降級前不調出口＝(gs-tight) 紅；前瞻拿 laneBias＝(gs-next) 紅；停留 lane 不在期望線之前寫＝(gs-done) 紅；
+--   換線不撤／一律撤「已過入口」＝(gs-askew)／(gs-aligned) 紅；不問 trafficBlocksDodge＝(gs-trf-*) 紅。
 function drive.scenario1224Stay()
     scenario("1224a：守護在回線段判死——車道已讓出來就不回線，走不通才判堵")
     local oldSand = SandboxVars
@@ -34658,8 +34690,8 @@ function drive.scenario1224Stay()
         setHeading(dveh, math.atan(fs.ovY[k + 1] - fs.ovY[k], fs.ovX[k + 1] - fs.ovX[k]))
         round()
     end
-    -- prep(st, fs)＝放硬物前改 session；wide＝停留線的尾端也放一格
-    local function run(prep, wide)
+    -- prep(st, fs)＝放硬物前改 session；wide＝停留線的尾端也放一格；cells(fs)＝改放別的硬物（缺＝回線段中間 3 格）
+    local function run(prep, wide, cells)
         drive.fillWorld(-10, 200, -16, 16)
         for y = -2, 2 do drive.putSolid(60, y, "harness_gs_wall") end
         armDrive()
@@ -34680,7 +34712,9 @@ function drive.scenario1224Stay()
         local kc = math.floor((fs.offC - fs.ovS0) / MDADFollower.OV_STEP) + 1
         local kd = math.min(math.floor((fs.offD - fs.ovS0) / MDADFollower.OV_STEP) + 1, fs.ovN)
         local km = math.floor((kc + kd) / 2)
-        for k = km - 1, km + 1 do drive.putSolid(math.floor(fs.ovX[k]), math.floor(fs.ovY[k]), "harness_gs_exit_" .. k) end
+        if cells then cells(fs) else
+            for k = km - 1, km + 1 do drive.putSolid(math.floor(fs.ovX[k]), math.floor(fs.ovY[k]), "harness_gs_exit_" .. k) end
+        end
         -- 停留線的車頭收到 c 後約 5 m：擋在 c 後 4 m，命中仍在回線段（車心已過 c）
         if wide then drive.putSolid(math.floor(fs.offC + 4), math.floor(fs.offL), "harness_gs_stay") end
         dveh._speed = 70
@@ -34738,8 +34772,8 @@ function drive.scenario1224Stay()
         { "tow", st, "tow", { trailLen = 5 } }, { "late", st, "trafficLate", true }, { "yield", st, "trfOnYield", true },
         { "moving", sen, "movingVeh", true }, { "overflow", sen, "hardOverflow", true }, { "trf-overflow", sen, "trfOverflow", true },
         { "contact", st, "currentBlocked", true }, { "return", st, "returnActive", true }, { "episode", st, "episodeActive", true },
-        { "past-c", st, "lastSNow", st.fstate.offC + 1 }, { "tried", st, "guardStayS", rs - 4 },
-        { "policy", sand, "ObstaclePolicy", 2 },
+        { "past-c", st, "lastSNow", st.fstate.offC + 1 }, { "nohits", st, "guardHitS", false },
+        { "tried", st, "guardStayS", rs - 4 }, { "policy", sand, "ObstaclePolicy", 2 },
     }) do
         local old, ahead = c[2][c[3]], sen.vehAheadS
         c[2][c[3]] = c[4]
@@ -34749,8 +34783,91 @@ function drive.scenario1224Stay()
         st.guardStayS = nil
         checkTrue(got == false and st.dodgeStay ~= true and st.dodgeGuardFailed == true, "(gs-not-" .. c[1] .. ") 不轉停留")
     end
+    -- 還沒開始側移（rs < a）、前一段停留還沒走完＝不換；已經開始側移就不看
+    local fsN = st.fstate
+    local realA = fsN.offA
+    st.stayHoldEndS = rs + 20
+    fsN.offA = rs + 5
+    local holdOn = Dr.guardStay(st, sen, 0)
+    fsN.offA, st.guardStayS = realA, nil
+    checkTrue(holdOn == false and rs >= realA, "(gs-not-hold) 前一段停留還沒走完、還沒開始側移：不轉停留")
+    -- 車已在保持段（貼著 offL）、離 c 1.5 m＝不換
+    local latWas, devWas = st.lastLatSigned, st.lastLatDev
+    st.lastSNow, st.lastLatSigned, st.lastLatDev = fsN.offC - 1.5, fsN.offL, 0
+    local nearC = Dr.guardStay(st, sen, 0)
+    st.lastSNow, st.lastLatSigned, st.lastLatDev, st.guardStayS = rs, latWas, devWas, nil
+    checkTrue(nearC == false and st.dodgeStay ~= true, "(gs-not-at-c) 離保持段尾 1.5 m：不轉停留")
+    -- 帶外的車（不算 movingVeh）：對向或還沒有速度、會經過繞行 lane＝不停留；同向＝對照
+    local hs = st.guardHitS
+    local function traffic(vs)
+        sen.trfN = 1
+        sen.trfVs[1], sen.trfL0[1], sen.trfL1[1] = vs, fsN.offL - 1, fsN.offL + 1
+        sen.trfS0[1], sen.trfS1[1], sen.trfT[1] = hs + 6, hs + 10, nowMs
+    end
+    local trfNWas = sen.trfN
+    for _, c in ipairs({ { "oncoming", -12 }, { "unknown", false } }) do
+        traffic(c[2])
+        local got = Dr.guardStay(st, sen, 0)
+        st.guardStayS = nil
+        checkTrue(got == false and st.dodgeStay ~= true and st.dodgeGuardFailed == true and not sen.movingVeh,
+            "(gs-trf-" .. c[1] .. ") 有車會經過繞行 lane：不停在那裡")
+    end
+    traffic(12)
     checkTrue(st.guardHitX == hitX and Dr.guardStay(st, sen, 0) == true and st.dodgeStay == true and not st.dodgeGuardFailed,
-        "(gs-not) 對照：條件都還原就轉停留")
+        "(gs-not) 對照：條件都還原（旁邊只剩同向車）就轉停留")
+    sen.trfN = trfNWas
+    Dr.stop(0, nil)
+    -- (gs-aligned)／(gs-askew)
+    for _, c in ipairs({ { "aligned", 0, true }, { "askew", 1.5, false } }) do
+        Dr.guardStay = function() return false end
+        st = run()
+        Dr.guardStay = realStay
+        st.dodgeEntryPassed, st.lastLatDev = true, c[2]
+        local lined = Dr.dodgeAligned(st)
+        checkTrue(lined == c[3] and Dr.guardStay(st, st.sensor, 0) == true and st.dodgeEntryPassed == c[3],
+            "(gs-" .. c[1] .. ") 換停留線後「已過入口」＝" .. tostring(c[3]) .. "（對正=" .. tostring(lined) .. " passed="
+            .. tostring(st.dodgeEntryPassed) .. "）")
+        Dr.stop(0, nil)
+    end
+    -- (gs-tight)／(gs-next)：第二台車尾在線尾外 3.45 m（實測 3.4–3.5 m 舒適餘裕掃不過、實體掃得過；近一點判死、遠一點不受影響）
+    local wallX, cells
+    local function beyond(fs)
+        wallX = fs.offD + 3.45
+        _, cells = drive.putVehicleGeom(wallX + 2.35, 0, 0, 2.14, 4.7, true)
+    end
+    st, offL = run(nil, false, beyond)
+    local need = st.dodgeNeed
+    local demoted = 0
+    for _, e in ipairs(events) do if e.name == "dodge" and e.a.phase == "demote" then demoted = demoted + 1 end end
+    checkTrue(demoted == 0 and st.dodgeDemoteS == nil and find("dodge", "stay") == 1 and st.dodgeStay and st.fstate.offL == offL
+            and not st.blocked and type(need) == "number" and need > 1,
+        "(gs-tight) 第二台在線尾外 3.45 m、回線段只剩實體餘裕：改停留、不降級（demote=" .. demoted .. " stay=" .. tostring(st.dodgeStay)
+        .. " need=" .. tostring(need) .. " blocked=" .. tostring(st.blocked) .. "）")
+    round()
+    checkTrue(st.dodgeStay and st.stayLanePending ~= nil and st.dodgeNextStopS == nil,
+        "(gs-next) 停留後不為原車道上的第二台減速（nextStop=" .. tostring(st.dodgeNextStopS) .. "）")
+    drive.putSolid(math.floor(st.fstate.offD) + 14, math.floor(offL), "harness_gs_next")
+    round()
+    checkTrue(st.dodgeStay and type(st.dodgeNextStopS) == "number" and st.dodgeNextStopS < wallX,
+        "(gs-next) 停留 lane 上有東西：照樣有前瞻速度帽的停止點（nextStop=" .. tostring(st.dodgeNextStopS) .. " wall="
+        .. tostring(wallX) .. "）")
+    drive.clearVehicleGeom(cells)
+    Dr.stop(0, nil)
+    -- (gs-done)
+    st, offL = run()
+    local stamp, fsD, x = st.sensor.stamp, st.fstate, st.lastSNow
+    local endD = fsD.offD
+    while st.dodging and x < endD do -- 每幀 3 m、10 ms 沿停留線開完，全程不到下一次掃描
+        x = math.min(x + 3, endD + 0.5)
+        local k = math.min(math.floor((x - fsD.ovS0) / MDADFollower.OV_STEP) + 1, fsD.ovN)
+        dveh._x, dveh._y = x, fsD.ovY[k]
+        driveReset(dveh)
+        nowMs = nowMs + 10
+        driveTick(dp, dveh)
+    end
+    checkTrue(stamp ~= nil and st.sensor.stamp == stamp and not st.dodging and st.fstate.laneBias == offL and not st.returnActive,
+        "(gs-done) 兩次掃描之間走完停留線：同一幀接停留 lane（dodging=" .. tostring(st.dodging) .. " laneBias="
+        .. tostring(st.fstate.laneBias) .. " offL=" .. tostring(offL) .. " return=" .. tostring(st.returnActive) .. "）")
     Dr.stop(0, nil)
     MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
     Dr.keepRightTarget = oldKeep

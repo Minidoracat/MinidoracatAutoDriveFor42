@@ -3195,6 +3195,12 @@ panel:refresh(nowMs)
 check(panel._statusText == "STOP BRAKES" and panel.statusTip.tooltip == "BRAKE SENTENCE\nJUST NOW",
     "brake fault: a near-zero braking force handback shows its own label and the full sentence ("
         .. tostring(panel._statusText) .. " / " .. tostring(panel.statusTip.tooltip) .. ")")
+-- 1224b 開著時有人插充電線而交還：沿用「請先拔線」短標籤（不退 other）。違規證明：HUD.STOP_KEYS 拿掉 PluggedIn 那列＝紅。
+state.stopKey = "UI_MinidoracatAutoDrive_PluggedIn"
+panel:refresh(nowMs)
+check(panel._statusText == "UNPLUG FIRST" and panel.statusTip.tooltip == "CABLE SENTENCE\nJUST NOW",
+    "plugged-in handback: keeps the unplug label and the full sentence ("
+        .. tostring(panel._statusText) .. " / " .. tostring(panel.statusTip.tooltip) .. ")")
 -- 1218 終點到不了（Driver Drive.KEY_END_STOP）：自己的短標籤與完整句（不退 other、不跟 stuck 共用）。
 -- 違規證明：HUD.STOP_KEYS 拿掉 StopEndUnreachable 那列＝紅。
 texts.UI_MinidoracatAutoDrive_HUDStatusStop_end = "STOP END"

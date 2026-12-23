@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1224a"
+Drive.REV = "1224b"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -8008,6 +8008,12 @@ end
 -- 車位讀 getWorldPos（物理引擎當下的位置，引擎判接觸用的就是它），不讀 getX／getY：那要等車輛自己 update 才寫入，而玩家與車誰
 -- 先 update 每次開遊戲不一定（IsoCell.objectList 是 HashSet），玩家先＝慢一幀、進段漏抵出段多推（同場景 74.6 km/h 超速）。
 -- 方法呼叫失敗＝bushOff "call"：Sensor 寬帶改回避開樹叢，事件記一次原因。
+function Drive.bushPose(vehicle, vec)
+    vehicle:getWorldPos(0, 0, 0, vec) -- 出 (世界 x, 世界 y, z)；getForwardVector 出的平面座標在 x、z
+    local vx, vy = vec:x(), vec:y()
+    vehicle:getForwardVector(vec)
+    return vx, vy, vec:x(), vec:z()
+end
 function Drive.bushCancel(s, vehicle, now)
     s.bushContactN = 0
     local sen, vp = s.sensor, s.vehicleProfile
@@ -8032,11 +8038,9 @@ function Drive.bushCancel(s, vehicle, now)
     local hw, hl = vp.bodyW * 0.5, vp.halfL
     local reach = (hw > hl and hw or hl) + 1.3 -- 引擎的粗篩半徑（testCollisionWithObject selfRadius）
     local vec = BaseVehicle.allocVector3f()
-    vehicle:getWorldPos(0, 0, 0, vec) -- 出 (世界 x, 世界 y, z)；getForwardVector 出的平面座標在 x、z
-    local vx, vy = vec:x(), vec:y()
-    vehicle:getForwardVector(vec)
-    local fx, fy = vec:x(), vec:z()
+    local okPose, vx, vy, fx, fy = pcall(Drive.bushPose, vehicle, vec)
     BaseVehicle.releaseVector3f(vec)
+    if not okPose then return end -- 讀不到就這一幀不抵消，後面的煞車與控制照走
     if now >= s.bushScanMs then
         s.bushScanMs = now + TUNE.BUSH_SCAN_MS
         -- 下次重抓前車還會開 spd×間隔：候選半徑多留這段再加 1m
@@ -14045,9 +14049,10 @@ end
 -- 前方（弧長 ≥ minS）最近的擋線點索引；nil＝淨空。O(hardN)、零配置；冷路徑用。
 -- 兩個消費者：exit 提前釋放（只問有沒有）、貼縫檔死路判定（2026-09-02 使用者裁定
 -- 「複雜的障礙人工處理」：繞行出口 d+1 之後仍有擋線點＝多重障礙＝不鑽，要點位）。
--- 基準＝回線 lane（`Drive.dodgeHomeL`）：RETURN hold 讓位規劃時出口之後走的是回線目標，不是車位。
+-- 基準＝回線 lane（`Drive.dodgeHomeL`）：RETURN hold 讓位規劃時出口之後走的是回線目標，不是車位。停留承諾走完接的是停留 lane，
+-- 過 b 才寫進 laneBias，之前先看 stayLanePending（1224b）：拿原車道看，會為了已經決定不回去的那條車道上的車減速。
 local function nearestLineBlocker(s, sen, minS)
-    local bl0, nh = Drive.dodgeHomeL(s), s.needHalf
+    local bl0, nh = finite(s.stayLanePending) and s.stayLanePending or Drive.dodgeHomeL(s), s.needHalf
     local prof = s.profile
     local bi = nil
     for i = 1, sen.hardN do
@@ -14813,6 +14818,7 @@ function Drive.exitStay(s, sen, playerNum, floorD, nextB, nextL)
     local endS = s.tmpOvEndS -- sweepStay 會改寫；掃不過要連同工作表換回
     s.tmpOvX, s.tmpOv3X = s.tmpOv3X, s.tmpOvX
     s.tmpOvY, s.tmpOv3Y = s.tmpOv3Y, s.tmpOvY
+    local aligned = Drive.dodgeAligned(s) -- 對現行線量（setOffset 之後就變成新線）
     -- 到站守門（sweepStay 的 Drive.endArriveTol）在這裡不看（1114o，使用者 2026-11-14 裁定：轉角以外的行為不變、挪不進終點就
     -- 照舊＝main）：停留線蓋過停點、偏移在到站圈外也照 main 改停留。呼叫完當場還原，成功與失敗路徑都經過這一行。
     local fitOff = s.endFitOff
@@ -14840,6 +14846,8 @@ function Drive.exitStay(s, sen, playerNum, floorD, nextB, nextL)
     s.lastOvN, s.lastOvS0, s.lastOvEndS = n, s0, s.tmpOvEndS
     s.dodgeStay, s.dodgeCrawl = true, true -- 停留承諾一律爬行分類（候選鏈 adopt 同款）
     s.dodgeCommittedLength = s.dodgeEntryLength
+    -- 「已通過入口」的提速資格只在車還貼著原保持段時留用（停留線的保持段就是同一條 offL）；偏開了＝新線要重新對正
+    if not aligned then s.dodgeEntryPassed = false end
     s.stayLanePending = offL -- 過 b 才寫 laneBias（車還在進入段時不切）
     s.laneChained, s.chainKeptLogged = true, nil
     s.dodgeBandBias = nil -- 停留的帶心跟停留 lane
@@ -14862,17 +14870,21 @@ end
 -- 第二台停在第一台過去 47 m 處、承諾之後才進可視範圍，回線段掃到它；玩家接手後都是留在繞行的 lane 上直接開過去）：
 -- 車道已經讓出來了，擋住的只有「回原車道」那一段，所以改成同一 offL 的停留（Drive.exitStay：整條停留線重新掃過才換，掃不過
 -- 原線原封不動、照舊判堵煞停）。遠的先讓 Drive.guardFarRelease 整條重規劃；這裡只收近的。不換邊、不換 offL＝不違反承諾鎖定。
--- 不做：移動車或對向車擋的（不停在會有車來的 lane 上等）、拖車、脫困中；已過 c＝保持段沒了，exitStay 不收。同一位置失敗後前進
--- EXIT_EXTEND_RETRY_M 再試（判死的線每輪都會再問一次）。
+-- 不做：移動車或對向車擋的（不停在會有車來的 lane 上等；帶外的對向車不算 movingVeh，另問 Drive.trafficBlocksDodge：留在繞行 lane
+-- 一直到擋住的那台旁邊）、拖車、脫困中；離 c 不到 2 m＝新線短到兩次掃描之間就走完；還沒開始側移、前一段停留也還沒走完＝新線
+-- 從車位就開始側移，會提早切出去。同一位置失敗後前進 EXIT_EXTEND_RETRY_M 再試（判死的線每輪都會再問一次）。
 function Drive.guardStay(s, sen, playerNum)
     local fs, rs = s.fstate, s.lastSNow
-    if not s.dodgeGuardFailed or s.guardHitPhase ~= 4 or not finite(s.guardHitX) or s.dodgeStay or s.tow
+    if not s.dodgeGuardFailed or s.guardHitPhase ~= 4 or not finite(s.guardHitX) or not finite(s.guardHitS) or s.dodgeStay or s.tow
             or s.episodeActive or s.returnActive or s.currentBlocked or s.invalid or s.dynamicsFault
             or s.recoverWhy ~= nil or s.recoverPulse or sen.hardOverflow or sen.trfOverflow
             or s.trafficLate or s.trfOnYield or Drive.movingWithin(s, fs.ovEndS)
             or MDAD.sandbox("ObstaclePolicy", POLICY_DODGE) ~= POLICY_DODGE
-            or not finite(fs.offB) or not finite(fs.offC) or not finite(s.dodgeBaseL)
-            or (finite(s.guardStayS) and rs < s.guardStayS + TUNE.EXIT_EXTEND_RETRY_M) then
+            or not finite(fs.offA) or not finite(fs.offB) or not finite(fs.offC) or not finite(s.dodgeBaseL)
+            or rs > fs.offC - 2 or (finite(s.stayHoldEndS) and rs < s.stayHoldEndS and rs < fs.offA)
+            or (finite(s.guardStayS) and rs < s.guardStayS + TUNE.EXIT_EXTEND_RETRY_M)
+            or Drive.trafficBlocksDodge(s, math.max(rs, fs.offA), s.guardHitS + s.bodyReach, fs.offL,
+                s.vehicle:getCurrentSpeedKmHour()) then
         return false
     end
     s.guardStayS = rs
@@ -15483,7 +15495,16 @@ end
 -- pm／mi＝物理掃掠的最小淨距與其點（只統計 [a,c]，sweepLine 的 inCap）；cOver／cHit＝帶餘裕掃掠
 -- 的重疊量（−clearance）與命中點——回線段 p4 的命中不在 [a,c] 窗內，物理淨距要從帶餘裕的
 -- 讀數換算：兩檔差的只有 pad（sweepGeom）與整格物的量化肥邊補償（D.sweepRadius）。
+--
+-- 舒適餘裕掃不過的點在 c 之後＝緊的是回線段：先照承諾後的出口調整走一次（Drive.extendDodgeExit：改短出口或改停留，都要
+-- 用舒適餘裕重新掃過）。降過的線不再調整出口，會整條以 5–10 km/h 開回原車道、停在下一台車前沒跑道再繞（1224b，E2E g-new4：
+-- 53 秒才到、中途判堵倒車；第二台剛好停在線尾外 1 m）。
 local function guardDemote(s, sen, pm, mi, cOver, cHit, playerNum)
+    local tightS = cHit and sen.hardS and sen.hardS[cHit]
+    if finite(tightS) and finite(s.fstate.offC) and tightS > s.fstate.offC then
+        s.dodgeExtendFailS = nil
+        if Drive.extendDodgeExit(s, sen, playerNum) then return s.dodgeMargin end
+    end
     local physBase = MDADVehicleProfile.sweepBase(s.vehicleProfile.halfW, "physical")
     local _, _, padC = sweepGeom(s, s.dodgeNeed)
     local _, _, padP = sweepGeom(s, physBase)
@@ -17252,12 +17273,7 @@ local function replan(s, vehicle, playerNum)
                 rs = s.lastSNow, c = fs.offC, d = s.dodgeNextDist, offL = s.residentBias, dbl = s.dodgeBaseL,
                 nxB = s.nxB, nxC = s.nxC })
         end
-        -- 停留承諾沒有回線段：保持段走完（>=c）就釋放，下一輪從停留 lane 規劃下一台
-        if s.dodgeStay and finite(s.stayLanePending) and type(fs.offB) == "number"
-                and s.lastSNow >= fs.offB then
-            MDADFollower.setLaneBias(fs, s.stayLanePending)
-            s.stayLanePending = nil
-        end
+        -- 停留承諾沒有回線段：保持段走完（>=c）就釋放，下一輪從停留 lane 規劃下一台（停留 lane 由 stepFollow 過 b 時寫）
         local stayDone = s.dodgeStay and type(fs.offC) == "number" and s.lastSNow >= fs.offC
         -- 提早釋放（理由見 TUNE.STAY_SETTLED_M）
         if s.dodgeStay and not stayDone and type(fs.offB) == "number"
@@ -19460,6 +19476,12 @@ local function stepFollow(s, vehicle, playerNum, now)
         if segI < 1 then segI = 1 elseif segI >= s.profile.n then segI = s.profile.n - 1 end
         s.currentSurfaceId = s.profile.segSurface[segI] or MDADFollower.SURFACE_UNKNOWN
         s.currentSegWidth = s.profile.segWidth[segI] or 0
+        -- 停留承諾過了 b 就把停留 lane 寫成常駐 lane。每幀、在期望線之前：短的停留線會在兩次掃描之間走完，只在掃描輪寫的話
+        -- 過了線尾的那一幀期望線還是原車道，當場判成偏離、轉低速回線（1224b）。
+        if s.dodgeStay and finite(s.stayLanePending) and finite(s.fstate.offB) and s.lastSNow >= s.fstate.offB then
+            MDADFollower.setLaneBias(s.fstate, s.stayLanePending)
+            s.stayLanePending = nil
+        end
         -- 期望線＝Follower 真正在追的線：繞行／RETURN 有 exact line 時取它在投影點的橫向
         -- lineLat（停留線換道從 commit 點就開始，a..b smoothstep 算的期望線與線本身差 1m
         -- 以上＝cross-track 反向拉；RETURN 線逐段留 keep 收窄時 target 與線也會分家，
@@ -22746,6 +22768,10 @@ Drive.PAUSE_KEYS = {
     "tiltSince", "tiltClear", "towTurnUntil", "towCornerUntil", -- 到期就交還或倒車
     "unstickUntil", "unstickStartedAt", "settleUntil", "sideBestAt", -- 倒車與側推
     "cleanSinceMs", "yieldSinceMs", -- 讓位放手後的恢復倒數
+    "returnHoldSince", "returnUnloadedSince", "returnBlockUntil", -- 回線停等、交還與冷卻
+    "startGuardOkMs", "rotSettleMs", "alignSince", "visFrontSince", -- 起步近物限速、轉穩、對正、可視前緣停住
+    "zombiePushSince", "zombieLaneMs", "trafficLaneMs", "trafficHoldUntil", -- 推殭屍、軟縫與會車側移（步長）、會車保持
+    "trfKnownT", "trfFlipT", "trfGuardT", "trfSideT", -- 認得的前車、倒車保護、旁車跟車
 }
 function Drive.pauseTick()
     if sessionCount == 0 or isClient() then Drive.pausedAt = nil; return end -- 多人不會暫停
