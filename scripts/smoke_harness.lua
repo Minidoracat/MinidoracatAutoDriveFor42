@@ -1236,6 +1236,18 @@ local function newVehicle(opts)
             self._y + localZ * self._fwdY - localX * self._fwdX,
             self._z + localY)
     end
+    -- getLocalPos(worldX, worldY, worldZ, out)／isPositionOnLeftOrRight(x, y)＝BaseVehicle.java:1911-1918、1973-1983：引擎用完整姿態
+    -- 換算（worldZ 不看、當成 y=0），車身高度×俯仰／側傾會讓本地座標偏幾公分——_tiltZ／_tiltX 模擬那個偏移。
+    v._tiltX, v._tiltZ = 0, 0
+    function v:getLocalPos(worldX, worldY, _, out)
+        local dx, dy = worldX - self._x, worldY - self._y
+        return out:set(dx * self._fwdY - dy * self._fwdX + self._tiltX, 0, dx * self._fwdX + dy * self._fwdY + self._tiltZ)
+    end
+    function v:isPositionOnLeftOrRight(worldX, worldY)
+        local half, off = self._script:getExtents():x() / 2, self._script:getCenterOfMassOffset():x()
+        local x = (worldX - self._x) * self._fwdY - (worldY - self._y) * self._fwdX + self._tiltX
+        return x < (off - half) * 0.98 or x > (off + half) * 0.98
+    end
 
     -- addImpulse(impulse, relPos)＝BaseVehicle.java:678-689／3311-3313。**單槽**：
     -- 同幀第二次呼叫且新向量較長時會 enable=false 並把常駐向量推回池，結果是這幀
@@ -32536,6 +32548,9 @@ drive.scenario1004c()
 --     違規證明：mul 不取負／側正面判反／速度門檻拿掉／d_plants 排除拿掉／加回只在路外才抵消＝各自紅。
 --   (bush-worldpos) 1224a：車位要用物理引擎當下的位置（getWorldPos）——getX／getY 可能慢一幀，進段漏抵、出段多推＝超速。
 --     x、y 兩種車頭各驗「物理位置已進、getX 還沒進」與反過來。違規證明：改讀 getX／getY＝紅。
+--   (bush-tilt) 1224c：正面／側面與碰沒碰到要用引擎的完整姿態（getLocalPos、isPositionOnLeftOrRight）——車身俯仰、側傾讓本地座標偏
+--     幾公分，分界上的樹叢用平面方向自己算會判反：引擎側面 0.025、我們抵 0.1＝一幀多推約 1.6 km/h，兩叢並排 3.3（E2E ubush70
+--     實測 69.8→73.1）。違規證明：改回平面換算、側面改回拿本地橫向比＝紅。
 --   (bush-fail) 方法呼叫失敗：bushOff "call"、Sensor 寬帶改回避開樹叢、記一次 bush off 事件、之後不再呼叫。
 --   (bush-stale) 候選抓到後才被砍掉、物件已回收（getSquare 回 nil）：只跳過那叢，不當方法失敗。違規證明：失敗一律關掉＝紅。
 --   (bush-tow) 拖車：不抵消（掛車自己的樹叢阻力抵不掉），寬帶照舊避開樹叢。違規證明：拿掉 tow 條件＝紅。
@@ -32614,6 +32629,30 @@ function drive.scenario1004d()
         checkTrue(out[1] == true and out[2] == false and out[3] == true and out[4] == false,
             "(bush-worldpos) 照物理位置判接觸，不照慢一幀的 getX／getY（朝東 進=" .. tostring(out[1]) .. " 出=" .. tostring(out[2])
             .. "；朝南 進=" .. tostring(out[3]) .. " 出=" .. tostring(out[4]) .. "）")
+    end
+    -- (bush-tilt) 車身 1.8×4.4、朝 +x；車前端 +2.2、側緣 0.9。樹叢固定在 side（格心 21.5,1.5）、移車心擺出本地 (橫 -0.4, 縱 c.lon)
+    do
+        local x0, y0, out = dveh._x, dveh._y, {}
+        for i, c in ipairs({
+            { lat = -0.4, lon = 1.72, want = -0.1 },                 -- 平放：離車頭 0.48＜離側面 0.50＝正面
+            { lat = -0.4, lon = 1.72, tz = -0.04, want = -0.025 },   -- 抬頭 4 cm：離車頭 0.52＝側面
+            { lat = -0.4, lon = 1.68, want = -0.025 },
+            { lat = -0.4, lon = 1.68, tz = 0.04, want = -0.1 },
+            { lat = -0.3, lon = 2.49, want = -0.1 },                 -- 車頭外 0.29＝碰到
+            { lat = -0.3, lon = 2.49, tz = 0.04, want = nil },       -- 引擎看是 0.33＝沒碰到
+            { lat = -0.87, lon = 2.3, want = -0.1 },                 -- 車頭外、橫向 0.87＜0.882＝正面
+            { lat = -0.87, lon = 2.3, tx = -0.01, want = -0.025 },   -- 側傾 1 cm：引擎把接觸點換回來又偏一次＝0.89＝側面
+        }) do
+            dveh._x, dveh._y = 21.5 - c.lon, 1.5 + c.lat -- 朝 +x：本地橫向＝−dy
+            dveh._tiltX, dveh._tiltZ = c.tx or 0, c.tz or 0
+            dveh._speed, dveh._plant, s.bushScanMs = 15, { n = 0, obj = {}, mul = {} }, 0
+            MDAD.Drive.bushCancel(s, dveh, nowMs)
+            local p, got = dveh._plant, nil
+            for k = 1, p.n do if p.obj[k] == side then got = p.mul[k] end end
+            if got ~= c.want then out[#out + 1] = i .. "=" .. tostring(got) .. "/" .. tostring(c.want) end
+        end
+        dveh._x, dveh._y, dveh._tiltX, dveh._tiltZ = x0, y0, 0, 0
+        checkTrue(#out == 0, "(bush-tilt) 俯仰、側傾時正面／側面／沒碰到都跟引擎同判（不符：" .. table.concat(out, " ") .. "）")
     end
     -- (bush-stale) 候選抓到後被砍掉、物件已回收（getSquare 回 nil）：那叢呼叫失敗只跳過，其他照抵、不關掉抵消
     dveh._offroad, s.physicalOffroad = true, true
@@ -32738,6 +32777,16 @@ function drive.scenario1004d()
         checkTrue(alive and failHits == 0 and failLive == live and s.bushOff == nil and hits > 0,
             "(bush-pose) 位置讀不到：本幀不抵消、向量歸還、自駕照開，下一幀恢復（alive=" .. tostring(alive) .. " hits="
             .. failHits .. "→" .. hits .. " live=" .. live .. "→" .. failLive .. " off=" .. tostring(s.bushOff) .. "）")
+        local localFn = dveh.getLocalPos
+        hits = 0
+        dveh.applyImpulseFromHitPlant = function() hits = hits + 1 end
+        dveh.getLocalPos = function() error("local-fail") end
+        frame(8)
+        local lHits, lLive, lAlive = hits, drive.pool.live, MDAD.Drive.debugSession(0) == s
+        dveh.getLocalPos, dveh.applyImpulseFromHitPlant = localFn, plantWas
+        checkTrue(lAlive and lHits == 0 and lLive == live and s.bushOff == nil,
+            "(bush-pose) 本地座標讀不到：同樣只是這幀不抵消、向量歸還、自駕照開（alive=" .. tostring(lAlive) .. " hits=" .. lHits
+            .. " live=" .. live .. "→" .. lLive .. " off=" .. tostring(s.bushOff) .. "）")
     end
     -- (bush-fail)
     dveh._offroad, s.physicalOffroad = true, true

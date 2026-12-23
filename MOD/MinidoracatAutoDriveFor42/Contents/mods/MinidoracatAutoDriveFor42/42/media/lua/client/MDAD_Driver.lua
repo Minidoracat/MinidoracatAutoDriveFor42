@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1224b"
+Drive.REV = "1224c"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -8003,16 +8003,42 @@ end
 -- 每叢每幀扣約 0.75% 車速、不乘 dt，幀率越高越黏（E2E 230 FPS：W900＋貨櫃在樹叢地只剩 1 km/h）。這裡對同一批樹叢呼叫
 -- 同一個方法、mul 取負：同一個作用點、等量反向，力與偏航力矩一起抵消，車速與車頭都不再被拖。接觸照抄引擎：
 -- >1 km/h（:3080-3081；引擎沒發動時 session 早在 driveGate 收掉）、離車心 max(半寬,半長)+1.3 內、車身框（以重心偏移為中心）外 0.3m 內
--- （testCollisionWithObject :5368-5451）；側面＝接觸點的本地橫向超過 0.98 倍半寬（isPositionOnLeftOrRight :1961-1971）。
+-- （testCollisionWithObject :5368-5451）；側面＝接觸點的本地橫向超過 0.98 倍半寬（isPositionOnLeftOrRight :1961-1971），見 Drive.bushTouch。
 -- 鋪面上跟線也抵消（1224a）：路緣的樹叢照樣拖車（E2E bushedge-sp：直路 70 km/h 車身壓兩欄 × 10 格，不抵消掉到 1.8 km/h）。
 -- 車位讀 getWorldPos（物理引擎當下的位置，引擎判接觸用的就是它），不讀 getX／getY：那要等車輛自己 update 才寫入，而玩家與車誰
 -- 先 update 每次開遊戲不一定（IsoCell.objectList 是 HashSet），玩家先＝慢一幀、進段漏抵出段多推（同場景 74.6 km/h 超速）。
 -- 方法呼叫失敗＝bushOff "call"：Sensor 寬帶改回避開樹叢，事件記一次原因。
 function Drive.bushPose(vehicle, vec)
-    vehicle:getWorldPos(0, 0, 0, vec) -- 出 (世界 x, 世界 y, z)；getForwardVector 出的平面座標在 x、z
-    local vx, vy = vec:x(), vec:y()
-    vehicle:getForwardVector(vec)
-    return vx, vy, vec:x(), vec:z()
+    vehicle:getWorldPos(0, 0, 0, vec) -- 出 (世界 x, 世界 y, z)
+    return vec:x(), vec:y()
+end
+-- 一叢（格心 bx, by）碰到車身沒有：nil＝沒碰到、true＝側面、false＝正面。本地座標與側面都問引擎（getLocalPos、
+-- isPositionOnLeftOrRight）：那是含俯仰、側傾與車身高度的完整姿態，只用車頭平面方向自己換算會差幾公分，剛好在正面／側面分界的
+-- 樹叢判反（0.1 對 0.025）＝兩叢並排一幀多推 3 km/h（E2E bushedge-sp cmp=1，1224c）。
+function Drive.bushTouch(vehicle, vec, bx, by, hw, hl, comX, comZ)
+    vehicle:getLocalPos(bx, by, 0, vec)
+    local lat, lon = vec:x() - comX, vec:z() - comZ
+    local px, pz = lat, lon -- 接觸點（相對車身框中心）
+    if lat > -hw and lat < hw and lon > -hl and lon < hl then
+        -- 樹叢在車身框內：引擎把接觸點推到最近的那一面外 0.315（平手＝原點）
+        local dw, de, dn, ds = lat + hw, hw - lat, lon + hl, hl - lon
+        if dw < de and dw < dn and dw < ds then px = -hw - 0.315
+        elseif de < dw and de < dn and de < ds then px = hw + 0.315
+        elseif dn < dw and dn < de and dn < ds then pz = -hl - 0.315
+        elseif ds < dw and ds < de and ds < dn then pz = hl + 0.315
+        else px, pz = -comX, -comZ end
+    else
+        local qx = lat < -hw and -hw or (lat > hw and hw or lat)
+        local qz = lon < -hl and -hl or (lon > hl and hl or lon)
+        local ex, ez = lat - qx, lon - qz
+        local d2 = ex * ex + ez * ez
+        if d2 >= 0.09 then return nil end
+        if d2 <= 0 then return true end -- 剛好在框線上：引擎回 (-1, -1)＝遠在車外，判側面
+        local k = 0.315 / sqrt(d2)
+        px, pz = qx + ex * k, qz + ez * k
+    end
+    vehicle:getWorldPos(px + comX, 0, pz + comZ, vec)
+    return vehicle:isPositionOnLeftOrRight(vec:x(), vec:y())
 end
 function Drive.bushCancel(s, vehicle, now)
     s.bushContactN = 0
@@ -8038,7 +8064,7 @@ function Drive.bushCancel(s, vehicle, now)
     local hw, hl = vp.bodyW * 0.5, vp.halfL
     local reach = (hw > hl and hw or hl) + 1.3 -- 引擎的粗篩半徑（testCollisionWithObject selfRadius）
     local vec = BaseVehicle.allocVector3f()
-    local okPose, vx, vy, fx, fy = pcall(Drive.bushPose, vehicle, vec)
+    local okPose, vx, vy = pcall(Drive.bushPose, vehicle, vec)
     BaseVehicle.releaseVector3f(vec)
     if not okPose then return end -- 讀不到就這一幀不抵消，後面的煞車與控制照走
     if now >= s.bushScanMs then
@@ -8053,41 +8079,16 @@ function Drive.bushCancel(s, vehicle, now)
     -- loopK——步進那一幀量到的 fdt 是前一個沒步進的輕幀，loopK 系統性大於幀數，多抵消＝和車速成正比的淨前推（見上方哈雷）。
     local nf = Drive.wdOn and Drive.loopTk or 1
     if nf < 1 then nf = 1 elseif nf > TUNE.LOOP_K_MAX then nf = TUNE.LOOP_K_MAX end
-    local fl = finite(fx) and finite(fy) and fx * fx + fy * fy or 0
-    if fl < 1e-6 then return end
-    fl = sqrt(fl)
-    fx, fy = fx / fl, fy / fl
-    local nx, ny = fy, -fx -- 車身本地 +x（同 getWorldPos／sweepLine 的重心換算）
     local comX, comZ = vp.centerOfMassX or 0, vp.centerOfMassZ or 0
-    local cx, cy = vx + fx * comZ + nx * comX, vy + fy * comZ + ny * comX
-    local sideLo, sideHi = (comX - hw) * 0.98, (comX + hw) * 0.98
     local reach2 = reach * reach
     local n = 0
+    vec = BaseVehicle.allocVector3f()
     for i = 1, s.bushN do
         local bx, by = s.bushX[i], s.bushY[i]
         local ox, oy = bx - vx, by - vy
         if ox * ox + oy * oy <= reach2 then
-            local dx, dy = bx - cx, by - cy
-            local lat, lon = dx * nx + dy * ny, dx * fx + dy * fy
-            local px = nil -- 接觸點的本地橫向（相對車身框中心）；nil＝沒碰到
-            if lat > -hw and lat < hw and lon > -hl and lon < hl then
-                -- 樹叢在車身框內：引擎把接觸點推到最近的那一面外 0.315（平手＝原點）
-                local dw, de, dn, ds = lat + hw, hw - lat, lon + hl, hl - lon
-                if dw < de and dw < dn and dw < ds then px = -hw - 0.315
-                elseif de < dw and de < dn and de < ds then px = hw + 0.315
-                elseif (dn < dw and dn < de and dn < ds) or (ds < dw and ds < de and ds < dn) then px = lat
-                else px = -comX end
-            else
-                local qx = lat < -hw and -hw or (lat > hw and hw or lat)
-                local qz = lon < -hl and -hl or (lon > hl and hl or lon)
-                local ex, ez = lat - qx, lon - qz
-                local d2 = ex * ex + ez * ez
-                if d2 < 0.09 then
-                    px = d2 > 0 and qx + ex / sqrt(d2) * 0.315 or hw + 1
-                end
-            end
-            if px then
-                local side = px + comX < sideLo or px + comX > sideHi
+            local okTouch, side = pcall(Drive.bushTouch, vehicle, vec, bx, by, hw, hl, comX, comZ)
+            if okTouch and side ~= nil then
                 local mul = (side or spd < 10) and 0.025 or 0.1
                 local obj = s.bushObj[i]
                 if pcall(vehicle.applyImpulseFromHitPlant, vehicle, obj, -mul * nf) then
@@ -8099,13 +8100,14 @@ function Drive.bushCancel(s, vehicle, now)
                     if okSq and sq ~= nil then
                         s.bushOff, s.bushN = "call", 0
                         sen.bushPassable = false
-                        return
+                        break
                     end
                     s.bushScanMs = 0
                 end
             end
         end
     end
+    BaseVehicle.releaseVector3f(vec)
     s.bushContactN = n
 end
 
