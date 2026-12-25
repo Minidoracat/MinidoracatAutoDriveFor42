@@ -39795,7 +39795,7 @@ function drive.scenarioExitArm()
         end
         return want()
     end
-    local function found(st) return function() return st.sensor.ready and not st.blocked and (st.dodging or st.planMode == "clear") end end
+    local function found(st) return function() return st.sensor.ready and not st.blocked and st.dodging == true end end
 
     world()
     local wasMs = drive.frameMs(10)
@@ -39859,6 +39859,48 @@ function drive.scenarioExitArm()
     checkTrue(s1.lastSNow > 10, "(ea-again) 車後的直線還有得退（s=" .. tostring(s1.lastSNow) .. "）")
     s1.blocked, s1.wideArmed, s1.wideArmedS, s1.sensor.wideDone, s1.sensor.hardN = true, true, s1.lastSNow, true, 1
     checkFalse(Dr.exitArmTry(s1, dveh, 0), "(ea-again) 已經照出彎路段在量：不再換")
+    -- (ea-budget) 換完原地不動：兩輪看清楚也不還倒車、停等、改道額度；真的往前開 10 m 才還
+    local function rearmed()
+        for _, e in ipairs(events) do if e.name == "progress" and e.a.phase == "rearmed" then return true end end
+        return false
+    end
+    yes, s1 = ask(SMALL, 1.9, 0.7, 0, 2, nil, function(q)
+        q.episodeActive, q.episodeId, q.episodeSeq, q.episodeRouteGen, q.episodeStartS = true, 1, 1, q.routeGen, q.lastSNow
+        q.episodeHitX, q.episodeHitY, q.detourTried, q.waitAccumMs = 14.5, -1.5, true, 3000
+        q.waitAnchorLat, q.waitAnchorErr = math.abs(q.lastLatSigned), 1
+    end)
+    checkTrue(yes and s1.waitAnchorLat > 4, "(ea-budget) 前置：排好換線，停等錨點的橫偏還是照圓弧量的 " .. tostring(s1.waitAnchorLat))
+    for _ = 1, 4 do driveTick(dp, dveh) end
+    checkNear(s1.waitAnchorLat, math.abs(s1.lastLatSigned), 0.05, "(ea-budget) 停等錨點的橫偏跟著換算（不當成車回正了）")
+    checkTrue(s1.waitAnchorErr < 0.1, "(ea-budget) 停等錨點的偏頭跟著換算（" .. tostring(s1.waitAnchorErr) .. "）")
+    s1.episodeClearRounds = 5
+    for _ = 1, 3 do drive.scanRound(true) end
+    checkTrue(s1.episodeActive and not rearmed() and s1.episodeAttempts >= 2 and s1.detourTried and s1.waitAccumMs >= 3000,
+        "(ea-budget) 離接觸點 12.8 m、原地不動：倒車次數 " .. tostring(s1.episodeAttempts) .. "、停等 "
+        .. tostring(s1.waitAccumMs) .. " ms、改道額度都沒還")
+    yes, s1 = ask(SMALL, 1.9, 0.7, 0, 2, nil, function(q)
+        q.episodeActive, q.episodeId, q.episodeSeq, q.episodeRouteGen, q.episodeStartS = true, 1, 1, q.routeGen, q.lastSNow
+        q.episodeHitX, q.episodeHitY = 14.5, -1.5
+    end)
+    for _ = 1, 4 do driveTick(dp, dveh) end
+    dveh._x, dveh._y = 40, 0.1
+    for _ = 1, 4 do drive.scanRound(true) end
+    checkTrue(yes and rearmed(), "(ea-budget) 往前開過門（38 m）：額度照常還")
+    -- (ea-swap) 主 MOD 對同一條線換一個新 table：照樣換
+    local g1 = gate(); g1.len, g1.cost = 290, 290
+    yes, s1 = ask(CAR, 4.8, -1.2, 6, 1, g1)
+    drive.nav.route = gate(); drive.nav.route.len, drive.nav.route.cost = 290, 290
+    driveTick(dp, dveh)
+    checkTrue(yes and cutEv("apply", "exit-arm") ~= nil and cutEv("drop") == nil and s1.route == drive.nav.route,
+        "(ea-swap) 同一條線換新 table：不作廢")
+    -- (ea-target) 換目標：試過的轉角不算
+    yes, s1 = ask(CAR, 4.8, -1.2, 6, 1)
+    driveTick(dp, dveh)
+    checkTrue(yes and s1.exitArmTried ~= nil, "(ea-target) 前置：記下試過")
+    drive.nav.tx = drive.nav.tx + 1
+    nowMs = nowMs + 300
+    driveTick(dp, dveh)
+    checkEq(s1.exitArmTried, nil, "(ea-target) 換目標：試過的紀錄清掉")
     -- (ea-once)
     yes, s1 = ask(CAR, 4.8, -1.2, 6, 1)
     s1.towExit, s1.pendingRouteWhy = nil, nil
@@ -39876,6 +39918,13 @@ function drive.scenarioExitArm()
     end
     no("沒倒過車", CAR, 4.8, -1.2, 6, 0)
     no("拖車", CAR, 4.8, -1.2, 6, 1, nil, function(q) q.tow = {} end)
+    local held = { kx = 4.93, ky = 0, tx = 4.93, ty = 0, ox = 1, oy = 0, uB = 5, uM = 8, passU = 20, cap = 10 }
+    local _, sHeld = ask(CAR, 4.8, -1.2, 6, 1, nil, function(q) q.cornerCut = held end)
+    checkTrue(sHeld.towExit == nil and sHeld.cornerCut == held, "(ea-not) 轉角改線還沒開過：留著改線與它的限速")
+    -- 路線繞一圈回來、離旁邊那條街只有 5 m：車在直路上，不能接到後面那條街（少開 287 m）
+    local loop = route({ 4.8, -180, 4.83, -130, 4.93, 0, 94.98, 0.28, 110, 0.33, 110, 80, 40, 80, 40, 5.5, 90, 18.5 })
+    no("旁邊是路線後段才會到的街", CAR, 40, 0.2, 0, 1, loop)
+    checkEq(select(2, Dr.exitArmRoute(Dr.debugSession(0), 40, 0.2, 0)), "zone", "(ea-not) 後段的轉角不算這裡的轉角")
     no("繞行承諾中", CAR, 4.8, -1.2, 6, 1, nil, function(q) q.dodging = true end)
     no("車在動", CAR, 4.8, -1.2, 6, 1, nil, function() dveh._speed = 6 end)
     sk = no("車頭還差 30°", CAR, 4.8, -1.2, 30, 1)
@@ -39884,6 +39933,8 @@ function drive.scenarioExitArm()
     checkEq(sk and sk.why, "far", "(ea-not) 離太遠：記 why=far")
     no("還在入彎直路、車頭朝南", CAR, 4.8, -40, 90, 1)
     no("已經在出彎直路上", CAR, 40, 0.2, 0, 1)
+    no("剛出彎、已經照出彎路段在量", CAR, 13, 0.2, 0, 1)
+    checkEq(select(2, Dr.exitArmRoute(Dr.debugSession(0), 13, 0.2, 0)), "exit", "(ea-not) 剛出彎：回 exit")
     no("髮夾彎（折角 160°）", CAR, 3, -1, -70, 1, route({ 4.8, -180, 4.8, -130, 4.93, 0, 34, -80, 40, -96 }))
     checkEq(select(2, Dr.exitArmRoute(Dr.debugSession(0), 3, -1, math.rad(-70))), "zone", "(ea-not) 髮夾不算轉角（交給調頭）")
     drive.frameMs(wasMs)

@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1225t"
+Drive.REV = "1225u"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -16985,7 +16985,8 @@ function Drive.takeTowExit(s, playerNum, route, targetChanged, versionChanged)
     local exit = s.towExit
     if not exit then return nil end
     s.towExit = nil
-    local why = targetChanged and "target" or versionChanged and "version" or route ~= exit.route and "route"
+    -- 比 s.route 不比 exit.route：主 MOD 對同一條線換一個新 table 時，呼叫端已把 s.route 換過去，幾何沒變
+    local why = targetChanged and "target" or versionChanged and "version" or route ~= s.route and "route"
         or s.rehitch and "rehitch" or s.tow ~= exit.tow and "tow" or s.driveway and "driveway"
         or (s.pendingRouteWhy ~= "cut" or s.pendingDetour or s.detourWait or s.reapproach) and "pending"
         or (s.mode == "unstick" or s.mode == "settle") and "recover"
@@ -17124,17 +17125,19 @@ end
 -- 路段拿掉，轉角後的原樣保留。只換量位置的基準，走哪條線照舊由規劃器找縫、世界掃掠把關。
 -- 回 新路線, nil, 轉角 kx, ky, 車在出臂座標的 u（轉角前為負）, l（右正）, 車頭與出臂的夾角；不成立回 nil, 理由, …：
 -- route（路線資料不全）／zone（量位置的那一點附近沒有轉角）／exit（已經照出彎路段在量）／heading（車頭還沒朝出彎方向）
--- ／far（離出彎路段比掃描帶還遠）。
+-- ／far（離出彎路段比掃描帶還遠）。轉角只認量位置那一段自己的（圓弧跨的頂點，或直段的兩端；segSource 指向 s.profileRoute）：
+-- 不能拿整條路線裡最近的轉角，路線繞回來經過旁邊那條街時會整段跳過去。
 function Drive.exitArmRoute(s, vx, vy, heading)
-    local prof, route = s.profile, type(s.route) == "table" and MDADFollower.despikeRoute(s.route) or nil
-    local pts, sf, sw = route and route.pts, route and route.segSurface, route and route.segWidth
-    if type(pts) ~= "table" or type(sf) ~= "table" or type(sw) ~= "table" then return nil, "route" end
+    local prof, route = s.profile, s.profileRoute
+    local pts, sf, sw = route.pts, route.segSurface, route.segWidth
     local j = MDADFollower.segIndexAt(prof, s.lastSNow)
+    local ia, ib = prof.segSourceA[j], prof.segSourceB[j]
+    if type(sf) ~= "table" or type(sw) ~= "table" or not finite(ia) or not finite(ib) then return nil, "route" end
     local tx, ty = cos(prof.segH[j]), sin(prof.segH[j])
     local t = s.lastSNow - prof.s[j]
     local qx, qy = prof.x[j] + tx * t, prof.y[j] + ty * t
     local n, iK, best, turn = #pts / 2, nil, nil, nil
-    for i = 2, n - 1 do
+    for i = math.max(2, ib > ia and ia + 1 or ia), math.min(n - 1, ib > ia and ib or ia + 1) do
         local dx, dy = pts[2 * i - 1] - qx, pts[2 * i] - qy
         local d2 = dx * dx + dy * dy
         if best == nil or d2 < best then
@@ -17168,12 +17171,12 @@ function Drive.exitArmRoute(s, vx, vy, heading)
 end
 
 -- 停點掛點（Drive.cornerCutPlan 開頭）：倒過車（episodeAttempts ≥ 1）、普通候選在停點寬帶仍判堵、不是拖車（Drive.cutFreeWhy），
--- 才試 Drive.exitArmRoute；排在轉角改線前面——改線假設車還沒轉彎，從入彎臂接起，車頭已經朝出彎時不成立。
+-- 也沒有還沒開過的轉角改線（改線有自己的限速，留給它），才試 Drive.exitArmRoute；排在轉角改線前面——改線假設車還沒轉彎，從入彎臂接起，車頭已經朝出彎時不成立。
 -- 同一個轉角每次倒車最多換一次；換過之後投影在直線上、回 exit，不會再換。只作廢同一輪要求的倒車，停等預算、倒車額度都不歸零
 -- （下一次再判堵照原本的階梯倒車、改道、交還）。回 true＝已排好，下一幀換線（takeTowExit 再驗一次）。
 function Drive.exitArmTry(s, vehicle, playerNum)
     local vx, vy, att = vehicle:getX(), vehicle:getY(), s.episodeAttempts
-    if att < 1 or Drive.cutStopWhy(s, vehicle, vx, vy) then return false end
+    if att < 1 or s.cornerCut or Drive.cutStopWhy(s, vehicle, vx, vy) then return false end
     local shaped, why, kx, ky, u, l, ae = Drive.exitArmRoute(s, vx, vy, Drive.headingOf(vehicle))
     if not kx then return false end
     local tr = s.exitArmTried
@@ -17183,7 +17186,6 @@ function Drive.exitArmTry(s, vehicle, playerNum)
         return false
     end
     s.exitArmTried = { x = kx, y = ky, att = att }
-    if s.cornerCut then Drive.cornerCutDrop(s, playerNum, "exit-arm") end
     s.recoverWhy, s.recoverPulse, s.blockSteepM, s.unstickExtraM, s.cutRunway = nil, false, -1, 0, nil
     s.towExit = { kind = "exit-arm", shaped = shaped, route = s.route, nx = kx, ny = ky }
     s.pendingRouteWhy, s.nextRouteMs = "cut", 0
@@ -19677,7 +19679,12 @@ local function stepFollow(s, vehicle, playerNum, now)
         s.lastSNow = s.profile.length - (remaining or 0)
         -- cutover 換了弧長座標系：停等錨點換算成新座標系裡車現在的弧長（1108g 複審：同線換窗的車位不在 0、等過的改道線
         -- 從開查詢那點起算，記 0 會把座標換算當成前進 10 m 以上、清掉停等預算）
-        if s.waitAnchorRebase then s.waitAnchorS, s.waitAnchorRebase = s.lastSNow, nil end
+        -- 橫偏、偏頭也一起換：只換基準不換位置，不能當成車真的回正而清掉停等預算（Dynamics.waitProgressed）
+        if s.waitAnchorRebase then
+            s.waitAnchorS, s.waitAnchorRebase = s.lastSNow, nil
+            s.waitAnchorLat, s.waitAnchorErr = math.abs(latSigned or 0), math.abs(headingError or 0)
+            if s.episodeRouteGen == s.routeGen then s.episodeStartS = s.lastSNow end
+        end
         -- 讓位恢復後第一個跟線幀（Follower 已在新車位重新定位）：記這次讓位的結果（1008：讓位期間沒有樣本，
         -- 正式服 0.23.0 片段 GTR (10594,10134) 恢復首幀投影仍是讓位前的游標）
         if s.resumeLogMs ~= nil then
@@ -22262,7 +22269,7 @@ local function onPlayerUpdate(player, viaTick)
             -- episodeAttempts 歸 0，舊目標在 K 試過或承諾過的 cornerCutTried 留著就與 att 0 相等，新目標的路線經過同一 K 時直接 skip tried）；
             -- 延後出口點、轉角停止線、進場差額、skip 去重也以 att 比對，主 MOD 這次還回舊線（不 cutover、cutover 那邊的清除輪不到）時
             -- 一樣當場清掉
-            s.cutFreshK, s.cornerCutTried = nil, nil
+            s.cutFreshK, s.cornerCutTried, s.exitArmTried = nil, nil, nil
             s.towExitX, s.towExitY, s.towExitVis = nil, nil, nil
             s.cutDefer, s.cutSkipSeen, s.cutStop, s.cutRunway = nil, nil, nil, nil
             -- 舊目標的改線當場丟（1114m）：pendingRouteWhy 被改寫成 target，主 MOD 這次還回舊 identity 時本幀不 cutover，
@@ -22551,6 +22558,9 @@ local function onPlayerUpdate(player, viaTick)
             -- 40s+ 續命的其中一條逃逸路徑）；但下面 lastSNow 歸零＝換了弧長
             -- 座標系，錨點必須跟著換算到新座標系：第一個跟線幀換成車在新剖面的弧長（waitAnchorRebase）
             s.waitAnchorS, s.waitAnchorRebase = 0, true
+            -- 倒車後改照出彎路段量（Drive.exitArmTry）：還是同一條路、同一個堵點，重臂照舊看「往前開 10 m」，不套換路線那條
+            -- 「離接觸點 10 m」（倒車也算離開，會把倒車與改道額度還回去）
+            if exitKind then s.episodeRouteGen, s.episodeStartS = s.routeGen, 0 end
             s.cornerLatch = false
             s.blockHitX, s.blockHitY = nil, nil
             s.planSig = -1 -- route 首輪 clear 也必 replan，讓 remapped ban 進 planner
