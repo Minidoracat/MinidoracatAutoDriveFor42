@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1225s"
+Drive.REV = "1225t"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -10636,6 +10636,7 @@ end
 -- Telemetry off returns before every new physics getter; no per-frame table is created.
 local function sampleRecovery(s, vehicle, playerNum, now, x, y, speed, fx, fy, heading)
     if not s.diag then return end
+    s.zeroKmh = nil -- 這一幀沒有施轉向，不留上一個跟線幀的值
     local okW, want = pcall(MDADDiagnostics.shouldSample,
         playerNum, now, s.mode, 0, true)
     if not okW then
@@ -21355,7 +21356,7 @@ local function stepFollow(s, vehicle, playerNum, now)
                             end
                         end
                         s.prevCrossLat, s.prevCrossLatMs, s.crossDLat = latDev, now, dLat
-                        steer = (steer or 0) - Drive.crossTrackCorrection(s, latDev, speedKmh, dLat)
+                        steer = (steer or 0) - Drive.crossTrackCorrection(s, latDev, s.zeroKmh or speedKmh, dLat)
                     else
                         s.prevCrossLat, s.fstate.xtOut = nil, nil
                     end

@@ -6023,6 +6023,33 @@ function drive.scenarioZeroedSpeedo()
     checkEq(sOff.prevCrossLat, nil, "(zero-lat) 真的停著：橫向修正不跑")
     local _, sTwo = frame(0, 0.6, 2, 2)
     checkEq(sTwo.prevCrossLat, nil, "(zero-lat) 車速表正常讀 2 km/h（起步）：照舊 3 km/h 才修橫偏")
+    -- 真的套進轉向、而且往路線那邊推：和拿掉修正的那一幀比
+    local realXt, got = MDAD.Drive.crossTrackCorrection, nil
+    MDAD.Drive.crossTrackCorrection = function(a, b, speedKmh, d) got = speedKmh; return realXt(a, b, speedKmh, d) end
+    local function applied(off) local _, q = frame(0, off, 0, 2); return q.towSt end
+    local right, left = applied(0.6), applied(-0.6)
+    checkNear(got, 2, 1e-9, "(zero-lat) 橫向修正的增益也用實際速度")
+    MDAD.Drive.crossTrackCorrection = function() return 0 end
+    local right0, left0 = applied(0.6), applied(-0.6)
+    MDAD.Drive.crossTrackCorrection = realXt
+    checkTrue(right < right0 and left > left0, "(zero-lat) 橫向修正往路線那邊推（右偏 " .. tostring(right0) .. "→" .. tostring(right)
+        .. "、左偏 " .. tostring(left0) .. "→" .. tostring(left) .. "）")
+    -- 下一幀沒有施轉向（倒車後停穩）：遙測不留上一幀的值
+    local oldSample, oldShould, phys = MDADDiagnostics.sample, MDADDiagnostics.shouldSample, nil
+    local _, sR = frame(0.52, 0, 0, 2)
+    checkNear(sR.zeroKmh, 2, 1e-9, "(zero-tele) 前置：上一幀有值")
+    MDADDiagnostics.shouldSample = function() return true end
+    MDADDiagnostics.sample = function(...)
+        for i = 1, select("#", ...) do
+            local a = select(i, ...)
+            if type(a) == "table" and a.dodgeEntryPassed ~= nil then phys = a end
+        end
+        return true
+    end
+    sR.diag, sR.mode, sR.settleUntil = true, "settle", nowMs + 5000
+    driveTick(dp, dveh)
+    MDADDiagnostics.sample, MDADDiagnostics.shouldSample = oldSample, oldShould
+    checkTrue(phys ~= nil and phys.zeroKmh == nil, "(zero-tele) 停穩中的樣本不帶上一幀的 zkm")
     MDAD.Drive.stop(0, nil)
 end
 drive.scenarioZeroedSpeedo()
