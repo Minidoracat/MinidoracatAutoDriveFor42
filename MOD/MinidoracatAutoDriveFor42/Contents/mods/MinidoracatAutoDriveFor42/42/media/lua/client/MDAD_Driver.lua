@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1225a"
+Drive.REV = "1225b"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -17051,6 +17051,24 @@ function Drive.cutNone(s, playerNum, g, r, side, nxt)
     end
 end
 
+-- 這次停等還倒得了車（同 blocked-retry 的閘）
+function Drive.cutCanReverse(s)
+    return s.episodeAttempts < UNSTICK_MAX and not s.blockRetryDone and not s.blockFixed and not s.banFromRecovery
+end
+
+-- 外圈在等倒車（cornerCutTried.wait＝room），而倒車不會來了：後方也堵、額度用完，或這一幀就要自動改道（detour）。叫下一輪掃描
+-- 重判（planSig −1），Drive.cornerCutPlan 直接試外圈；每一組只叫一次。回 true＝改道先等這一輪，最多 TUNE.WIDE_JUDGE_GRACE_MS。
+function Drive.cutOutDue(s, now, detour)
+    local tr = s.cornerCutTried
+    if not tr or tr.wait ~= "room" or tr.att ~= s.episodeAttempts then return false end
+    if not tr.due then
+        if not detour and Drive.cutCanReverse(s) then return false end
+        tr.due = now
+        s.planSig = -1
+    end
+    return now - tr.due < TUNE.WIDE_JUDGE_GRACE_MS
+end
+
 -- 停點掛點（replan 的判堵出口與 corner-latched 早退各呼叫一次）：只在停點寬帶判堵（blockedAtStop、寬帶完整快照、幾乎停住）、
 -- Drive.cutFreeWhy 成立時跑；每個 (K, 寬帶級, episodeAttempts) 最多試一次（s.cornerCutTried），一次只持有一個改線（車過 B 才放）。
 -- 找到＝寫 s.cornerCut、pendingRouteWhy="cut"（下一幀既有 cutover 換線）；找不到＝記 cut none、判堵階梯照舊。
@@ -17058,10 +17076,11 @@ end
 -- ／moving／stop／held／zone／arm／tried。附近沒有轉角＝不記（直路判堵不洗事件）。
 -- 寬帶武裝時機、BLOCKED_CORNER 分類與閂鎖都不動。
 -- 先內圈；內圈無解才在同一次停車接著試外圈（1225a；作者 2026-12-25 卡 #638 選「內圈不行就試外圈」，取代 10-13 的「急彎外側不繞」，
--- 只限這條路、限速 TUNE.CORNER_CUT_OUT_KMH）。兩種情況內圈還沒定論，外圈先不試（cut none 的 next 記原因）：
---   room＝有內圈候選只差進場長、而且還倒得了車（下一次嘗試內圈可能就有解：rc-prod-1114 是退回停點才承諾）；
---   wide＝寬帶還會升一級重掃（Drive.wideRaises），等最寬那一級。
--- 出口：倒車額度用完或倒不了就不再等 room；外圈也全滅＝自己的 cut none（side=out），判堵階梯照舊。
+-- 只限這條路、限速 TUNE.CORNER_CUT_OUT_KMH）。兩種情況內圈還沒定論，外圈先不試（cut none 的 next、cornerCutTried.wait 記原因）：
+--   wide＝寬帶還會升一級重掃（Drive.wideRaises），等最寬那一級；
+--   room＝這次嘗試有內圈候選只差進場長、而且還倒得了車（下一次嘗試內圈可能就有解：rc-prod-1114 是退回停點才承諾）。
+-- 出口：room 等到的倒車＝新的嘗試、從內圈重來；倒不了或要改道了，由 Drive.cutOutDue 叫一次重判、直接試外圈（內圈不重跑）。
+-- 外圈也全滅＝自己的 cut none（side=out），判堵階梯照舊。
 -- ponytail: 內外兩臂不混搭（一臂內、一臂外）、拖車排除（有自己的 T.shape）。
 function Drive.cornerCutPlan(s, vehicle, playerNum)
     local sen, vp, route = s.sensor, s.vehicleProfile, s.profileRoute
@@ -17092,31 +17111,41 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     skip = skip or zwhy
     local lvl, att = sen.wideDoneLevel or 1, s.episodeAttempts
     local tr = s.cornerCutTried
-    if not skip and tr and tr.att == att and (tr.all or tr.lvl == lvl) and math.abs(tr.x - kx) < 1 and math.abs(tr.y - ky) < 1 then
-        skip = "tried"
-    end
+    if tr and not (tr.att == att and math.abs(tr.x - kx) < 1 and math.abs(tr.y - ky) < 1) then tr = nil end
+    -- 這一組的內圈驗過、外圈還在等（tr.wait）：不重跑內圈，只問外圈輪到了沒
+    local again = tr ~= nil and tr.wait ~= nil and tr.lvl == lvl
+    if not skip and tr and (tr.all or tr.lvl == lvl) and not again then skip = "tried" end
     if skip then
         Drive.cutSkip(s, playerNum, "plan", skip, kx, ky, kd, arm)
         return
     end
-    s.cornerCutTried = { x = kx, y = ky, lvl = lvl, att = att }
+    if not again then
+        tr = { x = kx, y = ky, lvl = lvl, att = att, room = tr and tr.room }
+        s.cornerCutTried = tr
+    end
     -- 結構預檢（1114n）：拼不上的轉角（入臂車到 K、出臂 K 到 3·臂長＝uM 下限，Drive.cutArmsAt）不試候選＝cut none why=route、rw＝理由，
     -- 不記進場差額（cornerCutTry 先判 room：車停在 K 旁時拼不上的轉角每條都回 room、記成倒車多退）
     local rw = Drive.cutArmsAt(pts, iK, vx, vy, 3 * arm)
     if rw then
         diagEvent(s, playerNum, "cut", { phase = "none", why = "route", rw = rw, kx = kx, ky = ky, lvl = lvl, attempt = att,
             wms = Drive.replanElapsed(s) })
+        tr.wait = nil
         return
     end
     local sw = route.segWidth
     local g = { kx = kx, ky = ky, vx = vx, vy = vy, R0 = R0, lvl = lvl, att = att,
         inW = finite(sw and sw[iK - 1]) and sw[iK - 1] or 0, outW = finite(sw and sw[iK]) and sw[iK] or 0 }
-    local side, r = nil, Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_MAX, nil)
-    if not r.cut then
-        local nxt = r.roomed and att < UNSTICK_MAX and not s.blockRetryDone and "room"
-            or Drive.wideRaises(s, lvl) and "wide" or "out"
-        Drive.cutNone(s, playerNum, g, r, nil, nxt)
-        if nxt ~= "out" then return end
+    local side, r = nil, not again and Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_MAX, nil) or nil
+    if not (r and r.cut) then
+        if r then tr.room = tr.room or r.roomed end
+        -- 解除武裝＝這一幀換了堵點（Drive.blockedAtStop），會重新武裝重掃
+        tr.wait = (Drive.wideRaises(s, lvl) or not s.wideArmed) and "wide"
+            or tr.room and not tr.due and Drive.cutCanReverse(s) and "room" or nil
+        if r then Drive.cutNone(s, playerNum, g, r, nil, tr.wait or "out") end
+        if tr.wait then
+            if again then Drive.cutSkip(s, playerNum, "plan", "tried", kx, ky, kd, arm) end
+            return
+        end
         side, r = "out", Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_OUT_MAX, "out")
         if not r.cut then
             Drive.cutNone(s, playerNum, g, r, side, nil)
@@ -17131,7 +17160,10 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     cut.cap = math.max(MDADDynamics.crawlFloorKmh(cut.m, TUNE.DODGE_COMMIT_MIN_KMH, TUNE.DODGE_CRAWL_MID_KMH,
         TUNE.DODGE_CRAWL_MID_MARGIN_M), MDADDynamics.clearanceCapKmh(cut.m, TUNE.DODGE_CLEARANCE_RESERVE, 0.3, aLat,
         math.sin(g.adh * 0.5)))
-    if side then cut.cap = math.min(cut.cap, TUNE.CORNER_CUT_OUT_KMH) end
+    if side then -- 外圈整段限速：車尾過了併回原路線那一點（uM）才算過完
+        cut.cap = math.min(cut.cap, TUNE.CORNER_CUT_OUT_KMH)
+        cut.passU = math.max(cut.passU, cut.uM + vp.halfL)
+    end
     s.cornerCut = cut
     s.pendingRouteWhy, s.nextRouteMs = "cut", 0
     local fresh, rcv = Drive.cutLadderReset(s, kx, ky)
@@ -20549,7 +20581,9 @@ local function stepFollow(s, vehicle, playerNum, now)
             and type(MDAD.HUD) == "table" and type(MDAD.HUD.autoDetour) == "function"
             and MDAD.HUD.autoDetour() == true
             and not Drive.runwayRetryFirst(s)
-        if autoDetourNow then
+        if Drive.cutOutDue(s, now, autoDetourNow) then
+            -- 轉角外圈還沒試過：先等這一輪掃描試完，沒有才改道
+        elseif autoDetourNow then
             s.detourTried = true
             Drive.requestDetour(playerNum, false, "auto")
         elseif s.blocked and not s.banFromRecovery and s.recoverWhy == nil
