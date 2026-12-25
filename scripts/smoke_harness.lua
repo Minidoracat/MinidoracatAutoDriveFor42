@@ -40771,7 +40771,7 @@ function drive.scenarioCutOuter()
     end
     local KX, KY = 7878.5, 5252.5
     local OUT, INB = { KX, 5190, KX, KY, 7745, KY }, { 7745, KY, KX, KY, KX, 5190 }
-    local function setup(name, src, x, y, hd, ax, ay, lvl, steep)
+    local function start(src, x, y, hd)
         Dr.stop(0, nil)
         drive.nav.route = { pts = { src[1], src[2], src[3], src[4], src[5], src[6] }, segSurface = { "paved", "paved" },
             segWidth = { 9.3, 9.3 } }
@@ -40791,7 +40791,11 @@ function drive.scenarioCutOuter()
             driveTick(dp, dveh)
         end
         st.diag = true
-        local sen, p, band = st.sensor, st.profile, lvl == 2 and 19 or 14 -- 寬帶兩級的走廊半寬（MDADSensor）
+        return st
+    end
+    -- 裝一輪掃完的快照：橫向（一般帶 7 m＝lvl 0、寬帶兩級 14／19 m）與縱向（車前 2–100 m）照 MDADSensor 的窗
+    local function fill(st, name, lvl)
+        local sen, p, band = st.sensor, st.profile, lvl == 2 and 19 or lvl == 0 and 7 or 14
         for _, k in ipairs({ "hardX", "hardY", "hardR", "hardB", "hardS", "hardL", "hardLc", "hardW" }) do sen[k] = sen[k] or {} end
         local function projectSL(px, py)
             local best, bs, bl = nil, nil, nil
@@ -40810,17 +40814,22 @@ function drive.scenarioCutOuter()
         local n = 0
         for _, q in ipairs(cloud(name)) do
             local s0, l0 = projectSL(q[1], q[2])
-            if math.abs(l0) <= band + 1 then
+            if math.abs(l0) <= band + 1 and s0 >= st.lastSNow + 2 and s0 <= st.lastSNow + 100 then
                 n = n + 1
                 sen.hardX[n], sen.hardY[n], sen.hardR[n], sen.hardB[n] = q[1], q[2], q[3], 0
                 sen.hardS[n], sen.hardL[n], sen.hardLc[n], sen.hardW[n] = s0, l0, l0, q[3]
             end
         end
         sen.hardN = n
-        sen.ready, sen.wideDone, sen.wideDoneLevel, sen.hardOverflow = true, true, lvl, false
-        sen.corridorHalf, sen.completedBandBias = band, 0
-        sen.scanS, sen.scanEndS, sen.unloaded = st.lastSNow - 5, st.lastSNow + 100, false
-        st.blocked, st.wideArmed, st.wideArmedS = true, true, st.lastSNow
+        sen.ready, sen.wideDone, sen.wideDoneLevel, sen.hardOverflow = true, lvl > 0, lvl > 0 and lvl or nil, false
+        sen.corridorHalf, sen.corridorInner, sen.completedBandBias = band, lvl == 2 and 14 or nil, 0
+        sen.scanS, sen.scanEndS, sen.unloaded = st.lastSNow + 2, st.lastSNow + 100, false
+        return projectSL
+    end
+    local function setup(name, src, x, y, hd, ax, ay, lvl, steep)
+        local st = start(src, x, y, hd)
+        local projectSL = fill(st, name, lvl)
+        st.blocked, st.wideArmed, st.wideArmedS = true, lvl > 0, lvl > 0 and st.lastSNow or nil
         st.blockHitX, st.blockHitY, st.blockS, st.blockSteepM = ax, ay, projectSL(ax, ay), steep or -1
         st.pendingRouteWhy, st.pendingDetour, st.reapproach = nil, false, nil
         dveh._speed = 0
@@ -40863,8 +40872,12 @@ function drive.scenarioCutOuter()
         local uM, halfL = cut and cut.uM or 0, st.vehicleProfile.halfL
         local near = cut and Dr.cutCap(st, 40, KX - (uM - 1), KY)
         local past = cut and Dr.cutCap(st, 40, KX - (uM + halfL + 0.1), KY)
-        checkTrue(cut ~= nil and cut.cap == 7 and near == 7 and past == 40, string.format(
-            "(out-cap) 外圈限速 %s，到併回點（uM %.1f）前 %s、車尾過後 %s", tostring(cut and cut.cap), uM, tostring(near), tostring(past)))
+        -- 併回點後 1 m 路線就轉走（沿出臂投影停在 uM＋1）：剛轉 5 m 照樣限速，離開出臂 30 m 要放。違規證明：不看橫向＝紅
+        local bend = cut and Dr.cutCap(st, 40, KX - (uM + 1), KY + 5)
+        local away = cut and Dr.cutCap(st, 40, KX - (uM + 1), KY + 30)
+        checkTrue(cut ~= nil and cut.cap == 7 and near == 7 and past == 40 and bend == 7 and away == 40, string.format(
+            "(out-cap) 外圈限速 %s，到併回點（uM %.1f）前 %s、車尾過後 %s；併回後馬上再轉彎：剛轉 %s、離開後 %s",
+            tostring(cut and cut.cap), uM, tostring(near), tostring(past), tostring(bend), tostring(away)))
     end
     -- (out-wide) 不缺跑道、第一級＝wideJudge 會升第二級重掃：這一級只試內圈（next=wide），第二級才試外圈。違規證明：不等＝紅
     do
@@ -40904,7 +40917,7 @@ function drive.scenarioCutOuter()
             r.roomed = false
             return r
         end
-        st.sensor.wideDoneLevel = 2
+        fill(st, "k3", 2)
         Dr.cornerCutPlan(st, dveh, 0)
         Dr.cutSide = og
         local w2 = cutEv("none")[2]
@@ -40937,7 +40950,7 @@ function drive.scenarioCutOuter()
         end
         Dr.rearLadder = function() return "hard", 7866, 5255, "static", "smoke" end
         Dr.requestDetour = function() detours = detours + 1 end
-        local function run(att, lvl, steep, auto, shut)
+        local function run(att, lvl, steep, auto, shut, moved)
             MDAD.HUD.autoDetour = function() return auto end
             if auto then Dr.runwayRetryFirst = function() return false end end -- 跑道差額不壓住改道
             Dr.cutSide = shut and function(...)
@@ -40946,13 +40959,18 @@ function drive.scenarioCutOuter()
                 return r
             end or oldSide
             detours, tick = 0, 0
-            local st = setup("k3", INB, 7867, 5255.1, E, 7877.1, 5252.9, lvl, steep)
+            local cx = moved and 7869 or 7867
+            local st = setup("k3", INB, cx, 5255.1, E, 7877.1, 5252.9, lvl, steep)
             st.episodeAttempts, st.wideLevel, st.wideLevelAt = att, lvl, att
             st.sensor.sig, st.planSig, st.waitAccumMs = 77, -1, att > 0 and 5000 or 0
+            if moved then -- 武裝時是 8 m 外另一個堵點，這一輪 replan 才換到轉角
+                st.blockHitY = st.blockHitY + 8
+                st.wideArmedX, st.wideArmedY, st.blockRetryDone = st.blockHitX, st.blockHitY, true
+            end
             for _ = 1, 400 do
                 nowMs = nowMs + 20
                 driveTick(dp, dveh)
-                dveh._x, dveh._y, dveh._speed = 7867, 5255.1, 0
+                dveh._x, dveh._y, dveh._speed = cx, 5255.1, 0
                 if cutEv("commit", "any")[1] or detours > 0 or st.mode == "unstick" or not Dr.debugSession(0) then break end
             end
             local rear = 0
@@ -40964,13 +40982,24 @@ function drive.scenarioCutOuter()
         local function show(r)
             return string.format("next=%s 內%d 外%d 承諾%d 後方擋%d 改道%d mode=%s", tostring(r.next), r.ins, r.outs, r.commit, r.rear, r.detours, tostring(r.mode))
         end
-        local a, b, c = run(0, 1, 1, false), run(1, 2, -1, true), run(1, 2, -1, true, true)
+        local a, b, c, d = run(0, 1, 1, false), run(1, 2, -1, true), run(1, 2, -1, true, true), run(0, 1, 1, false, false, true)
         MDADSensor.step, Dr.rearLadder, MDAD.HUD.autoDetour, Dr.requestDetour = oldStep, oldRear, oldAuto, oldReq
         Dr.cutSide, Dr.runwayRetryFirst = oldSide, oldRun
         checkTrue(a.next == "room" and a.ins == 1 and a.outs == 1 and a.commit == 1 and a.rear == 1, "(out-due) 後方也堵＝接著試外圈（" .. show(a) .. "）")
         checkTrue(b.next == "room" and b.ins == 1 and b.outs == 1 and b.commit == 1 and b.detours == 0, "(out-due) 要改道前先試外圈（" .. show(b) .. "）")
         checkTrue(c.next == "room" and c.ins == 1 and c.outs == 1 and c.noneOut == 1 and c.commit == 0 and c.detours == 1,
             "(out-due) 外圈也沒有＝照舊改道（" .. show(c) .. "）")
+        -- 換堵點那一輪解除武裝（next=wide）、簽章之後不變、又倒不了車：重新武裝後要自己重判。違規證明：cutOutDue 只認 room＝紅
+        checkTrue(d.next == "wide" and d.ins == 1 and d.outs == 1 and d.commit == 1, "(out-due) 換了堵點＝重新武裝後補試外圈（" .. show(d) .. "）")
+        -- 記下等待的堵點走了、判堵換到 30 m 外：不壓那裡的改道。違規證明：不比堵點＝紅
+        local st = setup("k3", INB, 7867, 5255.1, E, 7877.1, 5252.9, 1, 1)
+        Dr.cornerCutPlan(st, dveh, 0)
+        local w = st.cornerCutTried and st.cornerCutTried.wait
+        st.blockHitX = 7847.1
+        local far = Dr.cutOutDue(st, nowMs, true)
+        st.blockHitX = 7877.1
+        checkTrue(w == "room" and far == false and Dr.cutOutDue(st, nowMs, true) == true, "(out-due) 等外圈只認原堵點（wait=" .. tostring(w)
+            .. "、換堵點 " .. tostring(far) .. "）")
     end
     -- (out-k2) k2 外圈也沒路（廢車壓到橋南側）：判堵錨在轉角區外＝不跑；硬把錨放進轉角：內圈有解就用內圈、外圈自己問也無解
     do
@@ -41002,10 +41031,9 @@ function drive.scenarioCutOuter()
             "(out-tow) 拖車不改線（skip=" .. tostring(sk and sk.why) .. "）")
     end
     -- (out-stop) 停止線只看內圈（1225c）：k1 進城一般帶內圈格網無解、外圈有解＝停止線照舊，不為外圈提早停；停在原停止線、甚至多滑
-    --   4 m，外圈照樣當場有解（T 在 K 外側，進場比內圈長）。違規證明：停止線看外圈＝紅
+    --   4 m 又倒不了車，外圈照樣當場有解（T 在 K 外側，進場比內圈長）。違規證明：停止線看外圈＝紅
     do
-        local st = setup("k1", INB, 7835, 5255.3, E, 7877.1, 5252.9, 1, -1)
-        st.sensor.corridorHalf, st.sensor.wideDone, st.wideArmed, st.wideArmedS = 7, false, false, nil
+        local st = setup("k1", INB, 7835, 5255.3, E, 7877.1, 5252.9, 0, -1)
         local iK, dh = Dr.cornerZoneOf(INB, 7877.1, 5252.9, 7835, 5255.3, st.vehicleProfile.rMin * T.KIN_PROOF_RMIN_K, st.bodyReach, 7)
         local outN = Dr.cutGrid(st, INB, iK, dh, 1, true)
         local d0 = Dr.blockStopDist(st)
@@ -41015,7 +41043,9 @@ function drive.scenarioCutOuter()
             "(out-stop) 外圈有解（%d）、內圈沒有：停止線照舊 %.1f→%.1f m（%s）", outN, d0, d1, tostring(sk and sk.why)))
         local x0, got = 7877.1 - math.sqrt(math.max(0, d1 * d1 - 2.4 * 2.4)), {}
         for _, back in ipairs({ 0, 4 }) do
-            Dr.cornerCutPlan(setup("k1", INB, x0 + back, 5255.3, E, 7877.1, 5252.9, 2, 1), dveh, 0)
+            local s2 = setup("k1", INB, x0 + back, 5255.3, E, 7877.1, 5252.9, 2, 1)
+            s2.blockRetryDone = true -- 倒不了車；倒得了而內圈只差進場長＝先倒車（out-room）
+            Dr.cornerCutPlan(s2, dveh, 0)
             local cm = cutEv("commit", "out")[1]
             got[#got + 1] = cm and cm.m or -1
         end

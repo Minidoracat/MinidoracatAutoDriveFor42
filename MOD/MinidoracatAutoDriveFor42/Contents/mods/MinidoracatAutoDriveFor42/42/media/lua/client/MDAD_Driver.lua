@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1225c"
+Drive.REV = "1225d"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -16180,8 +16180,12 @@ function Drive.cutPassU(c, uB, sen, mi, halfL, mi2)
 end
 
 -- 車已經過完改線（1114i）：車心沿出臂座標超過 c.passU（Drive.cutPassU）。丟改線（cut drop passed）與放速度帽共用。
+-- 外圈（1225a）另有 c.outU＝車尾過併回原路線那一點；併回後路線馬上又轉彎＝沿出臂量永遠到不了，橫向離開出臂也算過完。
 function Drive.cutPassed(c, vx, vy)
-    return (vx - c.kx) * c.ox + (vy - c.ky) * c.oy > c.passU
+    local dx, dy = vx - c.kx, vy - c.ky
+    local u = dx * c.ox + dy * c.oy
+    if u <= c.passU then return false end
+    return not c.outU or u > c.outU or math.abs(dy * c.ox - dx * c.oy) > math.abs(c.lout) + MDADSensor.CORRIDOR_HALF
 end
 
 -- 改線段速度帽（1114g）：持有改線、車還沒過完（Drive.cutPassed）＝目標不超過承諾時算的 c.cap（Drive.cornerCutPlan；掃掠淨距換的
@@ -17054,17 +17058,23 @@ function Drive.cutCanReverse(s)
     return s.episodeAttempts < UNSTICK_MAX and not s.blockRetryDone and not s.blockFixed and not s.banFromRecovery
 end
 
--- 外圈在等倒車（cornerCutTried.wait＝room），而倒車不會來了：後方也堵、額度用完，或這一幀就要自動改道（detour）。叫下一輪掃描
--- 重判（planSig −1），Drive.cornerCutPlan 直接試外圈；每一組只叫一次。回 true＝改道先等這一輪，最多 TUNE.WIDE_JUDGE_GRACE_MS。
+-- 外圈還在等（cornerCutTried.wait：room＝倒車、wide＝寬帶重掃），而倒車不會來了：後方也堵、額度用完，或這一幀就要自動改道
+-- （detour）。叫掃描重判（planSig −1），Drive.cornerCutPlan 直接試外圈（試完 wait 清掉就不再叫）。回 true＝改道先等，最多
+-- TUNE.WIDE_JUDGE_GRACE_MS。wide 也要叫：換堵點那一輪解除武裝、wideJudge 直接算判完，重新武裝後簽章沒變就不會自己重判。
+-- 只認記下 wait 時的堵點（TUNE.WIDE_ARM_SAME_M 內）：原堵點走了、判堵換到別處，不壓那裡的改道。
 function Drive.cutOutDue(s, now, detour)
-    local tr = s.cornerCutTried
-    if not tr or tr.wait ~= "room" or tr.att ~= s.episodeAttempts then return false end
+    local tr, hx, hy = s.cornerCutTried, s.blockHitX, s.blockHitY
+    if not tr or not tr.wait or tr.att ~= s.episodeAttempts or not s.blocked or not finite(hx) or not finite(hy)
+            or (hx - tr.hx) * (hx - tr.hx) + (hy - tr.hy) * (hy - tr.hy) > TUNE.WIDE_ARM_SAME_M * TUNE.WIDE_ARM_SAME_M then
+        return false
+    end
     if not tr.due then
         if not detour and Drive.cutCanReverse(s) then return false end
         tr.due = now
-        s.planSig = -1
     end
-    return now - tr.due < TUNE.WIDE_JUDGE_GRACE_MS
+    if now - tr.due >= TUNE.WIDE_JUDGE_GRACE_MS then return false end
+    s.planSig = -1
+    return true
 end
 
 -- 停點掛點（replan 的判堵出口與 corner-latched 早退各呼叫一次）：只在停點寬帶判堵（blockedAtStop、寬帶完整快照、幾乎停住）、
@@ -17077,7 +17087,7 @@ end
 -- 只限這條路、限速 TUNE.CORNER_CUT_OUT_KMH）。兩種情況內圈還沒定論，外圈先不試（cut none 的 next、cornerCutTried.wait 記原因）：
 --   wide＝寬帶還會升一級重掃（Drive.wideRaises），等最寬那一級；
 --   room＝這次嘗試有內圈候選只差進場長、而且還倒得了車（下一次嘗試內圈可能就有解：rc-prod-1114 是退回停點才承諾）。
--- 出口：room 等到的倒車＝新的嘗試、從內圈重來；倒不了或要改道了，由 Drive.cutOutDue 叫一次重判、直接試外圈（內圈不重跑）。
+-- 出口：升級＝新的一級、倒車＝新的嘗試，都從內圈重來；倒不了或要改道了，由 Drive.cutOutDue 叫一次重判、直接試外圈（內圈不重跑）。
 -- 外圈也全滅＝自己的 cut none（side=out），判堵階梯照舊。
 -- ponytail: 內外兩臂不混搭（一臂內、一臂外）、拖車排除（有自己的 T.shape）。
 function Drive.cornerCutPlan(s, vehicle, playerNum)
@@ -17121,6 +17131,7 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
         tr = { x = kx, y = ky, lvl = lvl, att = att, room = tr and tr.room }
         s.cornerCutTried = tr
     end
+    tr.hx, tr.hy = hx, hy
     -- 結構預檢（1114n）：拼不上的轉角（入臂車到 K、出臂 K 到 3·臂長＝uM 下限，Drive.cutArmsAt）不試候選＝cut none why=route、rw＝理由，
     -- 不記進場差額（cornerCutTry 先判 room：車停在 K 旁時拼不上的轉角每條都回 room、記成倒車多退）
     local rw = Drive.cutArmsAt(pts, iK, vx, vy, 3 * arm)
@@ -17160,7 +17171,7 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
         math.sin(g.adh * 0.5)))
     if side then -- 外圈整段限速：車尾過了併回原路線那一點（uM）才算過完
         cut.cap = math.min(cut.cap, TUNE.CORNER_CUT_OUT_KMH)
-        cut.passU = math.max(cut.passU, cut.uM + vp.halfL)
+        cut.outU = cut.uM + vp.halfL
     end
     s.cornerCut = cut
     s.pendingRouteWhy, s.nextRouteMs = "cut", 0
