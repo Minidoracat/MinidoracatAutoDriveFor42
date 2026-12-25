@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1225q"
+Drive.REV = "1225r"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -203,6 +203,9 @@ TUNE.STEER_FULL_KMH = 4
 -- 橫滑就把自己的縮放解鎖成全額（正式服 0.18.2 起步大弧調頭 8 段：0.2 秒內 1→13 km/h、橫向 >14 m/s²，接調頭煞停）。
 -- |v| 低於 full＋此值才讀線速度（前進速度可能還在縮放區）；起步側滑的橫向分量實測 ≤11.5 km/h。
 TUNE.STEER_SLIP_MARGIN_KMH = 12
+-- 車速表讀 0、車其實在往前開（1225r，卡 #567；Drive.zeroedKmh）：實際前進速度到這個值，轉向就照實際速度算。實機 46 輪裡這種
+-- 樣本 478 筆，前進 0.9–5.4 km/h、三分之二在 3 以下，所以不沿用 cross-track 平常的 3 km/h 門檻。
+TUNE.SPEEDO_ZERO_MIN_KMH = 1
 -- 拖車曲率上限（Drive.towTurnR，1017e）收到 steer 時記 tow phase=kcap；帽是逐幀 ESC 式回授、會一開一關，停帽超過此值再觸發才算新的一筆
 TUNE.TOW_KCAP_GAP_MS = 1000
 -- 高速力臂延伸（1005）：非耦力側推的施力點沿車頭方向放到 arm×K、力除以 K——偏航力矩不變，質心側推只剩 1/K。
@@ -9293,6 +9296,17 @@ function Drive.forwardKmh(vehicle, fx, fy)
     return (vLong < 0 and -vLong or vLong) * 3.6, vx, vz
 end
 
+-- 車速表被引擎歸零時的實際前進速度（km/h；1225r，卡 #567）：單人時車身壓到交通錐這類小物件（HIT_BY_CAR、車速不到它的
+-- MINIMUM_CAR_SPEED_DMG），IsoObject.Collision 每幀 setSpeedKmHour(0)（IsoObject.java:1785-1791）——只改
+-- getCurrentSpeedKmHour 讀的值，剛體照常前進。轉向照 0 算＝側推縮成零、cross-track 不跑，窄門裡歪了修不回來。
+-- 不是這種情形（車速表不是 0、實際沒在往前、讀不到線速度）回 nil。多人客戶端的駕駛端不跑那段，平常就是 nil。
+function Drive.zeroedKmh(vehicle, fx, fy, speedKmh)
+    if speedKmh ~= 0 then return nil end
+    local _, wx, wy = Drive.forwardKmh(vehicle, fx, fy)
+    local v = wx and (wx * fx + wy * fy) * 3.6 or 0
+    return v >= TUNE.SPEEDO_ZERO_MIN_KMH and v or nil
+end
+
 -- 1017 遙測 blr（正式服 S2：439 段片段煞車學習 0 觀測）：一個 forceBrake 窗結束時沒學到任何觀測，記第一個拒收的理由——
 -- unloaded（感知未就緒或有未載入）、heading（航向誤差 >5°）、ld（|ld| >0.75）、speed（<8 km/h）、state（非 TRACK、判堵、
 -- 接觸、路面不符、抑制期或幀間隔）、short（每幀都合格但窗不到 BRAKE_SAMPLE_MS）。閂在 s.brakeRej 給下一筆樣本，collectPhys 寫出後清。
@@ -9767,6 +9781,7 @@ local function collectPhys(s, vehicle, fx, fy, expL, latDev)
     -- 0928a：前方區域未載入等待／車身 yaw 率與限制比例／起步近物限速與前半車身淨距
     if s.areaWaitActive then phys.areaWait = true end
     phys.yawRate = s.yawRate
+    phys.zeroKmh = s.zeroKmh -- 1225r：車速表被歸零、轉向改用的實際前進速度
     if finite(s.escScale) and s.escScale < 1 then phys.escScale = s.escScale end
     if s.startGuard then phys.startGuard = true end
     phys.frontClearance = s.frontClearance
@@ -19482,6 +19497,7 @@ local function stepFollow(s, vehicle, playerNum, now)
     if mult > MULT_MAX then mult = MULT_MAX end
     -- 每幀先歸零，applySteering 真的走耦力時才寫 true（純觀測；一個 boolean 寫入）
     s.lastCoupled = false
+    s.zeroKmh = nil -- 本幀轉向改用的實際前進速度（Drive.zeroedKmh；nil＝照車速表）
     s.lastCapReason = nil
     s.profileBind = nil -- 1013a 遙測 pw：本幀目標可能是 Follower 剖面時才寫（見 proofGateCap 前；collectPhys 再看 capReason）
     s.lastHeadingCap = nil
@@ -21227,7 +21243,8 @@ local function stepFollow(s, vehicle, playerNum, now)
                         end
                     end
                     s.crossDLat = nil -- 本幀橫向收斂速度（Drive.accelAssistForce 的預測偏差閘）；不算就不留舊值
-                    if not coupled and targetSpeed > 0 and speedKmh >= 3
+                    if not coupled then s.zeroKmh = Drive.zeroedKmh(vehicle, fx, fy, speedKmh) end
+                    if not coupled and targetSpeed > 0 and (speedKmh >= 3 or s.zeroKmh)
                             and finite(latDev) then
                         -- 橫向速度阻尼（前臂化補課）：latDev 差分近似橫向
                         -- 收斂速度，零額外 getter；dt 用本幀 mult 換算。
@@ -21322,7 +21339,7 @@ local function stepFollow(s, vehicle, playerNum, now)
                     -- 並在起步段到斷力點時不推（Drive.rotateCouple，1013c）；B1 急折防側滑在 Drive.applyGovernedSteer 內單幀沿用。
                     steer, force, s.lastAssistForce = Drive.applyGovernedSteer(
                         s, vehicle, fwd, fx, fy, steer or 0, headingError, heading,
-                        speedKmh, now, mult, coupled, assistForce)
+                        s.zeroKmh or speedKmh, now, mult, coupled, assistForce)
                     s.towSt = steer -- 1017e：tow lost alive=true 帶當下 st（Drive.towLostNote）
                 end
             end

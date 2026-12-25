@@ -5975,6 +5975,58 @@ do
     MDAD.Drive.stop(0, nil)
 end
 
+-- 1225r（卡 #567 斯皮福堡窄檢查哨）：單人壓到交通錐，引擎每幀把車速表設成 0、車照常往前。改前側推照 0 縮成零、
+-- cross-track 的 3 km/h 門檻也擋掉，窄門裡歪了修不回來。改後兩處都認實際前進速度；真的停著、正在後退、讀不到線速度＝照舊。
+--   違規證明：applyGovernedSteer 照傳車速表＝(zero-steer) 紅；cross-track 門檻不認 zeroKmh＝(zero-lat) 紅；門檻沿用 3＝
+--   (zero-lat) 紅；zeroedKmh 不分前後＝(zero-back) 紅。
+function drive.scenarioZeroedSpeedo()
+    scenario("單人壓到交通錐：車速表歸零、車還在動時照樣修正方向與橫偏")
+    -- 回 本幀側推大小, session。speed＝車速表；fwdKmh＝實際前進速度（nil＝讀取失敗）；off＝橫偏 m
+    local function frame(heading, off, speed, fwdKmh)
+        MDAD.Drive.stop(0, nil)
+        dveh._x, dveh._y, dveh._speed = 20, off, 5
+        setHeading(dveh, heading)
+        drive.nav.route = newRoute(40, 0, 0, 4, 0)
+        if not checkTrue(MDAD.Drive.start(dp), "啟動") then return 0, {} end
+        for _ = 1, 2 do driveTick(dp, dveh) end
+        local s = MDAD.Drive.debugSession(0)
+        local realVel = dveh.getLinearVelocity
+        dveh._speed = speed
+        dveh.getLinearVelocity = function(self, out)
+            if fwdKmh == nil then error("velocity-read-fail") end
+            return out:set(self._fwdX * fwdKmh / 3.6, 0, self._fwdY * fwdKmh / 3.6)
+        end
+        nowMs = nowMs + 16
+        driveReset(dveh)
+        driveTick(dp, dveh)
+        dveh.getLinearVelocity = realVel
+        return dveh._imp.total > 0 and impulseMag(dveh) or 0, s
+    end
+    local full = frame(0.52, 0, 2, 2)
+    local cone, s = frame(0.52, 0, 0, 2)
+    checkTrue(full > 0, "(zero-steer) 對照：車速表 2、實際 2 km/h 有側推")
+    checkNear(cone, full, full * 0.01, "(zero-steer) 車速表 0、實際 2 km/h：側推同車速表正常時（"
+        .. tostring(cone) .. " / " .. tostring(full) .. "）")
+    checkNear(s.zeroKmh, 2, 1e-9, "(zero-steer) 記下改用的實際速度（telemetry zkm）")
+    local still = frame(0.52, 0, 0, 0)
+    checkEq(still, 0, "(zero-still) 真的停著：不橫推")
+    local slow, sSlow = frame(0.52, 0, 0, 0.9)
+    checkEq(slow, 0, "(zero-still) 只動 0.9 km/h（低於門檻 1）：照舊不推")
+    checkEq(sSlow.zeroKmh, nil, "(zero-still) 沒到門檻不記 zkm")
+    checkEq((frame(0.52, 0, 0, -2)), 0, "(zero-back) 車速表 0、其實在後退：不推")
+    checkEq((frame(0.52, 0, 0, nil)), 0, "(zero-fail) 讀不到線速度：照車速表，不推、不中斷")
+    checkTrue(MDAD.Drive.isActive(0), "(zero-fail) 仍在自駕")
+    -- 橫偏：車頭對正、只差橫向 0.6 m；修橫偏那段跑過才會留下 prevCrossLat
+    local _, sL = frame(0, 0.6, 0, 2)
+    checkTrue(sL.prevCrossLat ~= nil, "(zero-lat) 車速表 0、實際 2 km/h：橫向修正有跑")
+    local _, sOff = frame(0, 0.6, 0, 0)
+    checkEq(sOff.prevCrossLat, nil, "(zero-lat) 真的停著：橫向修正不跑")
+    local _, sTwo = frame(0, 0.6, 2, 2)
+    checkEq(sTwo.prevCrossLat, nil, "(zero-lat) 車速表正常讀 2 km/h（起步）：照舊 3 km/h 才修橫偏")
+    MDAD.Drive.stop(0, nil)
+end
+drive.scenarioZeroedSpeedo()
+
 -- =====================================================================
 -- 情境二十一：玩家讓位與恢復
 -- =====================================================================
