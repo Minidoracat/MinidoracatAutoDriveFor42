@@ -594,6 +594,32 @@ do
     checkNear(badWheelbase.wheelbase, 0.65 * 4.4, 1e-9,
         "OOB side cannot average back into valid range")
 
+    -- KK HEAVY ANCHOR（Workshop 3856725546）：車長 10 m、輪距 7.55 m；舊上限 7 會改用估計輪距（這台 6 m），車身長寬不受影響
+    for _, c in ipairs({ { 7.55, true }, { 8, true }, { 8.01, false } }) do
+        local wb, ok = c[1], c[2]
+        local p = P.build(makeVehicle({
+            fullName = "Base.LongBase", bodyW = 3.0, bodyL = 10.0, mass = 3084,
+            friction = 1.5, steeringClamp = 0.3, maxSpeed = 70, wheels = quad(1.2, wb, 0),
+        }))
+        checkEq(p.valid, ok, "wheelbase " .. wb .. " m valid")
+        checkEq(p.fallback, not ok, "wheelbase " .. wb .. " m fallback")
+        checkNear(p.wheelbase, ok and wb or 6, 1e-9, "wheelbase " .. wb .. " m value")
+        checkTrue(p.geometryValid, "wheelbase " .. wb .. " m never touches the footprint")
+        checkNear(p.halfL, 5, 1e-9, "wheelbase " .. wb .. " m keeps the real half length")
+    end
+    -- 左右各自比上限：只有一側超過 8 也不收，不能跟另一側平均回來
+    for _, c in ipairs({ { 8, 2.5, true }, { 8.01, 2.5, false }, { 2.5, 8.01, false } }) do
+        local p = P.build(makeVehicle({
+            fullName = "Base.UnevenBase", bodyW = 3.0, bodyL = 10.0, mass = 3084,
+            friction = 1.5, steeringClamp = 0.3, maxSpeed = 70,
+            wheels = {
+                FrontLeft = { 0.6, c[1] / 2 }, RearLeft = { 0.6, -c[1] / 2 },
+                FrontRight = { -0.6, c[2] / 2 }, RearRight = { -0.6, -c[2] / 2 },
+            },
+        }))
+        checkEq(p.valid, c[3], "wheelbase left " .. c[1] .. " right " .. c[2] .. " valid")
+    end
+
     local badTrack = P.build(makeVehicle({
         fullName = "Base.BadTrack", bodyW = 1.8, bodyL = 4.4, mass = 1200,
         friction = 1.5, steeringClamp = 0.3, maxSpeed = 70,
