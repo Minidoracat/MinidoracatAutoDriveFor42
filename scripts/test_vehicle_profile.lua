@@ -594,6 +594,19 @@ do
     checkNear(badWheelbase.wheelbase, 0.65 * 4.4, 1e-9,
         "OOB side cannot average back into valid range")
 
+    -- KK HEAVY ANCHOR（Workshop 3856725546）：車長 10 m、輪距 7.55 m；舊上限 7 會整份換成轎車尺寸
+    for _, c in ipairs({ { 7.55, true }, { 8, true }, { 8.01, false } }) do
+        local wb, ok = c[1], c[2]
+        local p = P.build(makeVehicle({
+            fullName = "Base.LongBase", bodyW = 3.0, bodyL = 10.0, mass = 3084,
+            friction = 1.5, steeringClamp = 0.3, maxSpeed = 70, wheels = quad(1.2, wb, 0),
+        }))
+        checkEq(p.valid, ok, "wheelbase " .. wb .. " m valid")
+        checkEq(p.fallback, not ok, "wheelbase " .. wb .. " m fallback")
+        checkNear(p.wheelbase, ok and wb or 6, 1e-9, "wheelbase " .. wb .. " m value")
+        checkTrue(p.geometryValid, "wheelbase " .. wb .. " m never touches the footprint")
+    end
+
     local badTrack = P.build(makeVehicle({
         fullName = "Base.BadTrack", bodyW = 1.8, bodyL = 4.4, mass = 1200,
         friction = 1.5, steeringClamp = 0.3, maxSpeed = 70,

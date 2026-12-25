@@ -3665,18 +3665,20 @@ checkTrue(squat:getPartById(NAV_ID).foreign, "不覆寫對方的 part 定義")
 checkNil(squat:getPartById(AUTO_ID), "衝突時連另一個槽也不加（整台不支援）")
 checkEq(#squat.copies, 0, "衝突時完全不呼叫 copyPartsFrom")
 
--- (4) byte part index 上限：VehiclePartItem 的同步把 index 當 byte 讀，超過 127
---     會被讀成負數 → 車上零件同步直接斷掉。128 剛好可以，129 不行。
+-- (4) byte part index 上限：VehiclePartItem 的同步拿 255 當結束標記，所以最大索引 254、
+--     總數 255 剛好可以，256 不行。130＝KK HEAVY ANCHOR（GitHub #13），舊上限 128 會跳過它。
 local function manyParts(n)
     local ids = { "Battery" }
     for i = 1, n - 1 do ids[#ids + 1] = "Filler" .. i end
     return recipeWorld.newScript("Base.Many" .. n, ids, { "Engine" })
 end
-local fits, overflows = manyParts(126), manyParts(127)
-setScripts({ fits, overflows })
+local anchor, fits, overflows = manyParts(130), manyParts(253), manyParts(254)
+setScripts({ anchor, fits, overflows })
 log = boot()
-checkTrue(hasSlots(fits), "126＋2＝128：剛好在上限內，照樣注入")
-checkFalse(hasSlots(overflows), "127＋2＝129：超過 byte index 上限，跳過")
+checkTrue(hasSlots(anchor), "130＋2＝132：超過舊上限 128 的車也注入")
+checkTrue(hasSlots(fits), "253＋2＝255：剛好在上限內，照樣注入")
+checkFalse(hasSlots(overflows), "254＋2＝256：會用到結束標記 255，跳過")
+checkEq(#overflows.copies, 0, "超過上限的車不留半套槽")
 checkTrue(logHas(log, "SKIP"), "超過上限要留下可診斷的 SKIP 訊息")
 
 -- (5) donor 改寫失敗：不能把「還沒有正確 area」的半成品複製進真車
