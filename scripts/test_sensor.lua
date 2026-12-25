@@ -1835,35 +1835,60 @@ do
     tile(14, 0, "paint", { solidfloor = true, SlopedSurfaceDirection = true })
     tile(16, 0, "object", { PhysicsMesh = true, SlopedSurfaceDirection = true })
     tile(18, 5, "custom_ramp", ramp)
-    st.rampHalf = 1.1
+    local function near() return MDADSensor.updateRamp(st, 1.1, 0) end
     tile(19, 3, "custom_ramp", ramp)
-    check(runRound(st) and st.rampNearS == nil, "(ramp-clear) 無車道內實體斜面")
+    check(runRound(st) and near() == nil, "(ramp-clear) 無車道內實體斜面")
     st.rampCorridor = 1.1
-    check(runRound(st) and st.rampNearS == nil and st.hardN > 0,
+    check(runRound(st) and near() == nil and st.hardN > 0,
         "(ramp-shoulder) 鄰道斜面不能拿來側移，但不限制直行速度")
     tile(21, 1, "custom_ramp", ramp)
-    check(runRound(st) and st.rampNearS == 21, "(ramp-edge) 車身壓到格緣仍減速")
+    check(runRound(st) and near() == 21, "(ramp-edge) 車身壓到格緣仍減速")
     resetWorld()
     tile(30, 0, "custom_ramp", ramp)
     tile(40, 0, "custom_ramp", ramp)
-    check(runRound(st) and st.rampNearS == 30 and st.hardN == 0 and st.softN == 0,
+    check(runRound(st) and near() == 30 and st.hardN == 0 and st.softN == 0,
         "(ramp-first) 只對最近一段坡面減速，不進障礙物點雲")
     st.rampBarrier = true
-    check(runRound(st) and st.rampNearS == 30 and st.hardN > 0 and st.rampFirstS == 30 and st.rampLastS == 40,
+    check(runRound(st) and near() == 30 and st.hardN > 0 and st.rampFirstS == 30 and st.rampLastS == 40,
         "(ramp-barrier) 長掛車不接受跨坡候選")
     resetWorld()
     tile(22, 5, "custom_ramp", ramp)
-    check(runRound(st) and st.rampFirstS == 22 and st.rampLastS == 22 and not st.rampNearS,
+    check(runRound(st) and st.rampFirstS == 22 and st.rampLastS == 22 and not near(),
         "(ramp-outer) 遠側坡面阻擋長車側繞，不觸發中央帶限速")
     MDADSensor.reset(st)
     check(not st.rampFirstS and not st.rampLastS, "(ramp-shift-reset) 換線後不沿用斜台範圍")
     st.rampBarrier = false
     resetWorld()
-    check(runRound(st) and st.rampNearS == nil, "(ramp-pass) 過坡後解除")
+    check(runRound(st) and near() == nil, "(ramp-pass) 過坡後解除")
     tile(25, 0, "custom_ramp", ramp)
-    check(runRound(st) and st.rampNearS == 25, "(ramp-next) 下一座斜台重算")
+    check(runRound(st) and near() == 25, "(ramp-next) 下一座斜台重算")
     MDADSensor.reset(st)
-    check(st.rampNearS == nil, "(ramp-reset) 路線失效清除")
+    check(near() == nil, "(ramp-reset) 路線失效清除")
+    -- 半輪換帶，前一張快照必須沿用自己的帶心。寬帶完成後不再排除側坡。
+    for _, sign in ipairs({ -1, 1 }) do
+        resetWorld()
+        st = newSensor(80, 4, 0)
+        st.scanBias = 0.5 * sign
+        tile(20, sign * 2, "custom_ramp", ramp)
+        check(runRound(st) and MDADSensor.updateRamp(st, 0.75, 0.5 * sign) == nil
+            and MDADSensor.updateRamp(st, 0.75, 0.75 * sign) == 20, "(ramp-bias) 相對完成帶心偏離，邊界也保護")
+        st.wideReq = "stop"
+        R.now = R.now + 500
+        check(not stepOnce(st) and st.scanning and MDADSensor.updateRamp(st, 0.75, 0.5 * sign) == nil,
+            "(ramp-working) 掃描中的寬帶不影響上輪")
+        check(runRound(st) and MDADSensor.updateRamp(st, 0.75, 0) == 20, "(ramp-wide) 完成的寬帶保護中央帶全部坡格")
+    end
+    -- 微斜路線向一整排坡板靠攏，遠端第九格以後才進安全帶。
+    resetWorld()
+    st = newSensor(80, 4, 0)
+    local h, saved = 0.05, PROFILE
+    PROFILE = { n = 2, x = { X0, X0 + 100 * math.cos(h) }, y = { Y0, Y0 + 100 * math.sin(h) },
+        s = { 0, 100 }, segLen = { 100, 0 }, segH = { h, h }, length = 100 }
+    for i = 4, 34 do tile(i, 3, "custom_ramp", ramp) end
+    check(runRound(st), "(ramp-slant) 完成斜向掃描")
+    local near = MDADSensor.updateRamp(st, 1.2, 0)
+    check(near and near > 4 and near <= 27, "(ramp-overflow) 密集斜坡不漏掉遠處才碰到車身的坡格")
+    PROFILE = saved
 end
 scenarioTiltedOutline()
 scenarioDrivewayProbe()

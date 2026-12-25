@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "Autodrive HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Shown above the vanilla vehicle dashboard. Theme and layout changes apply immediately.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Passes several wrecks in a row when there's room. Brushing roadside bushes no longer slows it to a crawl.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Long trailers swing wider when possible. Once you straighten out, ramps beside you no longer slow you down.",
     "UI_MinidoracatAutoDrive_Section": "Autodrive",
     "UI_MinidoracatAutoDrive_SectionDrive": "Autodrive: Driving",
     "UI_MinidoracatAutoDrive_SectionVoice": "Autodrive: Voice & pauses",

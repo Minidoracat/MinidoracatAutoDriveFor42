@@ -182,7 +182,7 @@ check(valid and old and tp.R == old.R and cut <= 0.05 and nose <= 0.1 and hitch 
     string.format("Tesla Semi 同半徑：掛車出路 %.3f m、車頭出路 %.3f m、折角 %.1f°", cut or -1, nose or -1, math.deg(hitch or 0)))
 local tr = T.shape({ pts = { 10592, 9480.954, 10592, 9600, 10592, 9627, 10642, 9627, 10690, 9627 },
     segWidth = { 14, 14, 8, 8 }, segSurface = { "paved", "paved", "paved", "paved" } },
-    { L2 = GT.L2, hitchToRear = GT.rear, halfW = GT.hw }, GT.thw, GT.front)
+    { L2 = GT.L2, hitchToRear = GT.rear, halfW = GT.hw, trailLen = 15.119 }, GT.thw, GT.front)
 local function maxBend(p)
     local m = 0
     for k = 3, #p - 3, 2 do
@@ -211,15 +211,55 @@ local shortOut = T.cornerOf(10592, 9481, 10592, 9627, 10610, 9627, 14, 8)
 local shortPlan = T.planCorner(shortOut, GT)
 check(shortPlan and shortPlan.b == 0, "短出臂：不能在回中之前把外偏截斷")
 -- 前一個轉角的弧尾也在這一段上；下一個轉角若從太早開始外靠，撤點會削掉弧尾。
-for _, gap in ipairs({53, 60}) do
+for _, gap in ipairs({39, 40, 41, 42, 53, 60}) do
     local pair = T.shape({ pts = {10500, 9630 - gap, 10592, 9630 - gap, 10592, 9630, 10642, 9630, 10690, 9630},
         segWidth = {14, 14, 8, 8}, segSurface = {"paved", "paved", "paved", "paved"} },
-        { L2 = GT.L2, hitchToRear = GT.rear, halfW = GT.hw }, GT.thw, GT.front)
+        { L2 = GT.L2, hitchToRear = GT.rear, halfW = GT.hw, trailLen = 15.119 }, GT.thw, GT.front)
     local turn = maxBend(pair.pts)
-    check(pair.towArcN == 2 and #pair.towBlocked == 0 and turn < math.rad(20),
+    check(pair.towArcN == 2 and #pair.towBlocked == 0 and turn < math.rad(10),
         string.format("Tesla Semi 雙直角相距 %d m：保留兩段圓弧（最大相鄰折角 %.1f°）", gap, math.deg(turn)))
 end
 
+-- 後彎原本就得外靠，不能讓它的漸入截去前彎新增的漸出。
+for _, dir in ipairs({ -1, 1 }) do
+    local x = dir * 66.7
+    local pair = T.shape({ pts = { 0, -146, 0, -27, 0, 0, x, 0, x, 98 },
+        segWidth = { 14, 14, 8, 7 }, segSurface = { "paved", "paved", "paved", "paved" } },
+        { L2 = 7.997, hitchToRear = 10.147, halfW = 1.16, trailLen = 12.38 }, 0.95, 5.643)
+    local turn = math.deg(maxBend(pair.pts))
+    check(pair.towArcN == 2 and #pair.towBlocked == 0 and turn < 10,
+        string.format("貨櫃連續轉窄：兩彎完整、銜接不突折（方向 %d，%.1f°）", dir, turn))
+end
+
+-- 整條改寫線左右鏡像：縮窄兩側 0.75 m 再掃，不只檢查原路面內／外。
+for _, g in ipairs({
+    { L2 = 7.997, rear = 10.147, hw = 1.16, front = 5.643, thw = 0.95, r = 6 },
+    { L2 = 6.724, rear = 8.348, hw = 1.02, front = 5.643, thw = 0.95, r = 10 },
+    { L2 = 6.718, rear = 8.882, hw = 1.10, front = 5.643, thw = 0.95, r = 10 },
+}) do
+    for _, dir in ipairs({ -1, 1 }) do
+        local shaped = T.shape({ pts = { 0, -146, 0, -27, 0, 0, dir * 50, 0, dir * 98, 0 },
+            segWidth = { 14, 14, 8, 8 }, segSurface = { "paved", "paved", "paved", "paved" } },
+            { L2 = g.L2, hitchToRear = g.rear, halfW = g.hw, trailLen = g.rear + 2.233 }, g.thw, g.front)
+        -- 沒有外偏的轉出段只留終點；逐段補點，否則模擬會跨過最切內的位置。
+        local p = shaped.pts
+        local xs, ys, radius = { p[1] }, { p[2] }, 0
+        for i = 3, #p, 2 do
+            local dx, dy = p[i] - p[i - 2], p[i + 1] - p[i - 1]
+            local n = math.ceil(math.sqrt(dx * dx + dy * dy) / 0.25)
+            for j = 1, n do
+                xs[#xs + 1], ys[#ys + 1] = p[i - 2] + dx * j / n, p[i - 1] + dy * j / n
+            end
+            radius = math.max(radius, shaped.segArcR[(i - 1) / 2])
+        end
+        local cc = T.cornerOf(0, -146, 0, 0, dir * 98, 0, 14, 8)
+        local ok, _, _, _, nose = T._simulate(cc, xs, ys, #xs, g)
+        cc.hwIn, cc.hwOut = cc.hwIn - 0.75, cc.hwOut - 0.75
+        local complete, _, _, cut = T._simulate(cc, xs, ys, #xs, g)
+        check(ok and complete and nose <= 0.1 and radius == g.r and cut == 0 and maxBend(shaped.pts) < math.rad(10),
+            string.format("長掛車 R%d 方向 %d：車頭不越預算、掛車內側留 0.75 m（差 %.3f m）", g.r, dir, cut))
+    end
+end
 -- KY-79，實測 152.77° 及兩臂路寬。不可用額外外靠換取原本不可行的彎。
 local rig = { L2 = 7.996, hitchToRear = 10.145, halfW = 1.16, trailLen = 12.378 }
 do

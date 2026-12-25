@@ -1,5 +1,5 @@
 [b]在地图上选个目的地，车自己开过去，到了自己停。[/b]
-能拖挂车；碰一下方向盘就换你开。
+拖着长挂车转弯时，有空间就多往外绕。碰一下方向盘就换你开。
 
 [img]https://images.steamusercontent.com/ugc/14196771969586262166/DD0976D292947C9BF9B5CCC1B1945E1AD5F2A516/[/img]
 [i]沿着蓝色路线，自己过弯、自己转进路口。[/i] ▶ [url=https://www.bilibili.com/video/BV1JEhX6fE8V]看宣传片[/url]

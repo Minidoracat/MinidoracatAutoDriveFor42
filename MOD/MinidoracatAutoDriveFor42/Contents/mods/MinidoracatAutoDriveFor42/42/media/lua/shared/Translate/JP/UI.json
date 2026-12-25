@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "オートドライブ HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "標準の車両ダッシュボード上部に表示します。テーマとレイアウトの変更はすぐに反映されます。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat オートドライブ",
-    "UI_MinidoracatAutoDrive_WhatsNew": "放置車両が続いていても、通れるならそのまま避けて進みます。道端の茂みに触れても急に減速しません。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "長いトレーラーは余裕があれば大回りします。直進に戻ると道脇の坂による減速が解除されます。",
     "UI_MinidoracatAutoDrive_Section": "オートドライブ",
     "UI_MinidoracatAutoDrive_SectionDrive": "オートドライブ：運転",
     "UI_MinidoracatAutoDrive_SectionVoice": "オートドライブ：音声と一時停止",

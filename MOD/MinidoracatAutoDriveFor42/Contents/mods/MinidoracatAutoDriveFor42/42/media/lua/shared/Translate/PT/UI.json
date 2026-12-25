@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD da direção automática",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Exibido acima do painel de instrumentos original do veículo. Mudanças de tema e layout são aplicadas imediatamente.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Desvia de vários carros abandonados seguidos se houver espaço; arbustos já não o freiam.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Com espaço, reboques longos fazem curvas mais abertas. Ao voltar à reta, a rampa ao lado já não trava o carro.",
     "UI_MinidoracatAutoDrive_Section": "Direção automática",
     "UI_MinidoracatAutoDrive_SectionDrive": "Direção automática: direção",
     "UI_MinidoracatAutoDrive_SectionVoice": "Direção automática: voz e pausas",

@@ -20570,6 +20570,47 @@ scenario("橋面：水面 sprite 上有實地板＝可通行；純水面才是�
     driveReset(dveh)
     drive.scanRound(true)
     checkTrue(ss.sensor.rampNearS ~= nil, "(ramp-buffer) 車身離坡緣 0.15 m 仍預減速")
+    -- 同一張快照：近處只有側坡，遠處另有正前方坡。起始離側坡安全帶 0.25 m。
+    do
+        local fg = drive.world[40 * 100000]._objs
+        local orig = fg[1]
+        vp.halfW, fg[1] = 1.30, plate
+        drive.scanRound(true)
+        local stamp = ss.sensor.stamp
+        local function at(y)
+            dveh._y = y
+            driveTick(dp, dveh)
+            return ss.rampCapKmh
+        end
+        local far, close = at(0), at(-0.26)
+        checkTrue(far and close and close < far, "(ramp-drift) 偏向側坡當幀改看近坡")
+        checkTrue(at(-0.24) == close, "(ramp-jitter) 邊界往返一公分不反覆收放煞車")
+        nowMs = nowMs + 41
+        checkTrue(at(-0.24) == far, "(ramp-release) 離開邊界不會無限續期")
+        checkTrue(at(-0.21) == far and ss.sensor.stamp == stamp, "(ramp-center) 回正當幀改看遠坡，不等下輪")
+        ss.laneChained = true
+        checkTrue(at(0) == close, "(ramp-chain) 輪中進入連續繞行即恢復全帶保護")
+        ss.laneChained = nil
+        checkTrue(at(0) == far, "(ramp-exit) 繞行結束不延用近坡")
+        fg[1] = orig
+        -- 車頭跨過 4 m 時已退到安全帶外，短暫防抖不能變成整段落地保護。
+        local sen = ss.sensor
+        local function edge(gap, lat, dt)
+            sen.nowMs = nowMs + dt
+            ss.lastSNow, ss.lastLatSigned = sen.rampS[1] - vp.halfL - gap, lat
+            return MDAD.Drive.approachRampCap(ss, ss.lastSNow, lat)
+        end
+        edge(4.05, -0.26, 0)
+        checkTrue(edge(3.97, -0.24, 20) == 15 and not ss.rampX, "(ramp-edge) 防抖單獨不能開始 12 m 保持")
+        checkTrue(edge(3.88, -0.24, 41) > 15, "(ramp-edge-off) 跨過 4 m 也在防抖期滿後改看遠坡")
+        edge(3.85, -0.26, 50)
+        local anchor = ss.rampX
+        checkTrue(anchor and edge(3.77, -0.24, 70) == 15 and ss.rampX == anchor,
+            "(ramp-edge-hold) 真命中才記世界點，防抖不延長保持")
+        ss.rampX, ss.rampY = nil, nil
+        checkTrue(edge(3.77, -0.24, 49) > 15, "(ramp-backclock) 時鐘回撥不沿用未來的命中")
+        ss.lastSNow, ss.lastLatSigned, sen.nowMs = 0, 0, nowMs
+    end
     vp.halfW, vp.centerOfMassX, base[2] = oldW, oldCX, floor
     drive.world[20 * 100000]._objs[2] = plate
     driveReset(dveh)
@@ -27364,6 +27405,34 @@ function drive.scenarioTowRehitch()
         checkTrue(waiting.rehitch and waiting.rehitch.phase == "wait" and count("rh-stop") == 1,
             "(rh-retarget) 等路線時也必須能煞停並等掛車回來")
     end
+    do
+        local pending = arm("rh-tilt-retarget", nil, nil, { retargetUntil = nowMs + 15000, nextRouteMs = nowMs + 3000 })
+        dveh._up = 0.87
+        driveReset(dveh)
+        tick()
+        checkTrue(pending.tiltSince ~= nil and dveh._imp.total == 0 and drive.calls.forceBrake == 0,
+            "(rh-tilt-retarget) 換站中車身傾斜，掛回煞停不施力、不鎖輪")
+        frames(T.TILT_HOLD_MAX_MS)
+        checkTrue(not Dr.isActive(0), "(rh-tilt-exit) 傾斜超時交還，不因掛回卡住")
+        dveh._up = 1
+    end
+    do
+        local backing = arm("rh-tilt")
+        stopIt()
+        toReverse()
+        dveh._up = 0.87
+        driveReset(dveh)
+        tick()
+        dveh._up = T.TILT_HOLD_DOT
+        frames(T.TILT_CLEAR_MS)
+        checkTrue(Dr.isActive(0) and backing.rehitch.phase == "reverse" and dveh._imp.total == 0,
+            "(rh-tilt-hold) 掛回倒車遇到傾斜到回穩前都不推車")
+        tick()
+        tick()
+        checkTrue(dveh._imp.total == 1 and dveh._imp.x < 0 and count("rh-arm") == 1,
+            "(rh-tilt-resume) 回穩後才接續倒車，不重新啟動掛回")
+        dveh._up = 1
+    end
     local st = arm("rh")
     local rh = st.rehitch
     checkTrue(Dr.isActive(0) and st.mode == "rehitch" and Dr.hudState(0) == "rehitch" and st.tow == nil and rh ~= nil
@@ -34131,7 +34200,7 @@ function drive.scenarioTowBody()
     events = {}
     local oldBody = T.body
     local tow = { halfW = 0.9, halfL = 3, comZ = 0, trailLen = 11.5, L2 = 8, hitchZ = -1.5 }
-    T.body = function() return tow.cx, 0, 1, 0, tow.halfW, tow.halfL end
+    T.body = function() return tow.cx, tow.cy or 0, 1, 0, tow.halfW, tow.halfL end
     local veh = { getZ = function() return 0 end, getCurrentSpeedKmHour = function() return 8 end }
     s = newS(straightP, tow)
     sen.hardN = 1
@@ -34166,6 +34235,37 @@ function drive.scenarioTowBody()
     Dr.towFootprint(s, veh, 0, 110, 0, 0, 0)
     checkTrue(s.towFootBlocked == false and type(s.towClr) == "number" and math.abs(s.towClr - 0.05) < 1e-6,
         "(tb-pad) 掛車實際車身離點 0.05：不算接觸（tcl=" .. tostring(s.towClr) .. "）")
+    -- 長掛車外靠：硬點離車頭路線 4.8 m，快照捲走後，內切的掛車仍要量到它。
+    for sign = -1, 1, 2 do
+        local y = sign * 4.8
+        put(HS, y)
+        sen.hardX[1] = 103
+        tow.cx = 92
+        local function snap(prof)
+            local state = newS(prof, tow)
+            state.lastSNow = HS - 3
+            Dr.towFootprint(state, veh, 0, 100, 0, 0, 0)
+            return state
+        end
+        checkTrue(snap(straightP).towClr == nil, "(tb-inner) 直路不擴張記憶")
+        s = snap(arcP)
+        sen.hardN, tow.cx = 0, 102
+        tow.cy = y - sign
+        Dr.towFootprint(s, veh, 0, 110, 0, 0, 0)
+        checkTrue(s.towFootBlocked and s.towClr < 0, "(tb-inner) 內切車身碰到出彎硬點 " .. sign)
+        tow.cy = 0
+    end
+    -- 擴區先遇到 24 個硬點，原範圍的第 64 個仍須入列。
+    s = newS(arcP, tow)
+    s.lastSNow, tow.cx, sen.hardN = HS - 3, 92, 88
+    for i = 1, 88 do
+        local y = i <= 24 and 4.8 or 1
+        sen.hardL[i], sen.hardS[i], sen.hardR[i], sen.hardX[i], sen.hardY[i] = y, HS, r, 101 + i * 0.1, y
+    end
+    Dr.towFootprint(s, veh, 0, 100, 0, 0, 0)
+    local nearCount = 0
+    for i = 1, s.towMem.hardN do if s.towMem.hardY[i] == 1 then nearCount = nearCount + 1 end end
+    checkTrue(nearCount == 64 and s.towMem.hardN == 80, "(tb-inner) 保留 64 個近點，外圈最多 16 個")
     T.body = oldBody
     MDADDiagnostics.event = oldEvent
 end

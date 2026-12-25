@@ -1,5 +1,5 @@
 [b]在地圖上選個目的地，車自己開過去，到了自己停。[/b]
-能拖掛車；碰一下方向盤就換你開。
+拖著長掛車轉彎時，有空間就多往外繞。碰一下方向盤就換你開。
 
 [img]https://images.steamusercontent.com/ugc/14196771969586262166/DD0976D292947C9BF9B5CCC1B1945E1AD5F2A516/[/img]
 [i]照著藍色路線，自己過彎、自己轉進路口。[/i] ▶ [url=https://youtu.be/AIfqP68uL9Y]看宣傳片[/url]

@@ -220,7 +220,7 @@ Plus a screwdriver.
 [list]
 [*] [b]Keep right[/b] (default): so oncoming traffic separates; servers can adjust it or turn it off.
 [*] [b]Following[/b]: waits when the vehicle ahead stops briefly or backs up, and passes one that stays parked if there is room.
-[*] [b]Ramps[/b]: slows before raised ramps and accelerates again once the rear clears the slope.
+[*] [b]Ramps[/b]: the car slows before a raised ramp and speeds up once the rear clears it. If you are driving alongside a ramp, it stops slowing for it once you straighten out and have enough clearance.
 [*] [b]Far-away traffic[/b] (multiplayer): the server tells autodrive about driven vehicles up to about 300 tiles ahead, so it can keep right or slow down earlier; nothing is shown on your screen (sandbox "Share far-away traffic with auto-drive", on by default).
 [*] [b]Obstacles[/b]: passes through a gap, then returns to its lane. If another vehicle blocks the way right after, it stays in the lane it moved to and passes that one too when there is room (not while towing).
 [*] [b]Fences[/b]: broken fences and debris that the game itself lets cars through are driven over; fences that actually stop a car are still avoided.
@@ -237,7 +237,7 @@ Plus a screwdriver.
 {{img:tow-trailer-turn.gif}}
 [i]Turning right at a junction with a container trailer following behind.[/i]
 [list]
-[*] [b]Slower corners[/b]: it slows early when the trailer is about to cut into something on the inside of a turn, and keeps away from bushes.
+[*] [b]Cornering[/b]: the car slows early if the trailer might clip something on the inside. With a long trailer, it takes a wider turn when there’s room. It keeps checking beside the trailer even after the car has made the turn.
 [*] [b]Trees or parked cars at a bend[/b]: it keeps going only when both the vehicle and the trailer fit. If it would clip something on the inside, it pauses before the bend and takes a tighter line for that bend only; if that doesn't fit either, it stops there. Trailers 10 m or longer stop and wait at such bends.
 [*] [b]Reversing[/b]: steers while backing up to keep the trailer in line; it won't reverse once the trailer is already folded too far.
 [*] [b]Turns a trailer can't make[/b]: with "Reroute automatically when blocked" on, it takes a route around such a turn right at the start; with no alternative it stops before the turn and hands back control.
@@ -245,7 +245,7 @@ Plus a screwdriver.
 [h3]Re-hitching a trailer that drops out of sync (multiplayer)[/h3]
 [list]
 [*] [b]What happens[/b]: in multiplayer the trailer sometimes vanishes from your screen because of a sync glitch, while on the server it is still there and still hitched.
-[*] [b]Re-hitch[/b]: autodrive stops, waits for the trailer to reappear, backs up until it hitches again, then continues. Towing another car works the same way.
+[*] [b]Re-hitch[/b]: the car stops, waits for the trailer to reappear, then backs up to hitch it again. If the car tilts while reversing, it waits until it’s upright before continuing. Once hitched, it resumes the trip. Towing another car works the same way.
 [*] [b]When it hands back instead[/b]: semi-trailers, or when the trailer doesn't come back in time, the car can't line up, or something is behind it. The status shows "Trailer out of sync"; back up next to the trailer yourself and it hitches again once it reappears, then start autodrive again.
 [/list]
 [h3]Edge sideways when boxed in (experimental)[/h3]

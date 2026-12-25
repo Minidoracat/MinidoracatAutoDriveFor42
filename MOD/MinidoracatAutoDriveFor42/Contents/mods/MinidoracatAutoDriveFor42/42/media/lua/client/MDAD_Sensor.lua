@@ -1083,9 +1083,16 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
                         state.wRampFirstS = state.wRampFirstS or state.curS
                         state.wRampLastS = state.curS
                     end
-                    if inBand and not state.wRampNearS and (not state.rampHalf or state.wideRound
-                            or gap <= state.rampHalf + math.abs((state.rampL or state.bandBias) - state.bandBias)) then
-                        state.wRampNearS = state.curS
+                    -- 沿弧長只留比前面更靠近行駛線的坡格。同一站合併；滿八筆後只縮間距，寧可提早減速。
+                    if inBand then
+                        local n = state.wRampN
+                        if n == 0 or gap < state.wRampG[n] then
+                            if n < 8 and (n == 0 or state.curS ~= state.wRampS[n]) then
+                                n = n + 1
+                                state.wRampN, state.wRampS[n] = n, state.curS
+                            end
+                            state.wRampG[n] = gap
+                        end
                     end
                 elseif cost == COST_SLOW_TILE and inBand and l > 0 then
                     -- 掃描有取樣順序：同格疊物只算一次，只有相鄰格才算成排。對向遠處的另一格不撤掉眼前提示。
@@ -1483,7 +1490,7 @@ local function beginRound(state, p, sNow, vehicle, now, len, cell)
     state.wSlowX, state.wSlowY = nil, nil
     state.wSoftN = 0
     state.wCorpseNearS, state.wSoftNearS = nil, nil
-    state.wRampNearS, state.wRampFirstS, state.wRampLastS = nil, nil, nil
+    state.wRampN, state.wRampFirstS, state.wRampLastS = 0, nil, nil
     state.wMovingVeh = false
     state.wVehAheadS = nil
     state.wVehN, state.wVehNearS = 0, nil
@@ -1625,7 +1632,10 @@ local function finishRound(state, now)
     state.slowX = state.wSlowX or nil
     state.slowY = state.slowX and state.wSlowY
     state.corpseNearS, state.softNearS = state.wCorpseNearS, state.wSoftNearS
-    state.rampNearS = state.wRampNearS
+    state.rampS, state.wRampS = state.wRampS, state.rampS
+    state.rampG, state.wRampG = state.wRampG, state.rampG
+    state.rampN, state.rampNearS = state.wRampN, nil
+    if state.rampN == 0 then state.rampGap = nil end
     state.rampFirstS, state.rampLastS = state.wRampFirstS, state.wRampLastS
     state.softEndS = state.wSoftEndS
     state.movingVeh = state.wMovingVeh
@@ -1760,7 +1770,7 @@ function MDADSensor.newState()
         wAnimalNearS = nil, wSmallNearS = nil, wPlayerNearS = nil,
         wSoftN = 0,
         wCorpseNearS = nil, wSoftNearS = nil, wSoftEndS = 0,
-        wRampNearS = nil, rampNearS = nil,
+        wRampN = 0, wRampS = {}, wRampG = {}, rampN = 0, rampS = {}, rampG = {},
         wMovingVeh = false,
         wVehAheadS = nil,  -- 最近「行進中」前車弧長（本輪 working）
         wTrfN = 0, wTrfOverflow = false, -- 行進中車輛（working；每台一筆，見 pushTraffic）
@@ -1881,7 +1891,7 @@ function MDADSensor.reset(state)
     state.wAnimalNearS, state.wSmallNearS, state.wPlayerNearS = nil, nil, nil
     state.wSoftN = 0
     state.wCorpseNearS, state.wSoftNearS, state.wSoftEndS = nil, nil, 0
-    state.wRampNearS, state.rampNearS = nil, nil
+    state.wRampN, state.rampN, state.rampNearS, state.rampGap = 0, 0, nil, nil
     state.wRampFirstS, state.wRampLastS, state.rampFirstS, state.rampLastS = nil, nil, nil, nil
     state.wMovingVeh = false
     state.wVehAheadS = nil
@@ -2106,6 +2116,23 @@ end
 
 local function finite(n)
     return type(n) == "number" and n * 0 == 0
+end
+
+-- 按完成輪的帶心與現在車位選坡；掃描中的帶心可能已換線。
+function MDADSensor.updateRamp(state, half, lat)
+    local offset = half and not state.wideDone and finite(lat) and math.abs(lat - state.completedBandBias)
+    for i = 1, state.rampN do
+        local gap = state.rampG[i]
+        local hit = not offset or gap <= half + offset
+        -- 只在偏離中心、剛離開同一坡緣時防抖；持續離開不續期，靠近不等待。
+        if hit or (gap == state.rampGap and offset > 0.015 and gap <= half + offset + 0.015
+                and state.nowMs >= state.rampHitMs and state.nowMs - state.rampHitMs <= 40) then
+            if hit then state.rampGap, state.rampHitMs = gap, state.nowMs end
+            state.rampNearS = state.rampS[i]
+            return state.rampNearS, hit
+        end
+    end
+    state.rampNearS, state.rampGap = nil, nil
 end
 
 -- near/rear 共用實作。public API 用 pcall 包住本函式：任一 Java getter／pool

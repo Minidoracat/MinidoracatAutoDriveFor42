@@ -52,6 +52,9 @@
                           最長的 previewicon 標籤估算）。超過時上傳工具送到一半才丟錯（2026-11-26 從 Builder 移來）。
                           沒有指南稿則 SKIP
  10. 沙盒選項翻譯配對       — 每個 option 要有 Sandbox_<translation> 標題＋ _tooltip＋分頁名
+ 10b. 沙盒說明不超出畫面   — 說明框只在空格、換行與 <標籤> 處斷行（ISRichTextPanel.lua:421-471），中日文整段沒空格就是一長行，
+                          超過畫面寬就看不到句尾（ItemCleaner 0.13.0，2026-12-24）。沒有斷點的一段超過 170 個半形字寬
+                          （全形算 2）＝FAIL，修法是句號、分號後面加 \\n，不改字。沒有 Sandbox.json 則 SKIP
  11. 公開文件洩漏掃描      — CHANGELOG bullet 與 STEAM_*.md 都會原樣貼到公開 Steam 頁；掃基礎設施
                            樣式（/home/ 路徑、IP、SteamID64、ssh、主機名）當最後防線。
                            攻擊配方與玩家識別資訊機器認不出來，靠撰寫規則（AGENTS.md）
@@ -111,6 +114,7 @@ import subprocess
 import struct
 import sys
 import tempfile
+import unicodedata
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PZ_PATH = os.environ.get("PZ_PATH", r"D:\SteamLibrary\steamapps\common\ProjectZomboid")
@@ -1318,6 +1322,38 @@ for m in MEDIA_DIRS:
     miss += [f"缺 tooltip: Sandbox_{o}_tooltip" for o in opts if f"Sandbox_{o}_tooltip" not in keys]
     miss += [f"缺分頁名: Sandbox_{p}" for p in pages if f"Sandbox_{p}" not in keys]
     fail("沙盒選項翻譯配對", miss) if miss else ok(f"沙盒選項翻譯配對（{len(opts)} 選項）")
+
+# ---- 10b. 沙盒說明不超出畫面 ----
+# 1920 寬的畫面約放得下 268 個半形字（全形算 2），再長右邊就看不到；上限取 170，1280 寬也放得下。
+# 斷點（42.23.0 用原版 ISRichTextPanel:paginate 實跑過）：空格、換行、字面的 \n（SandboxOptions.lua:665 換成換行）、
+# <LINE>、<BR> 與其他 <標籤>（標籤後另起一段，放不下就換行）。全形空格（U+3000）不是斷點。
+# 翻譯包不另外放寬：2026-12-24 量過 LangFor42、LootQualityLang 0 筆，ModLang 18,726 條說明只有 5 筆，補得完。
+TIP_BREAK = re.compile(r"[ \n]|\\n|<[^ >]*>")
+too_wide, tip_files = [], 0
+for m in MEDIA_DIRS:
+    troot = os.path.join(m, "lua", "shared", "Translate")
+    for l in sorted(os.listdir(troot)) if os.path.isdir(troot) else []:
+        p = os.path.join(troot, l, "Sandbox.json")
+        if not os.path.isfile(p):
+            continue
+        tip_files += 1
+        try:
+            with open(p, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except Exception:
+            continue  # 解析失敗由翻譯 JSON 檢查回報
+        for k, v in data.items():
+            if not (k.endswith("_tooltip") and isinstance(v, str)):
+                continue
+            widest = max(sum(2 if unicodedata.east_asian_width(c) in "WFA" else 1 for c in part)
+                         for part in TIP_BREAK.split(v))
+            if widest > 170:
+                too_wide.append(f"{l}/Sandbox.json 的 {k}：{widest} 個半形字寬沒有空格或換行")
+_t = "沙盒說明不超出畫面（沒有空格或換行的一段最多 170 個半形字寬，超過就在句號、分號後面加 \\n）"
+if not tip_files:
+    skip(_t, "沒有 Sandbox.json")
+else:
+    fail(_t, too_wide) if too_wide else ok(_t)
 
 # ---- 11. 公開文件洩漏掃描 ----
 # STEAM_*.md 也掃：2026-10-18 三個發版代理都把 gen_steam_changelog.py 的草稿整篇手寫覆蓋，

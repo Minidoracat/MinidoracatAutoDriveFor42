@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1224c"
+Drive.REV = "1224i"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -699,10 +699,11 @@ TUNE.LAG_RATE_MIN_DROP_M = 0.08
 -- 2 倍留得住；車照 MIN_EXEC 前進，最多多壓兩個車長。
 TUNE.LAG_NOSE_HOLD_K = 2
 -- 掛車車身記憶（1013e，Drive.towFootprint）：掃描從車心前 SCAN_NEAR 起，掛車旁的硬點不在快照裡。車頭前這麼遠（m，從車頭起算）內、
--- 橫向離車位 ≤ 掛車半寬＋TOW_MEM_LAT_M 的硬點記下來（最多 TOW_MEM_N 個，過掛車尾就丟），給掛車實際車身做 footprint。
+-- 橫向離車位 ≤ 掛車半寬＋TOW_MEM_LAT_M 的硬點記下來（轉彎外擴點另計，過掛車尾就丟），給掛車實際車身做 footprint。
 TUNE.TOW_MEM_AHEAD_M = 8
 TUNE.TOW_MEM_LAT_M = 2.5
 TUNE.TOW_MEM_N = 64
+TUNE.TOW_MEM_BEND_N = 16 -- 長掛車轉彎外靠新增的側邊硬點另計，不擠掉近點
 -- 掛車實際車身（Drive.towFootprint）的安全圈（m）：0＝只看硬點膨脹半徑 r（本身已含餘裕），不動真觸防。
 -- 減速改變不了掛車的幾何路徑（低速更貼 tractrix），只在真的會碰到時降撞擊速度；牽引車照舊 FOOTPRINT_PAD。
 -- 1013e E2E semi-corner：pad 0.15 時 W900 貨櫃擦進 r0.7＋pad 圈 0.04（實際離 r0.7 圈 0.11、base 也 0 接觸）卻 8 km/h 開 27m、慢 9 秒。
@@ -754,7 +755,6 @@ TUNE.SOFT_CAP = 25             -- 走廊內有可輾過的軟障礙（家具／�
 TUNE.RAMP_CAP = 15             -- km/h；坡頂過得去，低底盤車仍可能在落地時受損
 TUNE.RAMP_LEAD_M = 16
 TUNE.RAMP_HOLD_M = 12          -- 前掃不再見到坡板後，留給後軸下坡
-TUNE.RAMP_LONG_M = 10          -- 車心至掛車尾；10.58 m 油罐與 12.38 m 貨櫃皆會托底
 TUNE.RAMP_TRACK_M = 0.30       -- 近坡格邊預留小幅跟線修正
 TUNE.CORPSE_CAP = 30           -- 走廊內有地面屍體（壓得過，但不減速輾過的體感就是撞擊）
 -- RETURN 進入門檻由 v4 segWidth 與實際車寬推導；v2/v3 width unknown 使用
@@ -10115,7 +10115,7 @@ end
 -- 掛車實際車身的 footprint（1013e N6；footprintSnapshot 每個完成的快照呼叫一次，冷路徑）：正式服 Q10 clip-30 拖車在 R42 改寫弧上
 -- 掛車內側 38.9 km/h 撞路邊硬點，footprint 只算牽引車、牽引車淨距 0.02 沒判接觸。掃描從車心前 SCAN_NEAR 起，掛車旁的點不在
 -- 快照裡：車頭前 TOW_MEM_AHEAD_M 內、橫向離車位 ≤ 掛車半寬＋TOW_MEM_LAT_M＋點半徑的硬點（含停著的車的輪廓點，hardV 照抄）記進
--- s.towMem（同 Sensor 欄位名，世界座標相等＝同一點；最多 TOW_MEM_N），車頭向量投影過掛車尾 2m 或離車心 trailLen＋20m 外就丟。掛車車身＝MDADTrailer.body
+-- s.towMem（同 Sensor 欄位名，世界座標相等＝同一點；轉彎外移量另留 TOW_MEM_BEND_N 個），車頭向量投影過掛車尾 2m 或離車心 trailLen＋20m 外就丟。掛車車身＝MDADTrailer.body
 -- （量到的 com 與拖行軸）以 MDADCorridor.currentFootprintHit 對記憶點判，pad＝TUNE.TOW_BODY_PAD。寫 s.towClr（掛車最近
 -- 硬點淨距，含該 pad）／s.towClrX／Y、s.towFootBlocked；上升緣記 contact kind＝trailer。碰到只由 Drive.lagGuardCap 壓到
 -- MIN_EXEC，不進 currentBlocked（不鎖輪、不開脫困）：掛車旁的點規劃繞不開（一般帶候選只照牽引車設計），鎖輪→倒車→同線再碰＝
@@ -10129,28 +10129,36 @@ function Drive.towFootprint(s, vehicle, playerNum, vx, vy, heading, latSigned)
         return
     end
     if m == nil then
-        m = { hardS = {}, hardL = {}, hardX = {}, hardY = {}, hardR = {}, hardB = {}, hardV = {}, hardN = 0 }
+        m = { hardS = {}, hardL = {}, hardX = {}, hardY = {}, hardR = {}, hardB = {}, hardV = {}, bend = {}, hardN = 0 }
         s.towMem = m
     end
     local MX, MY, MR, MS, ML, MB, MV = m.hardX, m.hardY, m.hardR, m.hardS, m.hardL, m.hardB, m.hardV
     local rear = finite(tw.trailLen) and tw.trailLen or s.vehicleProfile.halfL + (tw.hitchToRear or 0)
     local ch, sh, far = math.cos(heading), math.sin(heading), (rear + 20) * (rear + 20)
-    local n, cap = 0, TUNE.TOW_MEM_N
+    local n, cap, extra = 0, TUNE.TOW_MEM_N, 0
     for j = 1, m.hardN do
         local dx, dy = MX[j] - vx, MY[j] - vy
         if dx * ch + dy * sh >= -(rear + 2) and dx * dx + dy * dy <= far then
             n = n + 1
             MX[n], MY[n], MR[n], MS[n], ML[n], MB[n], MV[n] = MX[j], MY[j], MR[j], MS[j], ML[j], MB[j], MV[j]
+            m.bend[n] = m.bend[j]
+            if m.bend[n] then extra = extra + 1 end
         end
     end
     local sen = s.sensor
     if sen.ready and finite(latSigned) then
         local near, reach = s.lastSNow + s.vehicleProfile.halfL + TUNE.TOW_MEM_AHEAD_M, tw.halfW + TUNE.TOW_MEM_LAT_M
+        -- 車頭外移後，內切車尾仍會經過原路邊；點一旦落在車頭後方，感測快照就不再收它。
+        local bend = rear >= MDADTrailer.LONG_M and sen.hardN > 0
+            and (Drive.arcAhead(s, s.lastSNow - rear, near) or 0) > 0
         for i = 1, sen.hardN do
-            if n >= cap then break end
+            local room = n - extra < cap
+            local outer = bend and extra < TUNE.TOW_MEM_BEND_N
+            if not room and not outer then break end
             local dl = sen.hardL[i] - latSigned
-            if sen.hardS[i] <= near
-                    and (dl < 0 and -dl or dl) <= reach + sen.hardR[i] then
+            local gap = (dl < 0 and -dl or dl) - (reach + sen.hardR[i])
+            local wide = gap > 0
+            if sen.hardS[i] <= near and ((not wide and room) or (wide and outer and gap <= MDADTrailer.OUTWARD_M)) then
                 local x, y, dup = sen.hardX[i], sen.hardY[i], false
                 for j = 1, n do
                     if MX[j] == x and MY[j] == y then dup = true break end
@@ -10159,6 +10167,8 @@ function Drive.towFootprint(s, vehicle, playerNum, vx, vy, heading, latSigned)
                     n = n + 1
                     MX[n], MY[n], MR[n], MS[n], ML[n] = x, y, sen.hardR[i], sen.hardS[i], sen.hardL[i]
                     MB[n], MV[n] = sen.hardB and sen.hardB[i] or 0, sen.hardV and sen.hardV[i] == true
+                    m.bend[n] = wide
+                    if wide then extra = extra + 1 end
                 end
             end
         end
@@ -12174,7 +12184,7 @@ function Drive.towLineClear(s, playerNum, want, exact)
     if s.invalid or s.returnActive or s.returnHold or s.laneChained or s.pushBanL ~= nil or profileOwner(s) ~= "free"
             or MDAD.sandbox("ObstaclePolicy", POLICY_DODGE) ~= POLICY_DODGE then
         s.towLineWhy = "owner"
-    elseif tail >= TUNE.RAMP_LONG_M then
+    elseif tail >= MDADTrailer.LONG_M then
         s.towLineWhy = "long" -- 長掛車在弧上比推算多往內 0.56–0.72 m（實測），超過這裡留的淨距，掃得過也不能當證明
     elseif sen.hardOverflow or Drive.movingWithin(s, s1) then
         s.towLineWhy = "scene"
@@ -14151,10 +14161,14 @@ end
 
 -- 前掃從車前 2 m 起算，掃不到坡板時後軸仍可能在坡上；用世界距維持低速到落地。
 function Drive.approachRampCap(s, vx, vy)
-    local near = s.sensor.rampNearS
+    local sen = s.sensor
+    local half = not (s.tow or s.dodging or s.returnActive or s.fstate.rotating or s.zombieLane or s.laneChained)
+        and sen.rampCorridor or nil
+    local near, hit = MDADSensor.updateRamp(sen, half, s.lastLatSigned)
     local gap = near and near - s.lastSNow - s.vehicleProfile.halfL
     if gap and gap <= 4 then
-        s.rampX, s.rampY = vx, vy
+        -- 防抖只延續本幀限速，不能開始或延長落地保持。
+        if hit then s.rampX, s.rampY = vx, vy end
         return TUNE.RAMP_CAP
     end
     if s.rampX then
@@ -14319,12 +14333,9 @@ function Drive.updatePerception(s, speedKmh)
     if not sen or not prof or not prof.ready then return end
     sen.softAheadM = MDADDynamics.softLookahead(speedKmh)
     -- 依本車常駐線區分正前方與路肩；換線、偏離時仍需對鄰坡減速。
-    sen.rampBarrier = s.tow and finite(s.tow.trailLen) and s.tow.trailLen >= TUNE.RAMP_LONG_M
+    sen.rampBarrier = s.tow and finite(s.tow.trailLen) and s.tow.trailLen >= MDADTrailer.LONG_M
     sen.rampCorridor = MDADCorridor and not s.tow and vp.geometryValid
         and vp.halfW + math.abs(vp.centerOfMassX) + MDADCorridor.FOOTPRINT_PAD + TUNE.RAMP_TRACK_M or nil
-    sen.rampHalf = not (s.dodging or s.returnActive or s.fstate.rotating or s.zombieLane or s.laneChained)
-        and sen.rampCorridor or nil
-    sen.rampL = s.lastLatSigned
     -- Knox Pass 會開的門「接近」判距（Sensor gateCell、TUNE.GATE_NEAR_LEAD_S）：輪首寫、整輪用
     local vNear = finite(speedKmh) and (speedKmh < 0 and -speedKmh or speedKmh) / 3.6 or 0
     sen.gateNearM = Drive.blockStopDist(s) + vp.halfL + vNear * TUNE.GATE_NEAR_LEAD_S
@@ -17579,7 +17590,7 @@ local function replan(s, vehicle, playerNum)
     -- 否則彎道旁堵住時寬帶掃完卻從不規劃路外縫，倒車閘又當成判過）；寬帶升級同理，更寬一級照跑（1004c）。
     if s.blocked and s.cornerLatch and sen.hardN > 0 then
         -- 會問原線的拖車不鎖：證明的缺項（看得夠遠、朝向讀到了）和換小半徑都要重跑這一輪才問得到（1222f）
-        if not (s.tow and s.profile.towArcR and (s.tow.trailLen or 1e9) < TUNE.RAMP_LONG_M) and s.lastSNow - s.cornerS < CORNER_RETRY_DIST
+        if not (s.tow and s.profile.towArcR and (s.tow.trailLen or 1e9) < MDADTrailer.LONG_M) and s.lastSNow - s.cornerS < CORNER_RETRY_DIST
                 and (not sen.wideDone or (s.cornerLatchWide or 0) >= (sen.wideDoneLevel or 1)) then
             s.planMode = "corner-latched"
             Drive.cornerCutPlan(s, vehicle, playerNum) -- 閂鎖對單一偏移鏈照舊成立；改線是閂鎖之後的退路（1017j）
@@ -19042,6 +19053,8 @@ function Drive.rehitchStep(s, vehicle, playerNum, now)
         rh.phase, rh.attachMs = "settle", now
         Drive.rehitchNote(s, playerNum, vehicle, now, "rh-attach")
     end
+    -- 仍要每幀確認掛車身分和連接，傾斜時只暫停後面的駕駛動作。
+    if Drive.tiltHold(s, vehicle, playerNum, now) then return end
     local mult = getGameTime():getMultiplier() * Drive.loopK
     if mult < MULT_MIN then mult = MULT_MIN elseif mult > MULT_MAX then mult = MULT_MAX end
     local phase = rh.phase
@@ -19905,7 +19918,7 @@ local function stepFollow(s, vehicle, playerNum, now)
             -- 動物等待到期後爬過、玩家等到停等預算交還
             cap, capReason = Drive.softStopCap(s, now, speedKmh, playerNum, cap, capReason)
             -- 斜台前要留出收正車身的距離；只靠斷油滑行，高速時在視距內降不下來。
-            if s.sensor.rampNearS or s.rampX then
+            if s.sensor.rampN > 0 or s.rampX then
                 s.rampCapKmh = Drive.approachRampCap(s, vx, vy)
                 if s.rampCapKmh and (cap < 0 or s.rampCapKmh < cap) then cap, capReason = s.rampCapKmh, "ramp" end
             end

@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "自動駕駛 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "顯示於原版車輛儀表上方。主題與佈局變更會立即套用。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat 自動駕駛",
-    "UI_MinidoracatAutoDrive_WhatsNew": "連續停著幾台廢車時，過得去就一路繞過去，不再停在中間。擦到路邊樹叢也不會突然變慢。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "長掛車轉彎時，有空間就多往外繞。車子回正後，不再因路旁的斜坡持續減速。",
     "UI_MinidoracatAutoDrive_Section": "自動駕駛",
     "UI_MinidoracatAutoDrive_SectionDrive": "自駕：駕駛",
     "UI_MinidoracatAutoDrive_SectionVoice": "自駕：語音與暫停",

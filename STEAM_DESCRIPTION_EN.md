@@ -1,5 +1,5 @@
 [b]Pick a spot on the map. The car drives there and stops by itself.[/b]
-It can even tow a trailer. Want the wheel back? Just touch the controls.
+With a long trailer, the car swings wider on turns when there’s room. Touch the controls to take over.
 
 [img]https://images.steamusercontent.com/ugc/14196771969586262166/DD0976D292947C9BF9B5CCC1B1945E1AD5F2A516/[/img]
 [i]The car follows the blue route through the bend and turns at the junction by itself.[/i] ▶ [url=https://youtu.be/UAeUFjFvx2Q]Watch the trailer[/url]
