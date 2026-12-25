@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1224i"
+Drive.REV = "1225a"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -731,6 +731,9 @@ TUNE.CORNER_CUT_MAX = 8
 TUNE.CORNER_CUT_POOL = 16             -- 格網依成本篩出的候選池（cornerCutPlan 依序試到掃滿 CORNER_CUT_MAX 或池盡）
 TUNE.CORNER_CUT_SAME_M = 0.25         -- 候選線離已打掉前一條的硬點沒有遠過這個量（m）＝同一原因，略過不掃
 TUNE.CORNER_CUT_PAIRS = 400           -- 格網對數上限（超過截斷，事件 np 記試了幾對）
+-- 外圈（1225a；作者 2026-12-25 卡 #638 選「內圈不行就試外圈」）：內圈無解才試，改線段限速 10 km/h（作者指定）
+TUNE.CORNER_CUT_OUT_KMH = 10
+TUNE.CORNER_CUT_OUT_MAX = 4           -- 外圈的掃掠上限：和內圈同一次停車連著算，壓住合計時間（離線四個擺位都是 2 次掃掠就過）
 TUNE.CORNER_CUT_SNAP_M = 2            -- 重算的路線仍經過原轉角（頂點 2m 內、兩臂同向）才重套改線
 TUNE.CORNER_CUT_DUMP_N = 240         -- cut none 附帶的轉角點雲上限（Drive.cutHardDump；離線重建驗線用）
 -- 改線圓角的追線落後前饋（1114k；Drive.cornerCutTry／cutCompApply、MDADFollower.setComp）：車在 T 的圓角實際走在期望線彎內側。
@@ -8195,6 +8198,12 @@ function Drive.wideLevelOf(s)
     return s.wideLevelAt == s.episodeAttempts and s.wideLevel or 1
 end
 
+-- 這一級判完仍堵、還會升級重掃（Drive.wideJudge；轉角外圈也等它，Drive.cornerCutPlan）
+function Drive.wideRaises(s, lvl)
+    return s.blocked and s.wideArmed and lvl < TUNE.WIDE_LEVEL_MAX and type(s.tow) ~= "table"
+        and not (finite(s.blockSteepM) and s.blockSteepM > 0)
+end
+
 -- 寬帶判過一輪：這次脫困嘗試的倒車／改道可以動了（autoDetourNow／blocked-retry 的閘是 wideJudged＝本次 attempt）。
 -- 判完仍堵、這一級還不是最寬（TUNE.WIDE_LEVEL_MAX）：停著先升一級重掃，閘門等最寬那級判完才開（1004c）。
 -- 跑道不夠（steep 差額，blockSteepM）不升級：更外側的縫側移更大、只會更陡，照舊先倒車補跑道（0.5s 出口不變）；
@@ -8202,8 +8211,7 @@ end
 -- 寬帶判淨空待確認（Drive.holdWideClear）不算判完；一般帶確認仍堵時由 replan 帶著被確認的那一級（lvl）再判一次。
 function Drive.wideJudge(s, playerNum, lvl)
     lvl = lvl or s.sensor.wideDoneLevel or 1
-    if s.blocked and s.wideArmed and lvl < TUNE.WIDE_LEVEL_MAX and type(s.tow) ~= "table"
-            and not (finite(s.blockSteepM) and s.blockSteepM > 0) then
+    if Drive.wideRaises(s, lvl) then
         if Drive.wideLevelOf(s) <= lvl then
             s.wideLevel, s.wideLevelAt = lvl + 1, s.episodeAttempts
             if getDebug() then -- telemetry: blocked why=wide 事件 lvl（每級一筆）
@@ -16614,8 +16622,8 @@ function Drive.cutHardDump(s, kx, ky, radius)
 end
 
 -- 轉角 K（剖面路線點列第 iK 點、有號折角 dh）的兩臂單位方向、臂長與改線格網（Corridor.cornerCut，候選寫進 s.cutScratch）。
--- 回 nc, np, ix, iy, ox, oy, zarm, adh。
-function Drive.cutGrid(s, pts, iK, dh, maxOut)
+-- outer 真＝外圈格網（1225a）。回 nc, np, ix, iy, ox, oy, zarm, adh。
+function Drive.cutGrid(s, pts, iK, dh, maxOut, outer)
     local sen = s.sensor
     local kx, ky = pts[2 * iK - 1], pts[2 * iK]
     local ix, iy = kx - pts[2 * iK - 3], ky - pts[2 * iK - 2]
@@ -16627,7 +16635,7 @@ function Drive.cutGrid(s, pts, iK, dh, maxOut)
     local lim = (sen.corridorHalf or MDADSensor.CORRIDOR_HALF) - s.needHalf
     local nc, np = MDADCorridor.cornerCut(sen.hardX, sen.hardY, sen.hardR, sen.hardN, kx, ky, ix, iy, ox, oy,
         dh > 0 and 1 or -1, s.needHalf, lim, lim, TUNE.CORNER_CUT_STEP_M, zarm, zarm, 2 * zarm + lim,
-        TUNE.CORNER_CUT_PAIRS, maxOut or TUNE.CORNER_CUT_MAX, Drive.cutScratchOf(s))
+        TUNE.CORNER_CUT_PAIRS, maxOut, Drive.cutScratchOf(s), outer)
     return nc, np, ix, iy, ox, oy, zarm, adh
 end
 
@@ -16722,7 +16730,7 @@ function Drive.cutDefer(s, vehicle, playerNum, mode, a, b, c, d, offL)
             3 * arm)
     end
     if not skip then
-        nc, np = Drive.cutGrid(s, pts, iK, dh)
+        nc, np = Drive.cutGrid(s, pts, iK, dh, TUNE.CORNER_CUT_MAX, false)
         if nc < 1 then skip = "grid" end
     end
     local v = vehicle:getCurrentSpeedKmHour()
@@ -16753,7 +16761,8 @@ function Drive.cutDefer(s, vehicle, playerNum, mode, a, b, c, d, offL)
 end
 
 -- 轉角停止線（1114f；第 5 步「在轉角區前停下改線」接到判堵接近這條路）：replan 判堵出口每輪更新判堵錨後呼叫。錨在轉角區
--- （Drive.cornerZoneOf，車在入彎臂上）、Drive.cutFreeWhy 成立、這次嘗試還沒在 K 試過改線、K 的改線格網有解，而且車還在停點之前時，
+-- （Drive.cornerZoneOf，車在入彎臂上）、Drive.cutFreeWhy 成立、這次嘗試還沒在 K 試過改線、K 的改線格網有解（內圈沒有就看外圈，
+-- 1225a；外圈的 T 在 K 外側，同一個停點進場更長），而且車還在停點之前時，
 -- 記 s.cutStop＝{錨, K, 嘗試, d}：d＝錨到「轉角前停點」的直線距離，停點＝入臂上 u＝−(臂長＋一般帶半寬−needHalf)、車的現橫向——
 -- 格網裡最內側的出臂平移（lout＝−(帶半寬−needHalf)）在那裡還有 cornerCutTry 要的進場長（臂長−bodyReach）。Drive.blockStopDist
 -- 取 max(原停止線, d)，車就停在轉角前、在那裡武裝寬帶、寬帶那一輪 cornerCutPlan 試改線。
@@ -16807,11 +16816,15 @@ function Drive.cutStopNote(s, vehicle, playerNum)
         return
     end
     local same = cs and cs.kx == kx and cs.ky == ky and cs.att == att
+    local side = nil
     if not same then
         local rw = Drive.cutArmsWhy(pts, iK, ix, iy, ox, oy, uStop, 3 * arm)
-        if rw or Drive.cutGrid(s, pts, iK, dh) < 1 then
+        if not rw and Drive.cutGrid(s, pts, iK, dh, TUNE.CORNER_CUT_MAX, false) < 1 then
+            if Drive.cutGrid(s, pts, iK, dh, TUNE.CORNER_CUT_MAX, true) < 1 then rw = "grid" else side = "out" end
+        end
+        if rw then
             s.cutStop = nil
-            Drive.cutSkip(s, playerNum, "stop", rw or "grid", kx, ky, kd, arm)
+            Drive.cutSkip(s, playerNum, "stop", rw, kx, ky, kd, arm)
             return
         end
     end
@@ -16820,7 +16833,7 @@ function Drive.cutStopNote(s, vehicle, playerNum)
     s.cutStop = { x = hx, y = hy, kx = kx, ky = ky, att = att, d = d }
     if not same then
         diagEvent(s, playerNum, "cut", { phase = "stop", kx = kx, ky = ky, kd = kd, arm = arm, d = d, l = lC, u = uStop,
-            attempt = att })
+            attempt = att, side = side })
     end
 end
 
@@ -16970,13 +16983,86 @@ function Drive.towExitSpeed(s, vx, vy, target)
     return target
 end
 
+-- 一側的改線（1225a；side nil＝內圈、"out"＝外圈，各呼叫一次）：算格網、記 cut plan、依成本序逐條驗（Drive.cornerCutTry），最多掃
+-- maxSweep 條。g＝車與轉角的幾何，兩臂方向這裡填。回 r＝{ cut（nil＝全滅）, why（全滅時最深的一關）, notes（前 4 條摘要）,
+-- nsk（同一硬點略過的條數）, roomed（有候選只差進場長）, nc, np, ms, sweeps }。
+function Drive.cutSide(s, playerNum, g, pts, iK, dh, maxSweep, side)
+    local t0, sweeps0 = getTimestampMs(), s.sweepCount or 0
+    local nc, np, ix, iy, ox, oy, zarm, adh = Drive.cutGrid(s, pts, iK, dh, TUNE.CORNER_CUT_POOL, side == "out")
+    g.ix, g.iy, g.ox, g.oy, g.zarm, g.adh, g.fails = ix, iy, ox, oy, zarm, adh, nil
+    g.uC = (g.vx - g.kx) * ix + (g.vy - g.ky) * iy
+    g.lP = (g.vx - g.kx) * -iy + (g.vy - g.ky) * ix -- 車在入臂的橫向（法向 (−iy, ix)，同格網的 l）
+    diagEvent(s, playerNum, "cut", { phase = "plan", side = side, kx = g.kx, ky = g.ky, ka = adh * TUNE.DEG_PER_RAD, lvl = g.lvl,
+        attempt = g.att, np = np, nc = nc, d = -g.uC, l = g.lP })
+    local sc = Drive.cutScratchOf(s)
+    local rank = { route = 1, short = 1, dest = 1, room = 2, kin = 3, cover = 4, sweep = 5, wall = 6 }
+    local why, cut, notes, nn, nsk, swept, roomed = "grid", nil, {}, 0, 0, 0, false
+    for q = 1, nc do
+        g.swept = false
+        local w, c = Drive.cornerCutTry(s, g, sc.lin[q], sc.lout[q], sc.win[q], sc.wout[q])
+        if c then
+            -- 照成本序收第一條前饋套得上（comp≠0）的線；過了但前饋過頭那條掃不過（comp 0）的先記著、往下找，找不到才收它（1114k）。
+            -- 不再往池裡找 m 更寬的（1114i 的貼縫找更寬）：池裡較寬的常是出臂大平移的線——rc-prod-1114 R1 1114j 承諾的崗亭東側線
+            -- lin −0.5／lout −4.5 過得了掃掠（m 0.39），cutover 後 5/6 卡死或擦柱；1114g/h 收成本序第一條（西側線）＋碰巧 el +0.63，
+            -- 11/12 場 0 接觸。m 只換速度帽。
+            if not cut or (cut.comp == 0 and c.comp ~= 0) then cut = c end
+            if c.comp ~= 0 then break end
+        elseif w == "same" then
+            nsk = nsk + 1
+        else
+            if w == "room" then roomed = true end
+            if nn < 4 then
+                nn = nn + 1
+                notes[nn] = Drive.cutCandNote(w, g, sc.lin[q], sc.lout[q])
+            end
+            if why == "grid" or rank[w] > rank[why] then why = w end
+        end
+        if g.swept then
+            swept = swept + 1
+            if swept >= maxSweep then break end
+        end
+    end
+    return { cut = cut, why = why, notes = notes, nsk = nsk, roomed = roomed, nc = nc, np = np,
+        ms = getTimestampMs() - t0, sweeps = (s.sweepCount or 0) - sweeps0 }
+end
+
+-- 一側全滅（Drive.cutSide 的 r）：記 cut none 與下一次倒車要多退的進場差額。nxt＝內圈之後外圈怎麼辦（事件 next；外圈那筆不帶）。
+function Drive.cutNone(s, playerNum, g, r, side, nxt)
+    local hp, hpn = nil, nil
+    if not side then hp, hpn = Drive.cutHardDump(s, g.kx, g.ky, math.max(-g.uC, 2 * g.zarm) + 3) end -- 外圈是同一份點雲，不重複帶
+    -- 進場長不夠（room）＝車已過轉角前停點（Drive.cutStopNote 同一個 uStop）：差額交下一次倒車多退（Drive.unstickExtraM），
+    -- 退回停點再試（1114g；rc-prod-1114 R1 1114f van-a：第一次判堵已過第一道門，倒車兩次停在 K 前 6.1／9.6 m）
+    local runway = nil
+    if r.why == "room" then
+        runway = g.uC + g.zarm + MDADSensor.CORRIDOR_HALF - s.needHalf
+        if runway > 0 then
+            s.cutRunway = { att = g.att, m = math.min(runway, TUNE.UNSTICK_STEEP_MAX_M) }
+        else
+            runway = nil
+        end
+    end
+    local notes = r.notes
+    diagEvent(s, playerNum, "cut", { phase = "none", why = r.why, side = side, next = nxt, kx = g.kx, ky = g.ky, lvl = g.lvl,
+        np = r.np, nc = r.nc, sweeps = r.sweeps, wms = Drive.replanElapsed(s), ms = r.ms, l = g.lP, nsk = r.nsk > 0 and r.nsk or nil,
+        steep = runway, c1 = notes[1], c2 = notes[2], c3 = notes[3], c4 = notes[4], hp = hp, hpn = hpn })
+    if getDebug() then -- telemetry: cut none 事件
+        print(string.format("%spn=%d corner cut none: K=(%.1f,%.1f) why=%s cand=%d pairs=%d side=%s next=%s", LOG, playerNum,
+            g.kx, g.ky, r.why, r.nc, r.np, side or "in", tostring(nxt)))
+    end
+end
+
 -- 停點掛點（replan 的判堵出口與 corner-latched 早退各呼叫一次）：只在停點寬帶判堵（blockedAtStop、寬帶完整快照、幾乎停住）、
 -- Drive.cutFreeWhy 成立時跑；每個 (K, 寬帶級, episodeAttempts) 最多試一次（s.cornerCutTried），一次只持有一個改線（車過 B 才放）。
 -- 找到＝寫 s.cornerCut、pendingRouteWhy="cut"（下一幀既有 cutover 換線）；找不到＝記 cut none、判堵階梯照舊。
 -- 錨（或轉角版 chainAhead 記的出口點）附近有轉角卻沒跑＝記 cut skip kind=plan：wide／overflow／empty／Drive.cutFreeWhy 的理由
 -- ／moving／stop／held／zone／arm／tried。附近沒有轉角＝不記（直路判堵不洗事件）。
 -- 寬帶武裝時機、BLOCKED_CORNER 分類與閂鎖都不動。
--- ponytail: 只取內側（10-13 外側繞急彎照舊拒收）、拖車排除（有自己的 T.shape）。
+-- 先內圈；內圈無解才在同一次停車接著試外圈（1225a；作者 2026-12-25 卡 #638 選「內圈不行就試外圈」，取代 10-13 的「急彎外側不繞」，
+-- 只限這條路、限速 TUNE.CORNER_CUT_OUT_KMH）。兩種情況內圈還沒定論，外圈先不試（cut none 的 next 記原因）：
+--   room＝有內圈候選只差進場長、而且還倒得了車（下一次嘗試內圈可能就有解：rc-prod-1114 是退回停點才承諾）；
+--   wide＝寬帶還會升一級重掃（Drive.wideRaises），等最寬那一級。
+-- 出口：倒車額度用完或倒不了就不再等 room；外圈也全滅＝自己的 cut none（side=out），判堵階梯照舊。
+-- ponytail: 內外兩臂不混搭（一臂內、一臂外）、拖車排除（有自己的 T.shape）。
 function Drive.cornerCutPlan(s, vehicle, playerNum)
     local sen, vp, route = s.sensor, s.vehicleProfile, s.profileRoute
     local hx, hy = s.blockHitX, s.blockHitY
@@ -17022,85 +17108,41 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
             wms = Drive.replanElapsed(s) })
         return
     end
-    local t0, sweeps0 = getTimestampMs(), s.sweepCount or 0
-    local nc, np, ix, iy, ox, oy, zarm, adh = Drive.cutGrid(s, pts, iK, dh, TUNE.CORNER_CUT_POOL)
-    local sc = Drive.cutScratchOf(s)
-    local uC = (vx - kx) * ix + (vy - ky) * iy
-    local lP = (vx - kx) * -iy + (vy - ky) * ix -- 車在入臂的橫向（法向 (−iy, ix)，同格網的 l）
-    diagEvent(s, playerNum, "cut", { phase = "plan", kx = kx, ky = ky, ka = adh * TUNE.DEG_PER_RAD, lvl = lvl,
-        attempt = att, np = np, nc = nc, d = -uC, l = lP })
     local sw = route.segWidth
-    local g = { kx = kx, ky = ky, ix = ix, iy = iy, ox = ox, oy = oy, zarm = zarm, uC = uC, lP = lP, R0 = R0,
-        vx = vx, vy = vy, adh = adh, inW = finite(sw and sw[iK - 1]) and sw[iK - 1] or 0,
-        outW = finite(sw and sw[iK]) and sw[iK] or 0 }
-    local rank = { route = 1, short = 1, dest = 1, room = 2, kin = 3, cover = 4, sweep = 5, wall = 6 }
-    local why, cut, notes, nn, nsk, swept = "grid", nil, {}, 0, 0, 0
-    for q = 1, nc do
-        g.swept = false
-        local w, c = Drive.cornerCutTry(s, g, sc.lin[q], sc.lout[q], sc.win[q], sc.wout[q])
-        if c then
-            -- 照成本序收第一條前饋套得上（comp≠0）的線；過了但前饋過頭那條掃不過（comp 0）的先記著、往下找，找不到才收它（1114k）。
-            -- 不再往池裡找 m 更寬的（1114i 的貼縫找更寬）：池裡較寬的常是出臂大平移的線——rc-prod-1114 R1 1114j 承諾的崗亭東側線
-            -- lin −0.5／lout −4.5 過得了掃掠（m 0.39），cutover 後 5/6 卡死或擦柱；1114g/h 收成本序第一條（西側線）＋碰巧 el +0.63，
-            -- 11/12 場 0 接觸。m 只換速度帽。
-            if not cut or (cut.comp == 0 and c.comp ~= 0) then cut = c end
-            if c.comp ~= 0 then break end
-        elseif w == "same" then
-            nsk = nsk + 1
-        else
-            if nn < 4 then
-                nn = nn + 1
-                notes[nn] = Drive.cutCandNote(w, g, sc.lin[q], sc.lout[q])
-            end
-            if why == "grid" or rank[w] > rank[why] then why = w end
-        end
-        if g.swept then
-            swept = swept + 1
-            if swept >= TUNE.CORNER_CUT_MAX then break end
+    local g = { kx = kx, ky = ky, vx = vx, vy = vy, R0 = R0, lvl = lvl, att = att,
+        inW = finite(sw and sw[iK - 1]) and sw[iK - 1] or 0, outW = finite(sw and sw[iK]) and sw[iK] or 0 }
+    local side, r = nil, Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_MAX, nil)
+    if not r.cut then
+        local nxt = r.roomed and att < UNSTICK_MAX and not s.blockRetryDone and "room"
+            or Drive.wideRaises(s, lvl) and "wide" or "out"
+        Drive.cutNone(s, playerNum, g, r, nil, nxt)
+        if nxt ~= "out" then return end
+        side, r = "out", Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_OUT_MAX, "out")
+        if not r.cut then
+            Drive.cutNone(s, playerNum, g, r, side, nil)
+            return
         end
     end
-    local ms = getTimestampMs() - t0
-    local sweeps = (s.sweepCount or 0) - sweeps0
-    if not cut then
-        local hp, hpn = Drive.cutHardDump(s, kx, ky, math.max(-uC, 2 * zarm) + 3)
-        -- 進場長不夠（room）＝車已過轉角前停點（Drive.cutStopNote 同一個 uStop）：差額交下一次倒車多退（Drive.unstickExtraM），
-        -- 退回停點再試（1114g；rc-prod-1114 R1 1114f van-a：第一次判堵已過第一道門，倒車兩次停在 K 前 6.1／9.6 m）
-        local runway = nil
-        if why == "room" then
-            runway = uC + zarm + MDADSensor.CORRIDOR_HALF - s.needHalf
-            if runway > 0 then
-                s.cutRunway = { att = att, m = math.min(runway, TUNE.UNSTICK_STEEP_MAX_M) }
-            else
-                runway = nil
-            end
-        end
-        diagEvent(s, playerNum, "cut", { phase = "none", why = why, kx = kx, ky = ky, lvl = lvl, np = np, nc = nc,
-            sweeps = sweeps, wms = Drive.replanElapsed(s), ms = ms, l = lP, nsk = nsk > 0 and nsk or nil, steep = runway,
-            c1 = notes[1], c2 = notes[2], c3 = notes[3], c4 = notes[4], hp = hp, hpn = hpn })
-        if getDebug() then -- telemetry: cut none 事件
-            print(string.format("%spn=%d corner cut none: K=(%.1f,%.1f) why=%s cand=%d pairs=%d", LOG, playerNum,
-                kx, ky, why, nc, np))
-        end
-        return
-    end
+    local cut = r.cut
     cut.lvl = lvl
     -- 改線段速度帽（1114g；Drive.cutCap）：掃掠淨距 m 照繞行同一套換速度（clearanceCapKmh、爬行地板 crawlFloorKmh），側向分量取
     -- 折角一半的正弦。rc-prod-1114 R1 1114f car-c：判堵（22 m 外路牌）把目標從 14.7 抬到 19.3 km/h，車在圓角出口內切 0.9 m 擦燈柱。
     local aLat = finite(s.safeLat) and s.safeLat > 0 and s.safeLat or 0
     cut.cap = math.max(MDADDynamics.crawlFloorKmh(cut.m, TUNE.DODGE_COMMIT_MIN_KMH, TUNE.DODGE_CRAWL_MID_KMH,
         TUNE.DODGE_CRAWL_MID_MARGIN_M), MDADDynamics.clearanceCapKmh(cut.m, TUNE.DODGE_CLEARANCE_RESERVE, 0.3, aLat,
-        math.sin(adh * 0.5)))
+        math.sin(g.adh * 0.5)))
+    if side then cut.cap = math.min(cut.cap, TUNE.CORNER_CUT_OUT_KMH) end
     s.cornerCut = cut
     s.pendingRouteWhy, s.nextRouteMs = "cut", 0
     local fresh, rcv = Drive.cutLadderReset(s, kx, ky)
     local w = math.min(cut.wIn, cut.wOut)
-    diagEvent(s, playerNum, "cut", { phase = "commit", kx = kx, ky = ky, tx = cut.tx, ty = cut.ty, lin = cut.lin,
-        lout = cut.lout, w = w < MDADCorridor.CUT_BIG and w or nil, r = cut.r, tier = cut.tier, lvl = lvl, np = np,
-        nc = nc, sweeps = sweeps, wms = Drive.replanElapsed(s), ms = ms, m = cut.m, cap = cut.cap, comp = cut.comp,
+    diagEvent(s, playerNum, "cut", { phase = "commit", side = side, kx = kx, ky = ky, tx = cut.tx, ty = cut.ty, lin = cut.lin,
+        lout = cut.lout, w = w < MDADCorridor.CUT_BIG and w or nil, r = cut.r, tier = cut.tier, lvl = lvl, np = r.np,
+        nc = r.nc, sweeps = r.sweeps, wms = Drive.replanElapsed(s), ms = r.ms, m = cut.m, cap = cut.cap, comp = cut.comp,
         mo = cut.mo, fresh = fresh, rcv = rcv }) -- 1114k comp：圓角追線落後前饋（右正、往彎外；0＝前饋過頭那條掃不過），mo：前饋過頭那條的淨距
     if getDebug() then -- telemetry: cut commit 事件
-        print(string.format("%spn=%d corner cut commit: K=(%.1f,%.1f) T=(%.1f,%.1f) lin=%.2f lout=%.2f r=%s tier=%s",
-            LOG, playerNum, kx, ky, cut.tx, cut.ty, cut.lin, cut.lout, tostring(cut.r), cut.tier))
+        print(string.format("%spn=%d corner cut commit: K=(%.1f,%.1f) T=(%.1f,%.1f) lin=%.2f lout=%.2f r=%s tier=%s side=%s",
+            LOG, playerNum, kx, ky, cut.tx, cut.ty, cut.lin, cut.lout, tostring(cut.r), cut.tier, side or "in"))
     end
 end
 

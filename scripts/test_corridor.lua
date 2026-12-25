@@ -992,11 +992,11 @@ do
         return { u1 = {}, v1 = {}, u2 = {}, v2 = {}, rr = {}, lin = {}, lout = {}, cost = {}, win = {}, wout = {} }
     end
     local NEED, LIM, STEP, ARM, ZONE = 1.4, 12, 0.5, 9, 40
-    local function run(px, py, pr, inner, maxPairs, sc)
+    local function run(px, py, pr, inner, maxPairs, sc, outer)
         sc = sc or newSc()
         local n = #px
         local found, tried, trunc = C.cornerCut(px, py, pr, n, 0, 0, 1, 0, 0, -1, inner or -1, NEED, LIM, LIM, STEP,
-            ARM, ARM, ZONE, maxPairs or 400, 4, sc)
+            ARM, ARM, ZONE, maxPairs or 400, 4, sc, outer)
         return found, tried, trunc, sc
     end
     -- (ok) 入臂原線上 u=−6 一根柱、內側 4.5m 再一根（r 0.15）＝內側一道門：可行 l_in ∈ [−2.95, −1.55]
@@ -1018,14 +1018,21 @@ do
     for x = -20, -1 do put(x, 0) end
     for x = -20, -1 do for y = -20, -1 do put(x, y) end end
     found = run(wx, wy, wr)
-    checkEq(found, 0, "(outer) 內側封死、外側空著：只取內側＝0 條（10-13 外側繞急彎照舊不做）")
+    checkEq(found, 0, "(outer) 內側封死、外側空著：預設只取內側＝0 條（外圈由 Driver 另外問）")
+    -- 同一份點雲問外圈（1225a）：只出外側的平移，內外不混搭。違規證明：outer 不翻方向＝0 條、紅
+    local fo, _, _, so = run(wx, wy, wr, -1, 400, nil, true)
+    local outOnly = fo >= 1
+    for q = 1, fo do if so.lin[q] < 0 or so.lout[q] < 0 then outOnly = false end end
+    checkTrue(outOnly, "(outer) outer 真：同一份點雲外側有候選、平移都在外側（found=" .. fo .. " lin=" .. tostring(so.lin[1]) .. " lout="
+        .. tostring(so.lout[1]) .. "）")
     -- 同一份點雲當右轉（內側變成 +y／+x，那一側是空的）＝找得到：上面的 0 條是「只取內側」造成的，不是格網壞掉
     found = run(wx, wy, wr, 1)
     checkTrue(found >= 1, "(outer) 對照：同一點雲換成右轉（內側＝空的那邊）就有候選（found=" .. found .. "）")
     for x = -20, 20 do for y = 1, 20 do put(x, y) end end
     for y = -20, 20 do put(1, y) end
     found = run(wx, wy, wr)
-    checkEq(found, 0, "(wall) 內外都封死：0 條")
+    fo = run(wx, wy, wr, -1, 400, nil, true)
+    checkTrue(found == 0 and fo == 0, "(wall) 內外都封死：內圈、外圈都 0 條")
     -- (pairs) 格網 625−1 對、上限 400：試滿 400 就截斷並回報
     found, tried, trunc = run({}, {}, {}, -1, 400)
     checkTrue(trunc == true and tried == 400 and found == 4,

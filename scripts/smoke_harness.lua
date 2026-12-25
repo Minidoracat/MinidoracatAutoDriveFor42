@@ -39167,10 +39167,15 @@ function drive.scenarioCornerCut()
             .. tostring(againSkip and againSkip.why) .. "）")
         s1.episodeAttempts = s1.episodeAttempts + 1
         Dr.cornerCutPlan(s1, dveh, 0)
-        local afterAtt = #cutEv("plan")
+        local function inner() -- 內圈那一輪的次數（第二級是最寬一級，內圈無解會接著試外圈，1225a）
+            local n = 0
+            for _, e in ipairs(cutEv("plan")) do if e.side == nil then n = n + 1 end end
+            return n
+        end
+        local afterAtt = inner()
         s1.sensor.wideDoneLevel = 2
         Dr.cornerCutPlan(s1, dveh, 0)
-        local afterLvl = #cutEv("plan")
+        local afterLvl = inner()
         checkTrue(again == 0 and afterAtt == 1 and afterLvl == 2,
             "(cut-once) 同 (K, 寬帶級, 嘗試) 不再試；嘗試、寬帶級變了才再試（again=" .. again .. " att=" .. afterAtt
                 .. " lvl=" .. afterLvl .. "）")
@@ -40705,6 +40710,242 @@ function drive.scenarioCutRC()
     drive.fillWorld(-2, 70, -7, 7)
 end
 drive.scenarioCutRC()
+
+function drive.scenarioCutOuter()
+    scenario("1225a：轉角外圈改線——德克丹橋東轉角（卡 #638）內圈無解才試外圈、限速 10；內圈有解、還能倒車、還會升寬帶、拖車都不試")
+    local Dr = MDAD.Drive
+    local T = Dr.debugTune()
+    local oldSandbox, oldVeh, oldApi = SandboxVars, dveh, MinidoracatMiniMapAPI
+    installNavApi(4)
+    local oldRoute, oldTx, oldTy, oldState = drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 40, RightLaneBias = 0 })
+    local oldKeep = Dr.keepRightTarget
+    Dr.keepRightTarget = function() return 0 end
+    local oldEvent, oldSample, events = MDADDiagnostics.event, MDADDiagnostics.sample, {}
+    MDADDiagnostics.event = function(_, name, a) events[#events + 1] = { name = name, a = a } end
+    MDADDiagnostics.sample = function() return true end
+    dveh = newVehicle({ battery = newItem("Base.CarBattery", { uses = 0.8 }), scriptName = "Base.CarNormal",
+        engineRunning = true, mass = 1200, speed = 0, maxSpeed = 80, bodyW = 1.62, bodyL = 4.74, wheelZ = 1.3297,
+        comX = 0, comZ = 0, profileFull = true, enginePower = 3000, brakingForce = 80,
+        wheelFriction = 1.7, tireFriction = 1.5 })
+    drive.fillWorld(7740, 7900, 5180, 5275)
+    -- 實機 mmdk122-k1／k3／c8／k2 的廢車（中心 x, y、角度、長、寬；角度 0＝車身南北向），外框每 0.3 m 一點 r 0.15（同 Sensor）
+    local LAY = {
+        k1 = { { 7878, 5252, 2, 4.24, 1.7 }, { 7876.2, 5245.3, 52, 4.74, 1.62 }, { 7876.4, 5238.9, 2, 4.74, 1.62 },
+            { 7877, 5227.5, -4, 4.24, 1.7 }, { 7865.2, 5248.7, 90, 3.9, 1.62 } },
+        k3 = { { 7876.6, 5251.7, 60, 4.24, 1.7 }, { 7876.1, 5245.2, 38, 4.74, 1.62 }, { 7876, 5238.5, -12, 4.74, 1.62 },
+            { 7876.3, 5233.7, 0, 4.74, 1.62 }, { 7876.6, 5228, -4, 3.9, 1.62 }, { 7865.3, 5248.7, 90, 4.74, 1.62 } },
+        c8 = { { 7876.8, 5251.5, -8, 4.24, 1.7 }, { 7876.2, 5245.8, 20, 4.24, 1.7 }, { 7876.35, 5233.5, -18, 4.74, 1.62 },
+            { 7876.5, 5227.5, 10, 4.74, 1.62 }, { 7865.8, 5248.35, 90, 4.74, 1.62 } },
+        k2 = { { 7876.2, 5255.9, 14, 4.24, 1.7 }, { 7876.2, 5250.6, 0, 4.74, 1.62 }, { 7876.7, 5244.4, -8, 4.74, 1.62 },
+            { 7876.4, 5239.4, 20, 4.74, 1.62 }, { 7876.9, 5233.3, 16, 4.74, 1.62 }, { 7876.9, 5227.3, 0, 4.74, 1.62 },
+            { 7865.2, 5248.1, 90, 4.74, 1.62 } },
+    }
+    local function cloud(name)
+        local P = {}
+        for _, w in ipairs(LAY[name]) do
+            local a = math.rad(w[3])
+            local ux, uy, hl, hw = math.sin(a), math.cos(a), w[4] / 2, w[5] / 2
+            local C = { { hl, hw }, { hl, -hw }, { -hl, -hw }, { -hl, hw } }
+            for i = 1, 4 do
+                local p, q = C[i], C[i % 4 + 1]
+                local n = math.floor(math.max(math.abs(q[1] - p[1]), math.abs(q[2] - p[2])) / 0.3)
+                for k = 0, n - 1 do
+                    local u, v = p[1] + (q[1] - p[1]) * k / n, p[2] + (q[2] - p[2]) * k / n
+                    P[#P + 1] = { w[1] + ux * u + uy * v, w[2] + uy * u - ux * v, 0.15 }
+                end
+            end
+        end
+        -- 橋的北、南護欄（格邊薄牆 r 0.26）與端柱（整格 r 0.7）
+        for x = 7850, 7872 do
+            for _, f in ipairs({ 0.25, 0.75 }) do
+                if x < 7870 then P[#P + 1] = { x + f, 5246, 0.26 } end
+                P[#P + 1] = { x + f, 5259, 0.26 }
+            end
+        end
+        P[#P + 1], P[#P + 2] = { 7870.5, 5246.5, 0.7 }, { 7873.5, 5259.5, 0.7 }
+        return P
+    end
+    local KX, KY = 7878.5, 5252.5
+    local OUT, INB = { KX, 5190, KX, KY, 7745, KY }, { 7745, KY, KX, KY, KX, 5190 }
+    local function setup(name, src, x, y, hd, ax, ay, lvl, steep)
+        Dr.stop(0, nil)
+        drive.nav.route = { pts = { src[1], src[2], src[3], src[4], src[5], src[6] }, segSurface = { "paved", "paved" },
+            segWidth = { 9.3, 9.3 } }
+        drive.nav.tx, drive.nav.ty, drive.nav.state = src[5], src[6], "ok"
+        dveh._x, dveh._y, dveh._speed, dveh._steering, dveh._stopped = x, y, 0, 0, true
+        dveh._engine, dveh._driver = true, dp
+        dp._vehicle, dp._dead, dp._local = dveh, false, true
+        setHeading(dveh, hd)
+        local okStart = Dr.start(dp)
+        local st = Dr.debugSession(0)
+        if not okStart or not st then
+            checkTrue(false, "(out) 前置：啟動失敗（" .. table.concat(drive.logs, " | "):sub(-600) .. "）")
+            error("outer cut fixture start failed")
+        end
+        for _ = 1, 20 do
+            if st.profile and st.profile.ready then break end
+            driveTick(dp, dveh)
+        end
+        st.diag = true
+        local sen, p, band = st.sensor, st.profile, lvl == 2 and 21 or 12
+        for _, k in ipairs({ "hardX", "hardY", "hardR", "hardB", "hardS", "hardL", "hardLc", "hardW" }) do sen[k] = sen[k] or {} end
+        local function projectSL(px, py)
+            local best, bs, bl = nil, nil, nil
+            for j = 1, p.n - 1 do
+                local L = p.segLen[j]
+                if L > 1e-9 then
+                    local tx, ty = math.cos(p.segH[j]), math.sin(p.segH[j])
+                    local dx, dy = px - p.x[j], py - p.y[j]
+                    local t = math.max(0, math.min(L, dx * tx + dy * ty))
+                    local d2 = (dx - tx * t) ^ 2 + (dy - ty * t) ^ 2
+                    if best == nil or d2 < best then best, bs, bl = d2, p.s[j] + t, -dx * ty + dy * tx end
+                end
+            end
+            return bs, bl
+        end
+        local n = 0
+        for _, q in ipairs(cloud(name)) do
+            local s0, l0 = projectSL(q[1], q[2])
+            if math.abs(l0) <= band + 1 then
+                n = n + 1
+                sen.hardX[n], sen.hardY[n], sen.hardR[n], sen.hardB[n] = q[1], q[2], q[3], 0
+                sen.hardS[n], sen.hardL[n], sen.hardLc[n], sen.hardW[n] = s0, l0, l0, q[3]
+            end
+        end
+        sen.hardN = n
+        sen.ready, sen.wideDone, sen.wideDoneLevel, sen.hardOverflow = true, true, lvl, false
+        sen.corridorHalf, sen.completedBandBias = band, 0
+        sen.scanS, sen.scanEndS, sen.unloaded = st.lastSNow - 5, st.lastSNow + 120, false
+        st.blocked, st.wideArmed, st.wideArmedS = true, true, st.lastSNow
+        st.blockHitX, st.blockHitY, st.blockS, st.blockSteepM = ax, ay, projectSL(ax, ay), steep or -1
+        st.pendingRouteWhy, st.pendingDetour, st.reapproach = nil, false, nil
+        dveh._speed = 0
+        for i = #events, 1, -1 do events[i] = nil end
+        return st
+    end
+    local function cutEv(phase, side)
+        local out = {}
+        for _, e in ipairs(events) do
+            if e.name == "cut" and e.a.phase == phase and (side == "any" or e.a.side == side) then out[#out + 1] = e.a end
+        end
+        return out
+    end
+    local S, E = math.pi / 2, 0
+    -- (out-commit) 內圈全滅、外圈承諾：k1／k3／c8 出城、k1 進城（停在轉角前停點）。跑道不夠（steep＞0，不會再升寬帶）＝第一級當場試；
+    --   內圈那筆 cut none 帶 next=out。違規證明：不試外圈（nxt 一律 room）＝紅。
+    local CASE = {
+        { "k1 出城", "k1", OUT, 7879.6, 5226.0, S, 7877.1, 5250.5, 1 }, { "k3 出城", "k3", OUT, 7879.3, 5225.6, S, 7877.5, 5251.2, 1 },
+        { "c8 出城", "c8", OUT, 7881.3, 5227.7, S, 7877.4, 5253.7, 1 }, { "k1 進城", "k1", INB, 7862.0, 5255.3, E, 7877.1, 5252.9, -1 },
+    }
+    for _, c in ipairs(CASE) do
+        local st = setup(c[2], c[3], c[4], c[5], c[6], c[7], c[8], 1, 1)
+        Dr.cornerCutPlan(st, dveh, 0)
+        local n1, cm, cut = cutEv("none")[1], cutEv("commit", "out")[1], st.cornerCut
+        checkTrue(n1 ~= nil and n1.next == "out" and cm ~= nil and cut ~= nil and st.pendingRouteWhy == "cut" and #cutEv("commit") == 0
+                and cm.lin * c[9] <= 0 and cm.lout * c[9] <= 0 and cm.lin + cm.lout ~= 0 and cm.cap <= 10 and cm.m > 0,
+            "(out-commit) " .. c[1] .. "：內圈無解（" .. tostring(n1 and n1.why) .. "）→外圈承諾（" .. (cm and string.format(
+                "T=%.1f,%.1f lin=%.1f lout=%.1f r=%.2f m=%.2f cap=%.1f sweeps=%d", cm.tx, cm.ty, cm.lin, cm.lout, cm.r, cm.m, cm.cap,
+                cm.sweeps) or "沒有承諾") .. "）")
+    end
+    -- (out-cap) 外圈的速度帽不超過 CORNER_CUT_OUT_KMH。違規證明：不夾＝紅
+    do
+        local old, c = T.CORNER_CUT_OUT_KMH, CASE[1]
+        T.CORNER_CUT_OUT_KMH = 7
+        local st = setup(c[2], c[3], c[4], c[5], c[6], c[7], c[8], 1, 1)
+        Dr.cornerCutPlan(st, dveh, 0)
+        T.CORNER_CUT_OUT_KMH = old
+        checkTrue(st.cornerCut ~= nil and st.cornerCut.cap == 7, "(out-cap) 外圈限速（cap=" .. tostring(st.cornerCut and st.cornerCut.cap) .. "）")
+    end
+    -- (out-wide) 不缺跑道、第一級＝wideJudge 會升第二級重掃：這一級只試內圈（next=wide），第二級才試外圈。違規證明：不等＝紅
+    do
+        local c = CASE[1]
+        local st = setup(c[2], c[3], c[4], c[5], c[6], c[7], c[8], 1, -1)
+        Dr.cornerCutPlan(st, dveh, 0)
+        local n1 = cutEv("none")[1]
+        local ok1 = n1 ~= nil and n1.next == "wide" and #cutEv("plan", "out") == 0 and st.cornerCut == nil
+        st = setup(c[2], c[3], c[4], c[5], c[6], c[7], c[8], 2, -1)
+        Dr.cornerCutPlan(st, dveh, 0)
+        checkTrue(ok1 and cutEv("commit", "out")[1] ~= nil, "(out-wide) 還會升寬帶級＝先不試（next=" .. tostring(n1 and n1.next)
+            .. "），最寬一級才試（commit=" .. tostring(cutEv("commit", "out")[1] ~= nil) .. "）")
+    end
+    -- (out-room) 有內圈候選只差進場長、還倒得了車＝先倒車（next=room、不跑外圈；進場差額照舊記給倒車）；倒車額度用完、或這次倒車已被
+    --   後方擋過才試。違規證明：不看 roomed＝紅
+    do
+        local st = setup("k1", INB, 7869.5, 5255.1, E, 7877.1, 5252.9, 1, 1)
+        Dr.cornerCutPlan(st, dveh, 0)
+        local n1 = cutEv("none")[1]
+        local ok1 = n1 ~= nil and n1.next == "room" and #cutEv("plan", "out") == 0 and st.cornerCut == nil
+            and (n1.why ~= "room" or st.cutRunway ~= nil)
+        st = setup("k1", INB, 7869.5, 5255.1, E, 7877.1, 5252.9, 1, 1)
+        st.episodeAttempts = 3
+        Dr.cornerCutPlan(st, dveh, 0)
+        local last = #cutEv("plan", "out")
+        st = setup("k1", INB, 7869.5, 5255.1, E, 7877.1, 5252.9, 1, 1)
+        st.blockRetryDone = true
+        Dr.cornerCutPlan(st, dveh, 0)
+        checkTrue(ok1 and last == 1 and #cutEv("plan", "out") == 1, "(out-room) 內圈只差進場長＝先倒車（why=" .. tostring(n1 and n1.why)
+            .. " next=" .. tostring(n1 and n1.next) .. "）；額度用完、倒不了才試外圈（" .. last .. "／" .. #cutEv("plan", "out") .. "）")
+    end
+    -- (out-k2) k2 外圈也沒路（廢車壓到橋南側）：判堵錨在轉角區外＝不跑；硬把錨放進轉角：內圈有解就用內圈、外圈自己問也無解
+    do
+        local st = setup("k2", OUT, 7875.4, 5204.3, S, 7877.2, 5224.9, 1, 1)
+        Dr.cornerCutPlan(st, dveh, 0)
+        local ok1 = st.cornerCut == nil and #cutEv("plan", "any") == 0
+        st = setup("k2", OUT, 7875.4, 5204.3, S, 7876.9, 5250.5, 1, 1)
+        Dr.cornerCutPlan(st, dveh, 0)
+        local ok2 = cutEv("commit")[1] ~= nil and #cutEv("plan", "out") == 0
+        st = setup("k2", OUT, 7875.4, 5204.3, S, 7876.9, 5250.5, 1, 1)
+        local iK, dh = Dr.cornerZoneOf(OUT, 7876.9, 5250.5, 7875.4, 5204.3, st.vehicleProfile.rMin * T.KIN_PROOF_RMIN_K, st.bodyReach, 12)
+        local g = { kx = KX, ky = KY, vx = 7875.4, vy = 5204.3, R0 = st.vehicleProfile.rMin * T.KIN_PROOF_RMIN_K, lvl = 1, att = 0,
+            inW = 9.3, outW = 9.3 }
+        local r = Dr.cutSide(st, 0, g, OUT, iK, dh, T.CORNER_CUT_OUT_MAX, "out")
+        checkTrue(ok1 and ok2 and r.cut == nil, "(out-k2) 錨在區外不跑（" .. tostring(ok1) .. "）、內圈有解只用內圈（" .. tostring(ok2)
+            .. "）、外圈無解（" .. tostring(r.why) .. "）")
+    end
+    -- (out-tow) 拖車照舊排除
+    do
+        local c = CASE[1]
+        local st = setup(c[2], c[3], c[4], c[5], c[6], c[7], c[8], 1, 1)
+        local oldTry = Dr.towExitTry
+        Dr.towExitTry = function() return false end
+        st.tow = { trailLen = 0, L2 = 0 }
+        Dr.cornerCutPlan(st, dveh, 0)
+        st.tow, Dr.towExitTry = nil, oldTry
+        local sk = cutEv("skip")[1]
+        checkTrue(sk ~= nil and sk.why == "tow" and #cutEv("plan", "any") == 0 and st.cornerCut == nil,
+            "(out-tow) 拖車不改線（skip=" .. tostring(sk and sk.why) .. "）")
+    end
+    -- (out-stop) 停止線預檢：k1 進城內圈格網無解、外圈有解＝停在轉角前停點（cut stop side=out；車心 x ≈ 7862）；外圈也無解＝照舊。
+    --   違規證明：cutStopNote 不問外圈＝紅
+    do
+        local st = setup("k1", INB, 7835, 5255.3, E, 7877.1, 5252.9, 1, -1)
+        st.sensor.corridorHalf, st.sensor.wideDone, st.wideArmed, st.wideArmedS = 7, false, false, nil
+        local d0 = Dr.blockStopDist(st)
+        Dr.cutStopNote(st, dveh, 0)
+        local ev, d1 = cutEv("stop", "out")[1], Dr.blockStopDist(st)
+        local xStop = 7877.1 - math.sqrt(math.max(0, d1 * d1 - 2.4 * 2.4))
+        local og = Dr.cutGrid
+        st.cutStop = nil
+        for i = #events, 1, -1 do events[i] = nil end
+        Dr.cutGrid = function(...)
+            if select(6, ...) then return 0 end
+            return og(...)
+        end
+        Dr.cutStopNote(st, dveh, 0)
+        Dr.cutGrid = og
+        local sk = cutEv("skip")[1]
+        checkTrue(ev ~= nil and d1 > d0 and math.abs(xStop - 7862) < 1.5 and st.cutStop == nil and sk ~= nil and sk.kind == "stop"
+                and sk.why == "grid",
+            string.format("(out-stop) 停止線 %.1f→%.1f m，停在 x=%.1f（留得出跑道）；外圈也無解＝%s", d0, d1, xStop, tostring(sk and sk.why)))
+    end
+    Dr.stop(0, nil)
+    MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
+    Dr.keepRightTarget = oldKeep
+    SandboxVars, dveh, MinidoracatMiniMapAPI = oldSandbox, oldVeh, oldApi
+    drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
+end
+drive.scenarioCutOuter()
 
 -- 1114h 終點到站形狀（Drive.endArriveTol／Drive.endFit；裁定 B：挪不進照舊承諾）。rc-prod-1114 R1 1114g 6/6 過了轉角後，
 -- 寬帶繞行 offL −12.5 的群一路延到終點後（car-a c 162.6＞路線長 161.5），線到終點還在 −12.5，車停在離目標 12 m、調頭迴圈 StopStuck。

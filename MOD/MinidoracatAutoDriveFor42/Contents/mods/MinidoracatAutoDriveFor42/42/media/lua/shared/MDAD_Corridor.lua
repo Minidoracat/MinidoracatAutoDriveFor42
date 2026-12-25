@@ -561,11 +561,12 @@ end
 -- 轉角改線格網（1017j，design-raven 方案二；Driver Drive.cornerCutPlan 的候選篩選）
 -- ---------------------------------------------------------------------------
 -- MDADCorridor.cornerCut(hx, hy, hr, hn, kx, ky, ix, iy, ox, oy, inner, needHalf, limIn, limOut, step,
---         armIn, armOut, zoneR, maxPairs, maxOut, sc)
+--         armIn, armOut, zoneR, maxPairs, maxOut, sc, outer)
 --     hx/hy/hr ＝ 硬點世界座標與規劃半徑（Sensor hardX／hardY／hardR，唯讀）；hn 有效筆數。
 --     K＝(kx,ky) 路線轉角頂點；(ix,iy)／(ox,oy)＝入彎臂／出彎臂單位方向。inner＝內側號（右轉 +1、左轉 −1，
 --       l 正號＝行進方向右側，同 plan）。
---     格網 l_in × l_out：只取內側（l·inner ≥ 0），步長 step，上限 limIn／limOut（帶半寬 − needHalf）；(0,0)＝原線不算。
+--     格網 l_in × l_out：只取內側（l·inner ≥ 0），outer 真＝只取外側（l·inner ≤ 0，1225a；內側無解才由 Driver 問），兩側不混搭；
+--       步長 step，上限 limIn／limOut（帶半寬 − needHalf）；(0,0)＝原線不算。
 --       每一對：T＝兩條偏移線（入臂平移 l_in、出臂平移 l_out）的交點；入臂窗 [T−armIn, T+needHalf]、出臂窗 [T−needHalf, T+armOut]
 --       （越過 T 一個 needHalf：車身轉過 T 時前後角會擺到兩臂延長線外側）內
 --       每個硬點都要離偏移線 ≥ 半徑＋needHalf（同 laneFree 的判法，位置用世界座標投影到兩臂的局部座標）。
@@ -580,7 +581,7 @@ local CUT_BIG = 1e9
 MDADCorridor.CUT_BIG = CUT_BIG
 local function isNum(v) return type(v) == "number" and v * 0 == 0 end
 function MDADCorridor.cornerCut(hx, hy, hr, hn, kx, ky, ix, iy, ox, oy, inner, needHalf,
-        limIn, limOut, step, armIn, armOut, zoneR, maxPairs, maxOut, sc)
+        limIn, limOut, step, armIn, armOut, zoneR, maxPairs, maxOut, sc, outer)
     if type(hx) ~= "table" or type(hy) ~= "table" or type(sc) ~= "table" or type(sc.rr) ~= "table"
             or not isNum(hn) or hn < 0 or floor(hn) ~= hn
             or not isFinitePos(step) or not isFinitePos(zoneR) or not isFinitePos(needHalf)
@@ -615,6 +616,7 @@ function MDADCorridor.cornerCut(hx, hy, hr, hn, kx, ky, ix, iy, ox, oy, inner, n
     local jMax = floor(limOut / step + 1e-9)
     if iMax < 0 then iMax = 0 end
     if jMax < 0 then jMax = 0 end
+    local dir = outer and -inner or inner
     local found, tried, truncated = 0, 0, false
     for k = 1, iMax + jMax do
         local i0, i1 = k - jMax, k
@@ -626,7 +628,7 @@ function MDADCorridor.cornerCut(hx, hy, hr, hn, kx, ky, ix, iy, ox, oy, inner, n
                 break
             end
             tried = tried + 1
-            local lin, lout = inner * i * step, inner * (k - i) * step
+            local lin, lout = dir * i * step, dir * (k - i) * step
             -- T＝K＋lin·n_in＋t·d_in，t 使 T 落在出臂偏移線上；ut／upt＝T 在入臂／出臂的 u
             local ut = (lout - lin * cs) / -sn
             local upt = lin * sn + ut * cs
