@@ -618,6 +618,7 @@ function MDADCorridor.cornerCut(hx, hy, hr, hn, kx, ky, ix, iy, ox, oy, inner, n
     if jMax < 0 then jMax = 0 end
     local dir = outer and -inner or inner
     local found, tried, truncated = 0, 0, false
+    local pb = 0 -- 上一對被哪個點擋住：相鄰的對多半是同一個點擋，先看它（結果不變；全滅的格網省下大半）
     for k = 1, iMax + jMax do
         local i0, i1 = k - jMax, k
         if i0 < 0 then i0 = 0 end
@@ -633,15 +634,18 @@ function MDADCorridor.cornerCut(hx, hy, hr, hn, kx, ky, ix, iy, ox, oy, inner, n
             local ut = (lout - lin * cs) / -sn
             local upt = lin * sn + ut * cs
             local inLo, inHi, outLo, outHi = ut - armIn, ut + needHalf, upt - needHalf, upt + armOut
-            local win, wout, ok = CUT_BIG, CUT_BIG, true
-            for p = 1, zn do
+            local cost = (lin < 0 and -lin or lin) + (lout < 0 and -lout or lout) + sqrt(ut * ut + lin * lin)
+            -- 池滿又不比最後一名便宜＝排不進去，不必逐點驗
+            local win, wout, ok = CUT_BIG, CUT_BIG, found < maxOut or cost < oCost[maxOut]
+            for q = pb > 0 and 0 or 1, ok and zn or -1 do
+                local p = q == 0 and pb or q
                 local r = rr[p]
                 local u = u1[p]
                 if u >= inLo and u <= inHi then
                     local d = v1[p] - lin
                     local ad = d < 0 and -d or d
                     if ad < r + needHalf then
-                        ok = false
+                        ok, pb = false, p
                         break
                     end
                     if d * inner > 0 and ad - r < win then win = ad - r end
@@ -651,14 +655,13 @@ function MDADCorridor.cornerCut(hx, hy, hr, hn, kx, ky, ix, iy, ox, oy, inner, n
                     local d = v2[p] - lout
                     local ad = d < 0 and -d or d
                     if ad < r + needHalf then
-                        ok = false
+                        ok, pb = false, p
                         break
                     end
                     if d * inner > 0 and ad - r < wout then wout = ad - r end
                 end
             end
             if ok then
-                local cost = (lin < 0 and -lin or lin) + (lout < 0 and -lout or lout) + sqrt(ut * ut + lin * lin)
                 -- 插入排序（保留前 maxOut 條）
                 local at = found + 1
                 while at > 1 and oCost[at - 1] > cost do at = at - 1 end

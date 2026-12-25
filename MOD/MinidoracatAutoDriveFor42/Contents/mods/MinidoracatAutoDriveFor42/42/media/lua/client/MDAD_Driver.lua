@@ -16819,8 +16819,8 @@ function Drive.cutStopNote(s, vehicle, playerNum)
     local side = nil
     if not same then
         local rw = Drive.cutArmsWhy(pts, iK, ix, iy, ox, oy, uStop, 3 * arm)
-        if not rw and Drive.cutGrid(s, pts, iK, dh, TUNE.CORNER_CUT_MAX, false) < 1 then
-            if Drive.cutGrid(s, pts, iK, dh, TUNE.CORNER_CUT_MAX, true) < 1 then rw = "grid" else side = "out" end
+        if not rw and Drive.cutGrid(s, pts, iK, dh, 1, false) < 1 then -- 只問有沒有解：留 1 條就夠
+            if Drive.cutGrid(s, pts, iK, dh, 1, true) < 1 then rw = "grid" else side = "out" end
         end
         if rw then
             s.cutStop = nil
