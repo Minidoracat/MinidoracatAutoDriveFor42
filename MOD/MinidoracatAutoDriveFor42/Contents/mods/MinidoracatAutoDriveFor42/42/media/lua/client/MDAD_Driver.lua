@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1225e"
+Drive.REV = "1225f"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -16180,27 +16180,28 @@ function Drive.cutPassU(c, uB, sen, mi, halfL, mi2)
 end
 
 -- 車已經過完改線（1114i）：車心沿出臂座標超過 c.passU（Drive.cutPassU）。丟改線（cut drop passed）與放速度帽共用。
--- 外圈（1225a）要等車尾過併回原路線那一點 M（c.uM；c.outU＝車尾過 M 的車心）。併回後路線可能馬上又轉彎、甚至折回平行的街，沿出臂量
--- 永遠到不了：記住離 M 最近的距離 c.dM，靠近過又離開超過車尾＝過了；過了就記住（c.outDone），折回來不再算沒過。
+-- 外圈（1225a）看 Drive.cutOutPassed 記住的結果。
 function Drive.cutPassed(c, vx, vy)
+    if c.outU then return c.outDone == true end
+    return (vx - c.kx) * c.ox + (vy - c.ky) * c.oy > c.passU
+end
+
+-- 外圈過完了沒（1225f；每幀由 Drive.cutCap 問，過了就記住 c.outDone）：車心過 B 之後，併回原路線那一點 M（c.uM）沿車頭方向落在車尾後面
+-- （直走時＝沿出臂座標過 c.outU）。不只看沿出臂的座標：併回後路線可能馬上又轉彎、折回平行的街，座標永遠到不了 outU；也不看離 M 多遠：
+-- M 前倒車一樣會離開。(fx, fy)＝車頭單位向量。
+function Drive.cutOutPassed(c, vx, vy, fx, fy)
     local dx, dy = vx - c.kx, vy - c.ky
-    local u = dx * c.ox + dy * c.oy
-    if not c.outU then return u > c.passU end
-    if not c.outDone and u > c.passU then
-        local mx, my = dx - c.uM * c.ox, dy - c.uM * c.oy
-        local d = math.sqrt(mx * mx + my * my)
-        if not c.dM or d < c.dM then c.dM = d end
-        c.outDone = u > c.outU or (c.dM <= MDADSensor.CORRIDOR_HALF and d > c.dM + c.outU - c.uM)
-    end
-    return c.outDone == true
+    return dx * c.ox + dy * c.oy > c.uB
+        and (dx - c.uM * c.ox) * fx + (dy - c.uM * c.oy) * fy > c.outU - c.uM
 end
 
 -- 改線段速度帽（1114g）：持有改線、車還沒過完（Drive.cutPassed）＝目標不超過承諾時算的 c.cap（Drive.cornerCutPlan；掃掠淨距換的
 -- 速度），判堵、繞行、守護各模式都套（rc-prod-1114 R1 1114f car-c：判堵後的接近包絡把車在圓角出口加到 19.8 km/h）。
 -- s.cutCapKmh／s.cutHeld＝這一幀改線還持有（帽低於 MIN_EXEC 時 Drive.crawlIntentArg 歸 CRAWL、GO 的 MIN_EXEC 地板不抬，
 -- 同 proofTightCap；常駐 lane 釘在改線上，見 stepFollow 掃描輪）。過完由 Drive.cornerCutFor／cornerCutPlan 丟改線。
-function Drive.cutCap(s, targetSpeed, vx, vy)
+function Drive.cutCap(s, targetSpeed, vx, vy, fx, fy)
     local c = s.cornerCut
+    if c and c.outU and not c.outDone then c.outDone = Drive.cutOutPassed(c, vx, vy, fx, fy) end
     if not c or not finite(c.cap) or Drive.cutPassed(c, vx, vy) then
         s.cutCapKmh, s.cutHeld = nil, false
         return targetSpeed
@@ -16354,7 +16355,7 @@ function Drive.cornerCutTry(s, g, lin, lout, win, wout)
     local uM = uB + math.max(zarm, 3 * alout)
     m = m + 1
     cx[m], cy[m], ck[m - 1] = g.kx + uM * g.ox, g.ky + uM * g.oy, 4
-    local c = { kx = g.kx, ky = g.ky, ix = g.ix, iy = g.iy, ox = g.ox, oy = g.oy, uP = uP, uM = uM,
+    local c = { kx = g.kx, ky = g.ky, ix = g.ix, iy = g.iy, ox = g.ox, oy = g.oy, uP = uP, uB = uB, uM = uM,
         cn = m, cx = cx, cy = cy, ck = ck, wIn = win, wOut = wout, lin = lin, lout = lout,
         tx = cx[tm], ty = cy[tm] }
     -- 拼接的底線＝cutover 時 profileRouteOf 拼的同一條（despike(s.route)，1114n）：s.profileRoute 可能多了越野接線（approachRoute
@@ -20369,7 +20370,7 @@ local function stepFollow(s, vehicle, playerNum, now)
         targetSpeed = Drive.lagGuardCap(s, targetSpeed, vx, vy)
         -- 停下之後的窄線爬行（Drive.proofTightCap；Drive.proofTightArm 在承諾時武裝）
         targetSpeed = Drive.proofTightCap(s, targetSpeed, vx, vy, playerNum)
-        targetSpeed = Drive.cutCap(s, targetSpeed, vx, vy) -- 改線段速度帽（1114g）
+        targetSpeed = Drive.cutCap(s, targetSpeed, vx, vy, fx, fy) -- 改線段速度帽（1114g）
 
         s.startNearCap = nil
         if Drive.startGuardApplies(s) then

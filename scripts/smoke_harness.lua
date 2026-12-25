@@ -40870,18 +40870,28 @@ function drive.scenarioCutOuter()
         local cut = st.cornerCut
         -- 車心在併回原路線那一點（uM）前 1 m：還在斜接段，照樣限速；車尾過了 uM 才放
         local uM, halfL = cut and cut.uM or 0, st.vehicleProfile.halfL
-        local near = cut and Dr.cutCap(st, 40, KX - (uM - 1), KY)
-        local past = cut and Dr.cutCap(st, 40, KX - (uM + halfL + 0.1), KY)
+        local near = cut and Dr.cutCap(st, 40, KX - (uM - 1), KY, -1, 0)
+        local past = cut and Dr.cutCap(st, 40, KX - (uM + halfL + 0.1), KY, -1, 0)
         checkTrue(cut ~= nil and cut.cap == 7 and near == 7 and past == 40, string.format(
             "(out-cap) 外圈限速 %s，到併回點（uM %.1f）前 %s、車尾過後 %s", tostring(cut and cut.cap), uM, tostring(near), tostring(past)))
         -- 併回點後 1 m 路線就轉 90°、走 8 m 再轉 90° 折回平行的街：車尾過併回點就放，折回去也不再限速（沿出臂投影一路變小）。
-        --   違規證明：只看投影、或過了不記住＝紅
-        if cut then cut.outDone, cut.dM = nil, nil end
-        local got = {}
-        for _, p in ipairs({ { -1, 0 }, { 0.8, 0.5 }, { 1, 2 }, { 1, 4 }, { 0, 8 }, { -10, 8 }, { -40, 8 } }) do
-            got[#got + 1] = tostring(cut and Dr.cutCap(st, 40, KX - (uM + p[1]), KY + p[2]))
+        --   p＝離併回點的（沿出臂, 橫向）與車頭（沿出臂, 橫向）。違規證明：只看投影、或過了不記住＝紅
+        local function drive(ps)
+            if cut then cut.outDone = nil end
+            local got = {}
+            for _, p in ipairs(ps) do
+                got[#got + 1] = tostring(cut and Dr.cutCap(st, 40, KX - (uM + p[1]), KY + p[2], -p[3], p[4]))
+            end
+            return table.concat(got, ",")
         end
-        checkTrue(table.concat(got, ",") == "7,7,7,40,40,40,40", "(out-cap) 併回後連轉兩個直角折回：" .. table.concat(got, ","))
+        local fold = drive({ { -1, 0, 1, 0 }, { 0.8, 0.5, 0.7, 0.7 }, { 1, 2, 0, 1 }, { 1, 4, 0, 1 }, { 0, 8, -1, 0 }, { -10, 8, -1, 0 }, { -40, 8, -1, 0 } })
+        checkTrue(fold == "7,7,7,40,40,40,40", "(out-cap) 併回後連轉兩個直角折回：" .. fold)
+        -- 併回點前 1 m 判堵、倒車 3 m 再走：還沒過，照樣限速。違規證明：看「靠近過又離開」＝紅
+        local back = drive({ { -1, 0, 1, 0 }, { -4, 0, 1, 0 }, { -1, 0, 1, 0 }, { 2.6, 0, 1, 0 } })
+        checkTrue(back == "7,7,7,40", "(out-cap) 併回點前倒車再走：" .. back)
+        -- 併回點旁還在繞行（橫向偏 8 m、離併回點一直超過 7 m）、過 1 m 就跟著路轉走：照樣會放。違規證明：要求曾靠近 7 m 內＝紅
+        local wide = drive({ { -6, -8, 1, 0 }, { 0, -8, 1, 0 }, { 1, -10, 0, -1 }, { 1, -30, 0, -1 } })
+        checkTrue(wide == "7,7,40,40", "(out-cap) 繞著併回點走過去再轉彎：" .. wide)
     end
     -- (out-wide) 不缺跑道、第一級＝wideJudge 會升第二級重掃：這一級只試內圈（next=wide），第二級才試外圈。違規證明：不等＝紅
     do
