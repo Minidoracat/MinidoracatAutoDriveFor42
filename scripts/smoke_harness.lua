@@ -40872,12 +40872,16 @@ function drive.scenarioCutOuter()
         local uM, halfL = cut and cut.uM or 0, st.vehicleProfile.halfL
         local near = cut and Dr.cutCap(st, 40, KX - (uM - 1), KY)
         local past = cut and Dr.cutCap(st, 40, KX - (uM + halfL + 0.1), KY)
-        -- 併回點後 1 m 路線就轉走（沿出臂投影停在 uM＋1）：剛轉 5 m 照樣限速，離開出臂 30 m 要放。違規證明：不看橫向＝紅
-        local bend = cut and Dr.cutCap(st, 40, KX - (uM + 1), KY + 5)
-        local away = cut and Dr.cutCap(st, 40, KX - (uM + 1), KY + 30)
-        checkTrue(cut ~= nil and cut.cap == 7 and near == 7 and past == 40 and bend == 7 and away == 40, string.format(
-            "(out-cap) 外圈限速 %s，到併回點（uM %.1f）前 %s、車尾過後 %s；併回後馬上再轉彎：剛轉 %s、離開後 %s",
-            tostring(cut and cut.cap), uM, tostring(near), tostring(past), tostring(bend), tostring(away)))
+        checkTrue(cut ~= nil and cut.cap == 7 and near == 7 and past == 40, string.format(
+            "(out-cap) 外圈限速 %s，到併回點（uM %.1f）前 %s、車尾過後 %s", tostring(cut and cut.cap), uM, tostring(near), tostring(past)))
+        -- 併回點後 1 m 路線就轉 90°、走 8 m 再轉 90° 折回平行的街：車尾過併回點就放，折回去也不再限速（沿出臂投影一路變小）。
+        --   違規證明：只看投影、或過了不記住＝紅
+        if cut then cut.outDone, cut.dM = nil, nil end
+        local got = {}
+        for _, p in ipairs({ { -1, 0 }, { 0.8, 0.5 }, { 1, 2 }, { 1, 4 }, { 0, 8 }, { -10, 8 }, { -40, 8 } }) do
+            got[#got + 1] = tostring(cut and Dr.cutCap(st, 40, KX - (uM + p[1]), KY + p[2]))
+        end
+        checkTrue(table.concat(got, ",") == "7,7,7,40,40,40,40", "(out-cap) 併回後連轉兩個直角折回：" .. table.concat(got, ","))
     end
     -- (out-wide) 不缺跑道、第一級＝wideJudge 會升第二級重掃：這一級只試內圈（next=wide），第二級才試外圈。違規證明：不等＝紅
     do

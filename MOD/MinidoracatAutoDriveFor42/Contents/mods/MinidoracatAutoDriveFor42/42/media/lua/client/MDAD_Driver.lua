@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1225d"
+Drive.REV = "1225e"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -16180,12 +16180,19 @@ function Drive.cutPassU(c, uB, sen, mi, halfL, mi2)
 end
 
 -- 車已經過完改線（1114i）：車心沿出臂座標超過 c.passU（Drive.cutPassU）。丟改線（cut drop passed）與放速度帽共用。
--- 外圈（1225a）另有 c.outU＝車尾過併回原路線那一點；併回後路線馬上又轉彎＝沿出臂量永遠到不了，橫向離開出臂也算過完。
+-- 外圈（1225a）要等車尾過併回原路線那一點 M（c.uM；c.outU＝車尾過 M 的車心）。併回後路線可能馬上又轉彎、甚至折回平行的街，沿出臂量
+-- 永遠到不了：記住離 M 最近的距離 c.dM，靠近過又離開超過車尾＝過了；過了就記住（c.outDone），折回來不再算沒過。
 function Drive.cutPassed(c, vx, vy)
     local dx, dy = vx - c.kx, vy - c.ky
     local u = dx * c.ox + dy * c.oy
-    if u <= c.passU then return false end
-    return not c.outU or u > c.outU or math.abs(dy * c.ox - dx * c.oy) > math.abs(c.lout) + MDADSensor.CORRIDOR_HALF
+    if not c.outU then return u > c.passU end
+    if not c.outDone and u > c.passU then
+        local mx, my = dx - c.uM * c.ox, dy - c.uM * c.oy
+        local d = math.sqrt(mx * mx + my * my)
+        if not c.dM or d < c.dM then c.dM = d end
+        c.outDone = u > c.outU or (c.dM <= MDADSensor.CORRIDOR_HALF and d > c.dM + c.outU - c.uM)
+    end
+    return c.outDone == true
 end
 
 -- 改線段速度帽（1114g）：持有改線、車還沒過完（Drive.cutPassed）＝目標不超過承諾時算的 c.cap（Drive.cornerCutPlan；掃掠淨距換的
@@ -17171,7 +17178,7 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
         math.sin(g.adh * 0.5)))
     if side then -- 外圈整段限速：車尾過了併回原路線那一點（uM）才算過完
         cut.cap = math.min(cut.cap, TUNE.CORNER_CUT_OUT_KMH)
-        cut.outU = cut.uM + vp.halfL
+        cut.outU = math.max(cut.passU, cut.uM + vp.halfL)
     end
     s.cornerCut = cut
     s.pendingRouteWhy, s.nextRouteMs = "cut", 0
