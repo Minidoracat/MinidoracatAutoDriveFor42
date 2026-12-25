@@ -265,12 +265,62 @@ end
 -- 小豬、小羊）長到門檻以上就算大型。讀不到體重一律當大型。
 MDADSensor.ANIMAL_BIG_KG = 20
 
--- 動態物件的軟避讓種類：IsoAnimal 繼承 IsoPlayer（IsoAnimal.java:123），要先判動物。
--- 回 "animal"／"small"／"player"，或 nil（不收：死亡、被抱著、在車上——含自己這台的駕駛與乘客）。
+-- 在自己這台車的車廂裡走動的隊友（issue #14）：KK 移動基地 ANCHOR 讓人離開座位在車廂裡走，這時 getVehicle()＝nil、座標跟著車，
+-- 看起來就像一直站在車前的行人。三件事都成立才算車廂裡，沒裝 ANCHOR 或任何一件讀不到＝照舊當行人：
+--   1 ANCHOR 說他在 vehicle 上（AnchorRuntime.active；別台車不算）。
+--   2 多人時，伺服器最近送來的車廂名單也有他。ANCHOR 每 100 ms 送一份；連線出狀況時，1 會停在舊值、還把他的座標寫回車廂裡。
+--     名單 1.5 秒沒更新就不採信：下車落點離車頭 12 公尺，要每秒跑 8 公尺才趕得到車前。
+--   3 座標在車廂地板上（ANCHOR Cabin.CORE：左右各 1.5、前後各 4 公尺；車頭在 5.8）。下車訊息還沒到時，車外的人照停。
+--     ANCHOR 用 getWorldPos(x, 0, z) 擺人，這裡照同一條反算（上下坡、側傾都準）；getLocalPos 把高度當 0，會差幾十公分，不能用。
+MDADSensor.CABIN_HALF_W, MDADSensor.CABIN_HALF_L, MDADSensor.CABIN_FRESH_MS = 1.5, 4, 1500
+local cabin, cabinAt = nil, 0
+function MDADSensor.onServerCommand(module, command, args)
+    if command ~= "snapshot" or Anchor == nil or module ~= Anchor.MOD_ID then return end
+    local now = getTimestampMs()
+    -- 指令不保證照順序到，晚到的舊名單不蓋新的；手上的已過期就照收（伺服器重開後編號從頭算）
+    if cabin and args.sync <= cabin.sync and now - cabinAt <= MDADSensor.CABIN_FRESH_MS then return end
+    cabin, cabinAt = args, now
+end
+if Events and Events.OnServerCommand then Events.OnServerCommand.Add(MDADSensor.onServerCommand) end
+function MDADSensor.cabinListed(mo, vehicle)
+    local age = getTimestampMs() - cabinAt
+    if age < 0 or age > MDADSensor.CABIN_FRESH_MS then -- 負的＝這台電腦的時鐘被往回調過
+        cabinAt = 0 -- 作廢到下一份來為止，時鐘走回來也不能復活
+        return false
+    end
+    for _, r in ipairs(cabin.riders) do
+        if r.player == mo:getOnlineID() then return r.vehicle == vehicle:getId() end
+    end
+    return false
+end
+function MDADSensor.cabinHolds(mo, vehicle, vec)
+    if AnchorRuntime.active(mo) ~= vehicle then return false end
+    if isClient() and not MDADSensor.cabinListed(mo, vehicle) then return false end
+    -- Java 方法裡丟錯時引擎只記錄、不回傳（MethodCaller.java:33-46），vec 是上次的舊值：只讀回傳值，nil 會在下一行丟錯（外層接成行人）
+    local at = vehicle:getWorldPos(0, 0, 0, vec)
+    local x, y = at:x(), at:y()
+    at = vehicle:getWorldPos(0, 0, 1, vec)
+    local fx, fy, dx, dy = at:x() - x, at:y() - y, mo:getX() - x, mo:getY() - y
+    at = vehicle:getWorldPos(1, 0, 0, vec)
+    local rx, ry = at:x() - x, at:y() - y
+    local det = fx * ry - fy * rx -- 車身翻直時是 0，下面除出 NaN 或無限大，比較不成立＝照停
+    return abs((dx * ry - dy * rx) / det) < MDADSensor.CABIN_HALF_L
+        and abs((fx * dy - fy * dx) / det) < MDADSensor.CABIN_HALF_W
+end
+function MDADSensor.inOwnCabin(mo, vehicle)
+    if AnchorRuntime == nil or vehicle == nil then return false end
+    local vec = BaseVehicle.allocVector3f()
+    local ok, inside = pcall(MDADSensor.cabinHolds, mo, vehicle, vec)
+    BaseVehicle.releaseVector3f(vec)
+    return ok and inside
+end
+
+-- 動態物件的軟避讓種類：IsoAnimal 繼承 IsoPlayer（IsoAnimal.java:123），要先判動物。vehicle＝自己這台車。
+-- 回 "animal"／"small"／"player"，或 nil（不收：死亡、被抱著、在車上——含自己這台的駕駛、乘客與在車廂裡走動的隊友）。
 -- 不列舉 cell 的全域動物清單（IsoCell.getAnimals 每次掃整個 objectList 並新建 LinkedList，IsoCell.java:4578-4587），
 -- 只看掃描格的 getMovingObjects。用例：instanceof(animal, "IsoAnimal")、animal:isHeld()、animal:getVehicle()
 -- （原版 DebugContextMenu.lua:619、ISAnimalUI.lua:15）。
-function MDADSensor.softKindOf(mo)
+function MDADSensor.softKindOf(mo, vehicle)
     if instanceof(mo, "IsoAnimal") then
         if mo:isDead() or mo:getVehicle() ~= nil then return nil end
         if mo.isHeld and mo:isHeld() then return nil end -- IsoAnimal.java:2884
@@ -280,7 +330,7 @@ function MDADSensor.softKindOf(mo)
         return "animal"
     end
     if instanceof(mo, "IsoPlayer") then
-        if mo:isDead() or mo:getVehicle() ~= nil then return nil end
+        if mo:isDead() or mo:getVehicle() ~= nil or MDADSensor.inOwnCabin(mo, vehicle) then return nil end
         return "player"
     end
     return nil
@@ -1260,7 +1310,7 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
             if instanceof(mo, "IsoZombie") then        -- 用例 DebugContextMenu.lua:537
                 kind = "zombie"
             else
-                kind = MDADSensor.softKindOf(mo)
+                kind = MDADSensor.softKindOf(mo, vehicle)
             end
             if kind ~= nil then
                 if inBand then
@@ -2542,7 +2592,7 @@ function MDADSensor.sideScan(state, vehicle, cell, out, rx, ry, fx, fy, nx, ny, 
                     end
                     local moving = square:getMovingObjects()
                     for i = 1, moving:size() do
-                        if MDADSensor.softKindOf(moving:get(i - 1)) == "player" then
+                        if MDADSensor.softKindOf(moving:get(i - 1), vehicle) == "player" then
                             return "hard", gx + 0.5, gy + 0.5, "player", "player"
                         end
                     end

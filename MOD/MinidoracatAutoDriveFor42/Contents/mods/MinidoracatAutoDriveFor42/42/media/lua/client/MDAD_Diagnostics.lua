@@ -1695,7 +1695,7 @@ local function nearbyJson(pn, x, y, h, hl, hw)
                     for i = 0, movs:size() - 1 do
                         local mo = movs:get(i)
                         local k = nil
-                        if instanceof(mo, "IsoZombie") then k = "z" elseif soft then k = soft(mo) end
+                        if instanceof(mo, "IsoZombie") then k = "z" elseif soft then k = soft(mo, own) end
                         local dead = false
                         if k == nil and instanceof(mo, "IsoAnimal") and mo:isDead() and mo:getVehicle() == nil then
                             k, dead = "small", true -- 死亡動畫中的動物（nb 用，規劃不收）

@@ -1118,6 +1118,190 @@ local function scenarioAnimalsPlayers()
     resetWorld()
 end
 
+-- issue #14：隊友在自己這台 KK 移動基地 ANCHOR 的車廂裡走（getVehicle()＝nil、座標在車廂地板上）不是行人；車外的人照停。
+-- 車廂地板量自車輛原點：前後各 4 公尺、左右各 1.5 公尺；車頭在 5.8、車尾 −4.2。「在車廂裡」＝AnchorRuntime.active 是自己這台、
+-- 多人時伺服器 1.5 秒內的名單也有他、座標在地板上，缺一不可。
+-- 違規證明（temp/vp_issue14.py）：只看 active＝(stale-*)／(edge-*-out) 紅；只看位置＝(no-rider)(other-anchor) 紅；用世界座標差
+-- 不用車身框＝(turned) 紅；坡度不換算＝(tilt-out) 紅；不看回傳值＝(java-err) 紅；丟錯當成車廂裡＝(err) 紅；多人不看名單＝(mp-*) 紅；名單不過期＝(mp-stale) 紅；
+-- scanCell 不傳車＝(scan-cabin) 紅；駛出車道查詢不傳車＝(driveway-cabin) 紅；不還池向量＝(pool) 紅；沒裝也查＝(no-mod) 紅。
+local function scenarioOwnCabin()
+    scenario("issue #14 自己車廂裡走動的隊友不停車；車頭前、保險桿、車側、剛下車、別台車、讀不到都照停")
+    resetWorld()
+    local oldBaseVehicle = BaseVehicle
+    local live, borrows = 0, 0
+    BaseVehicle = {
+        allocVector3f = function()
+            live, borrows = live + 1, borrows + 1
+            local v = {}
+            function v:set(x, y, z) self._x, self._y, self._z = x, y, z return self end
+            function v:x() return self._x end
+            function v:y() return self._y end
+            function v:z() return self._z end
+            return v
+        end,
+        releaseVector3f = function() live = live - 1 end,
+    }
+    -- 本地 z＝車頭方向、x＝橫向（BaseVehicle.java:1886-1897）；pitch＝車頭仰角、roll＝繞車長軸側傾（先側傾再仰）
+    local function anchorBody(veh, h, pitch, roll)
+        local fx, fy, p, r = math.cos(h), math.sin(h), pitch or 0, roll or 0
+        function veh:getWorldPos(lx, _, lz, out)
+            local s, l = lz * math.cos(p) + lx * math.sin(r) * math.sin(p), lx * math.cos(r)
+            return out:set(self:getX() + s * fx + l * fy, self:getY() + s * fy - l * fx, 0)
+        end
+        return veh
+    end
+    anchorBody(VEH, 0)
+    local other = anchorBody({ getX = function() return X0 end, getY = function() return Y0 end }, 0)
+    local on = nil -- ANCHOR 說這個人在哪台車上
+    AnchorRuntime = { active = function() return on end }
+    local soloClient = isClient
+    isClient = function() return false end -- 先測單機；多人在下面
+    local mate = { _class = "IsoPlayer", x = 0, y = 0 }
+    function mate:getX() return self.x end
+    function mate:getY() return self.y end
+    function mate:isDead() return false end
+    function mate:getVehicle() return nil end
+    -- s＝車頭方向、l＝橫向，量自車輛原點
+    local function at(s, l) mate.x, mate.y = X0 + s, Y0 + l return mate end
+    local function kind(s, l) return MDADSensor.softKindOf(at(s, l), VEH) end
+
+    newSensor(60, 4, 0)
+    on = VEH
+    checkNil(kind(0, 0), "(cabin) 車廂中間")
+    checkNil(kind(3.82, 1.32), "(cabin) 車廂最前面靠右")
+    checkNil(kind(-3.82, -1.32), "(cabin) 車廂最後面靠左")
+    checkNil(kind(3.99, 0), "(edge-front-in) 車廂前緣內 1 公分")
+    checkEq(kind(4.01, 0), "player", "(edge-front-out) 車廂前緣外 1 公分照停")
+    checkNil(kind(-3.99, 0), "(edge-rear-in) 車廂後緣內 1 公分")
+    checkEq(kind(-4.01, 0), "player", "(edge-rear-out) 車廂後緣外 1 公分照停")
+    checkNil(kind(3, 1.49), "(edge-side-in) 車側內 1 公分")
+    checkEq(kind(3, 1.51), "player", "(edge-side-out) 右側外 1 公分照停")
+    checkEq(kind(3, -1.51), "player", "(edge-side-out) 左側外 1 公分照停")
+    -- 下車後 ANCHOR 的狀態還沒清掉：人在車外就照停
+    checkEq(kind(8, 0), "player", "(stale-front) 剛下車、站在車頭正前方")
+    checkEq(kind(6.1, 0.5), "player", "(stale-bumper) 剛下車、貼著保險桿")
+    checkEq(kind(3, 2), "player", "(stale-side) 剛下車、沿車側往前走")
+    checkEq(kind(-6.48, 0), "player", "(stale-steps) 剛下車、站在車尾樓梯外")
+    -- 座標在車身內，但 ANCHOR 沒說他在這台車上
+    on = nil
+    checkEq(kind(3, 0), "player", "(no-rider) ANCHOR 說他不在車上")
+    on = other
+    checkEq(kind(3, 0), "player", "(other-anchor) 在別台 ANCHOR 的車廂裡")
+    on = VEH
+    checkEq(MDADSensor.softKindOf(at(3, 0)), "player", "(no-vehicle) 沒給自己的車")
+    -- 斜著開：車身框跟著車頭轉（車頭朝 +X 轉 60 度）
+    local turned = anchorBody({ getX = function() return X0 end, getY = function() return Y0 end }, math.pi / 3)
+    on = turned
+    checkNil(MDADSensor.softKindOf(at(1.75, 3.03), turned), "(turned) 沿車頭方向 3.5 公尺＝車廂內")
+    checkEq(MDADSensor.softKindOf(at(3.5, 0), turned), "player", "(turned) 世界 +X 3.5 公尺＝車側外照停")
+    -- 讀不到就照停，池向量不外漏
+    on = VEH
+    AnchorRuntime.active = function() error("anchor-fail") end
+    checkEq(kind(3, 0), "player", "(err) ANCHOR 讀取丟錯照停")
+    AnchorRuntime.active = function() return on end
+    -- 上下坡 20 度：地板前緣的水平距離是 4×cos20°＝3.759 公尺。getLocalPos 在這裡會差到幾十公分（引擎把高度當 0）
+    for _, pitch in ipairs({ 20, -20 }) do
+        anchorBody(VEH, 0, math.rad(pitch))
+        checkNil(kind(3.75, 1.3), "(tilt-in) 坡度 " .. pitch .. "、地板前緣內 1 公分")
+        checkNil(kind(-3.75, 1.3), "(tilt-in) 坡度 " .. pitch .. "、地板後緣內 1 公分")
+        checkEq(kind(3.77, 0), "player", "(tilt-out) 坡度 " .. pitch .. "、地板前緣外 1 公分照停")
+        checkEq(kind(-3.77, 0), "player", "(tilt-out) 坡度 " .. pitch .. "、地板後緣外 1 公分照停")
+    end
+    -- 側傾 20 度：地板側緣的水平距離是 1.5×cos20°＝1.410 公尺；再加仰角時兩軸不垂直，用地板上的點直接算
+    anchorBody(VEH, 0, 0, math.rad(20))
+    checkNil(kind(3, 1.40), "(roll-in) 側傾 20 度、地板側緣內 1 公分")
+    checkEq(kind(3, 1.42), "player", "(roll-out) 側傾 20 度、地板側緣外 1 公分照停")
+    anchorBody(VEH, 0, math.rad(20), math.rad(20))
+    for _, c in ipairs({ { 1.49, 3.99, true }, { -1.49, 3.99, true }, { 1.51, 3.9, false }, { 1.4, 4.01, false }, { -1.4, 4.01, false } }) do
+        local p = VEH:getWorldPos(c[1], 0, c[2], BaseVehicle.allocVector3f())
+        BaseVehicle.releaseVector3f(p)
+        checkEq(kind(p:x() - X0, p:y() - Y0), not c[3] and "player" or nil, "(roll-pitch) 地板座標 " .. c[1] .. "," .. c[2] .. (c[3] and "＝車廂內" or "＝車外照停"))
+    end
+    anchorBody(VEH, 0, math.pi / 2)
+    checkEq(kind(0, 0), "player", "(upright) 車身翻直、看不出前後照停")
+    for bad = 1, 3 do -- 三次座標換算各壞一次：引擎裡丟錯＝沒回傳，向量可能是任何值（最糟：剛好是對的，人也真的在地板的位置）
+        anchorBody(VEH, 0)
+        local good, n = VEH.getWorldPos, 0
+        VEH.getWorldPos = function(self, x, y, z, out)
+            n = n + 1
+            good(self, x, y, z, out)
+            if n ~= bad then return out end
+        end
+        checkEq(kind(3, 0), "player", "(java-err) 第 " .. bad .. " 次座標換算在引擎裡丟錯照停")
+    end
+    anchorBody(VEH, 0)
+    checkEq(live, 0, "(pool) 池向量全部歸還")
+
+    -- 多人：這台電腦記的狀態可能是舊的，要伺服器最近的車廂名單也有他
+    local oldClient, oldClock = isClient, getTimestampMs
+    local now = 100000
+    isClient, getTimestampMs = function() return true end, function() return now end
+    Anchor = { MOD_ID = "KK HeavyIndustryMobileBase" }
+    VEH.getId, other.getId, mate.getOnlineID = function() return 7 end, function() return 8 end, function() return 3 end
+    local sync = 40
+    local function snapshot(riders, module, number)
+        sync = number or sync + 1
+        MDADSensor.onServerCommand(module or Anchor.MOD_ID, "snapshot", { sync = sync, riders = riders })
+    end
+    checkEq(kind(3, 0), "player", "(mp-none) 還沒收過名單照停")
+    snapshot({ { player = 3, vehicle = 7 } }, "SomeOtherMod")
+    checkEq(kind(3, 0), "player", "(mp-module) 別的 MOD 的同名指令不算")
+    snapshot({ { player = 2, vehicle = 8 }, { player = 3, vehicle = 7 } })
+    checkNil(kind(3, 0), "(mp-listed) 名單上有他、在自己這台")
+    now = now + MDADSensor.CABIN_FRESH_MS
+    checkNil(kind(3, 0), "(mp-listed) 名單剛好 1.5 秒還算數")
+    now = now + 1
+    checkEq(kind(3, 0), "player", "(mp-stale) 名單超過 1.5 秒沒更新照停")
+    snapshot({ { player = 3, vehicle = 7 } })
+    now = now - 5000
+    checkEq(kind(3, 0), "player", "(mp-clock) 時鐘被往回調，名單新舊看不出來照停")
+    now = now + 5000
+    checkEq(kind(3, 0), "player", "(mp-clock-back) 時鐘走回原來的時間，作廢的名單不復活")
+    snapshot({ { player = 2, vehicle = 7 } })
+    checkEq(kind(3, 0), "player", "(mp-left) 名單上沒有他照停（座標還被寫在車廂裡）")
+    snapshot({ { player = 3, vehicle = 7 } }, nil, 41)
+    checkEq(kind(3, 0), "player", "(mp-late) 晚到的舊名單不蓋掉新的")
+    now = now + MDADSensor.CABIN_FRESH_MS + 1
+    snapshot({ { player = 3, vehicle = 7 } }, nil, 1)
+    checkNil(kind(3, 0), "(mp-restart) 伺服器重開、編號從頭算，照收")
+    snapshot({ { player = 3, vehicle = 8 } })
+    checkEq(kind(3, 0), "player", "(mp-moved) 名單說他在別台照停")
+    snapshot(nil)
+    checkEq(kind(3, 0), "player", "(mp-bad) 名單格式不對照停")
+    isClient, getTimestampMs, Anchor = oldClient, oldClock, nil
+    MDADSensor.onServerCommand("KK HeavyIndustryMobileBase", "snapshot", {}) -- 沒裝 ANCHOR 時收到也不出錯
+
+    -- 整輪掃描：車廂裡的隊友在路線前方 3.5 公尺，不進停等目標；同一時間車頭前真的有人照收
+    squareAt(X0 + 3.5, Y0 + 0.5)._mov:add(at(3.5, 0.5))
+    local st = newSensor(60, 4, 0)
+    checkTrue(runRound(st), "完成一輪")
+    checkEq(st.playerN, 0, "(scan-cabin) 帶內玩家數")
+    checkEq(st.stopN, 0, "(scan-cabin) 停等目標數")
+    checkEq(st.zomN, 0, "(scan-cabin) 軟避讓點數")
+    local walker = { _class = "IsoPlayer", getX = function() return X0 + 9.5 end, getY = function() return Y0 + 0.5 end,
+        isDead = function() return false end, getVehicle = function() return nil end }
+    AnchorRuntime.active = function(p) if p == mate then return on end return nil end
+    squareAt(X0 + 9.5, Y0 + 0.5)._mov:add(walker)
+    runRound(st)
+    checkEq(st.stopN, 1, "(scan-both) 車廂裡有隊友時，車前的行人照收")
+    checkNear(st.stopS[1], 9.5, 1e-6, "(scan-both) 停等目標是車前那個人")
+    -- 同一格、同一個人下車：下一輪就照停
+    on = nil
+    runRound(st)
+    checkEq(st.stopN, 2, "(scan-left) ANCHOR 說他下車了，下一輪就照收")
+
+    -- 沒裝 ANCHOR：一律照舊，連車身都不查
+    AnchorRuntime = nil
+    local before = borrows
+    checkEq(kind(3, 0), "player", "(no-mod) 沒裝 ANCHOR 照舊停")
+    checkEq(borrows, before, "(no-mod) 不借池向量、不查車身")
+    checkEq(live, 0, "(pool) 整個情境借多少還多少")
+    isClient = soloClient
+    VEH.getWorldPos, VEH.getId = nil, nil
+    BaseVehicle = oldBaseVehicle
+    resetWorld()
+end
+
 -- 1010 命中物身分（MDADSensor.hardSpriteNear；Driver contact 事件、Diagnostics impact 事件用）：(wx,wy) 周圍 r 格內引擎
 -- 會擋車的 sprite（方塊／樹幹…）裡格心最近的一個，回名、分類、距離；樹叢／可推家具不算；getter 丟錯回 nil 不外漏。
 -- 本情境自帶最小假格子（不經走廊掃描）。違規證明：分類表收 soft＝(soft) 紅；不取最近＝(nearest) 紅；拿掉 pcall＝(err) 紅；
@@ -1771,6 +1955,13 @@ local function scenarioDrivewayProbe()
     sqPl._mov:add({ _class = "IsoPlayer", isDead = function() return false end, getVehicle = function() return nil end })
     a, _, _, b, c = probeOne(gx0 + 14, gy0)
     check(a == "hard" and b == "player" and c == "player", "(detail-player) got " .. tostring(b) .. "/" .. tostring(c))
+    -- issue #14：同一格換成自己車廂裡的隊友就不擋（車廂判斷本身見 scenarioOwnCabin）
+    sqPl._mov:get(0).getX, sqPl._mov:get(0).getY = function() return 0 end, function() return 0 end
+    VEH.getWorldPos = function(_, x, _, z, o) return o:set(z, x, 0) end
+    AnchorRuntime = { active = function() return VEH end }
+    a = probeOne(gx0 + 14, gy0)
+    checkEq(a, "clear", "(driveway-cabin) 自己車廂裡的隊友不擋駛出車道的查詢")
+    AnchorRuntime, VEH.getWorldPos = nil, nil
 
     BaseVehicle, isClient, SafeHouse = oldBaseVehicle, oldIsClient, oldSafeHouse
     resetWorld()
@@ -1790,6 +1981,7 @@ scenarioTraffic()
 scenarioTrafficVelocity()
 scenarioDiagonalCoverage()
 scenarioAnimalsPlayers()
+scenarioOwnCabin()
 scenarioHardSprite()
 scenarioThinPosts()
 scenarioSolidThumpable()
