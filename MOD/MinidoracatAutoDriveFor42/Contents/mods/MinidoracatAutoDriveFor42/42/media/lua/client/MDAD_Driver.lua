@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1225b"
+Drive.REV = "1225c"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -733,7 +733,7 @@ TUNE.CORNER_CUT_SAME_M = 0.25         -- 候選線離已打掉前一條的硬點
 TUNE.CORNER_CUT_PAIRS = 400           -- 格網對數上限（超過截斷，事件 np 記試了幾對）
 -- 外圈（1225a；作者 2026-12-25 卡 #638 選「內圈不行就試外圈」）：內圈無解才試，改線段限速 10 km/h（作者指定）
 TUNE.CORNER_CUT_OUT_KMH = 10
-TUNE.CORNER_CUT_OUT_MAX = 4           -- 外圈的掃掠上限：和內圈同一次停車連著算，壓住合計時間（離線四個擺位都是 2 次掃掠就過）
+TUNE.CORNER_CUT_OUT_MAX = 4           -- 外圈的候選上限（每條最多 3 次掃掠）：和內圈同一次停車連著算，壓住合計時間（實機都是 2 次掃掠就過）
 TUNE.CORNER_CUT_SNAP_M = 2            -- 重算的路線仍經過原轉角（頂點 2m 內、兩臂同向）才重套改線
 TUNE.CORNER_CUT_DUMP_N = 240         -- cut none 附帶的轉角點雲上限（Drive.cutHardDump；離線重建驗線用）
 -- 改線圓角的追線落後前饋（1114k；Drive.cornerCutTry／cutCompApply、MDADFollower.setComp）：車在 T 的圓角實際走在期望線彎內側。
@@ -16761,8 +16761,7 @@ function Drive.cutDefer(s, vehicle, playerNum, mode, a, b, c, d, offL)
 end
 
 -- 轉角停止線（1114f；第 5 步「在轉角區前停下改線」接到判堵接近這條路）：replan 判堵出口每輪更新判堵錨後呼叫。錨在轉角區
--- （Drive.cornerZoneOf，車在入彎臂上）、Drive.cutFreeWhy 成立、這次嘗試還沒在 K 試過改線、K 的改線格網有解（內圈沒有就看外圈，
--- 1225a；外圈的 T 在 K 外側，同一個停點進場更長），而且車還在停點之前時，
+-- （Drive.cornerZoneOf，車在入彎臂上）、Drive.cutFreeWhy 成立、這次嘗試還沒在 K 試過改線、K 的改線格網有解，而且車還在停點之前時，
 -- 記 s.cutStop＝{錨, K, 嘗試, d}：d＝錨到「轉角前停點」的直線距離，停點＝入臂上 u＝−(臂長＋一般帶半寬−needHalf)、車的現橫向——
 -- 格網裡最內側的出臂平移（lout＝−(帶半寬−needHalf)）在那裡還有 cornerCutTry 要的進場長（臂長−bodyReach）。Drive.blockStopDist
 -- 取 max(原停止線, d)，車就停在轉角前、在那裡武裝寬帶、寬帶那一輪 cornerCutPlan 試改線。
@@ -16771,6 +16770,9 @@ end
 -- 出口：在 K 試過改線（任一寬帶級）後 blockStopDist 不再用它（車已停住、寬帶武裝點不動，判堵階梯照舊：倒車、改道、交還）；
 -- 錨不在區內、車已過停點、持有改線（cornerCutPlan 不會試＝停止線拉了也沒有改線；過完的就地 drop passed）、拼不上的轉角
 -- （Drive.cutArmsWhy）、格網無解（記 cut skip kind=stop why=past／held／bend-in／bend-out／end／grid）、換線（cutover 清）都回原停止線。
+-- 只看內圈（1225c）：為外圈也提早停過（1225a），k1／k3 進城的內圈只有寬帶才看得到，一般帶「內圈無解、外圈有」就把停點往前拉 4 m，
+-- 停下後貼縫的一般繞行（餘裕 0.02–0.19 m）有了跑道、搶在改線前承諾而碰到廢車（實機 k1 進城 2 輪各碰 2、1 次，改前三輪都走內圈
+-- 到站）。外圈也用不著：T 在 K 外側、進場比內圈長，從原停止線到 K 前 4.5 m 都當場有解。
 -- 便宜的判斷在前（1114m：車已過停點時舊制每個判堵輪都先算一次格網）。
 function Drive.cutStopNote(s, vehicle, playerNum)
     local hx, hy, route, cs = s.blockHitX, s.blockHitY, s.profileRoute, s.cutStop
@@ -16816,15 +16818,11 @@ function Drive.cutStopNote(s, vehicle, playerNum)
         return
     end
     local same = cs and cs.kx == kx and cs.ky == ky and cs.att == att
-    local side = nil
     if not same then
         local rw = Drive.cutArmsWhy(pts, iK, ix, iy, ox, oy, uStop, 3 * arm)
-        if not rw and Drive.cutGrid(s, pts, iK, dh, 1, false) < 1 then -- 只問有沒有解：留 1 條就夠
-            if Drive.cutGrid(s, pts, iK, dh, 1, true) < 1 then rw = "grid" else side = "out" end
-        end
-        if rw then
+        if rw or Drive.cutGrid(s, pts, iK, dh, 1, false) < 1 then -- 只問有沒有解：留 1 條就夠
             s.cutStop = nil
-            Drive.cutSkip(s, playerNum, "stop", rw, kx, ky, kd, arm)
+            Drive.cutSkip(s, playerNum, "stop", rw or "grid", kx, ky, kd, arm)
             return
         end
     end
@@ -16833,7 +16831,7 @@ function Drive.cutStopNote(s, vehicle, playerNum)
     s.cutStop = { x = hx, y = hy, kx = kx, ky = ky, att = att, d = d }
     if not same then
         diagEvent(s, playerNum, "cut", { phase = "stop", kx = kx, ky = ky, kd = kd, arm = arm, d = d, l = lC, u = uStop,
-            attempt = att, side = side })
+            attempt = att })
     end
 end
 

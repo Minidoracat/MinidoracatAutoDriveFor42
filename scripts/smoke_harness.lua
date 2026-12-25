@@ -41001,28 +41001,26 @@ function drive.scenarioCutOuter()
         checkTrue(sk ~= nil and sk.why == "tow" and #cutEv("plan", "any") == 0 and st.cornerCut == nil,
             "(out-tow) 拖車不改線（skip=" .. tostring(sk and sk.why) .. "）")
     end
-    -- (out-stop) 停止線預檢：k1 進城內圈格網無解、外圈有解＝停在轉角前停點（cut stop side=out；車心 x ≈ 7862）；外圈也無解＝照舊。
-    --   違規證明：cutStopNote 不問外圈＝紅
+    -- (out-stop) 停止線只看內圈（1225c）：k1 進城一般帶內圈格網無解、外圈有解＝停止線照舊，不為外圈提早停；停在原停止線、甚至多滑
+    --   4 m，外圈照樣當場有解（T 在 K 外側，進場比內圈長）。違規證明：停止線看外圈＝紅
     do
         local st = setup("k1", INB, 7835, 5255.3, E, 7877.1, 5252.9, 1, -1)
         st.sensor.corridorHalf, st.sensor.wideDone, st.wideArmed, st.wideArmedS = 7, false, false, nil
+        local iK, dh = Dr.cornerZoneOf(INB, 7877.1, 5252.9, 7835, 5255.3, st.vehicleProfile.rMin * T.KIN_PROOF_RMIN_K, st.bodyReach, 7)
+        local outN = Dr.cutGrid(st, INB, iK, dh, 1, true)
         local d0 = Dr.blockStopDist(st)
         Dr.cutStopNote(st, dveh, 0)
-        local ev, d1 = cutEv("stop", "out")[1], Dr.blockStopDist(st)
-        local xStop = 7877.1 - math.sqrt(math.max(0, d1 * d1 - 2.4 * 2.4))
-        local og = Dr.cutGrid
-        st.cutStop = nil
-        for i = #events, 1, -1 do events[i] = nil end
-        Dr.cutGrid = function(...)
-            if select(6, ...) then return 0 end
-            return og(...)
+        local sk, d1 = cutEv("skip")[1], Dr.blockStopDist(st)
+        checkTrue(outN > 0 and st.cutStop == nil and d1 == d0 and sk ~= nil and sk.kind == "stop" and sk.why == "grid", string.format(
+            "(out-stop) 外圈有解（%d）、內圈沒有：停止線照舊 %.1f→%.1f m（%s）", outN, d0, d1, tostring(sk and sk.why)))
+        local x0, got = 7877.1 - math.sqrt(math.max(0, d1 * d1 - 2.4 * 2.4)), {}
+        for _, back in ipairs({ 0, 4 }) do
+            Dr.cornerCutPlan(setup("k1", INB, x0 + back, 5255.3, E, 7877.1, 5252.9, 2, 1), dveh, 0)
+            local cm = cutEv("commit", "out")[1]
+            got[#got + 1] = cm and cm.m or -1
         end
-        Dr.cutStopNote(st, dveh, 0)
-        Dr.cutGrid = og
-        local sk = cutEv("skip")[1]
-        checkTrue(ev ~= nil and d1 > d0 and math.abs(xStop - 7862) < 1.5 and st.cutStop == nil and sk ~= nil and sk.kind == "stop"
-                and sk.why == "grid",
-            string.format("(out-stop) 停止線 %.1f→%.1f m，停在 x=%.1f（留得出跑道）；外圈也無解＝%s", d0, d1, xStop, tostring(sk and sk.why)))
+        checkTrue(got[1] > 0.5 and got[2] > 0.5, string.format("(out-stop) 停在原停止線 x=%.1f、多滑 4 m：外圈當場承諾（餘裕 %.2f／%.2f m）",
+            x0, got[1], got[2]))
     end
     Dr.stop(0, nil)
     MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
