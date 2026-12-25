@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1225f"
+Drive.REV = "1225g"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -16186,13 +16186,14 @@ function Drive.cutPassed(c, vx, vy)
     return (vx - c.kx) * c.ox + (vy - c.ky) * c.oy > c.passU
 end
 
--- 外圈過完了沒（1225f；每幀由 Drive.cutCap 問，過了就記住 c.outDone）：車心過 B 之後，併回原路線那一點 M（c.uM）沿車頭方向落在車尾後面
--- （直走時＝沿出臂座標過 c.outU）。不只看沿出臂的座標：併回後路線可能馬上又轉彎、折回平行的街，座標永遠到不了 outU；也不看離 M 多遠：
--- M 前倒車一樣會離開。(fx, fy)＝車頭單位向量。
+-- 外圈過完了沒（1225g；每幀由 Drive.cutCap 問，過了就記住 c.outDone）：沿出臂座標過 c.outU；或車心過 B 之後已經轉離出臂（車頭差 45° 以上）、
+-- 併回原路線那一點 M（c.uM）沿車頭方向落在車尾後面——併回後路線可能馬上又轉彎、折回平行的街，座標永遠到不了 outU。不看離 M 多遠：
+-- M 前倒車一樣會離開；沒轉離就不看車頭：併回點旁大幅繞行時車頭偏 20 幾度就會提早算過。(fx, fy)＝車頭單位向量。
 function Drive.cutOutPassed(c, vx, vy, fx, fy)
     local dx, dy = vx - c.kx, vy - c.ky
-    return dx * c.ox + dy * c.oy > c.uB
-        and (dx - c.uM * c.ox) * fx + (dy - c.uM * c.oy) * fy > c.outU - c.uM
+    local u = dx * c.ox + dy * c.oy
+    return u > c.outU or (u > c.uB and fx * c.ox + fy * c.oy < 0.7
+        and (dx - c.uM * c.ox) * fx + (dy - c.uM * c.oy) * fy > c.outU - c.uM)
 end
 
 -- 改線段速度帽（1114g）：持有改線、車還沒過完（Drive.cutPassed）＝目標不超過承諾時算的 c.cap（Drive.cornerCutPlan；掃掠淨距換的
