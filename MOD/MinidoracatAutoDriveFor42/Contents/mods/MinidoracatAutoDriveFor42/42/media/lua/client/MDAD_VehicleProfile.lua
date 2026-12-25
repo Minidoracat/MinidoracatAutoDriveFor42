@@ -41,7 +41,7 @@
 --   at 1.31 x 3.24 m, 800 kg, clamp 0.3. The high width end admits tank mods (RKC Abrams
 --   3.72 x 8.0 m, Workshop 3840495605; 3.5 refused it with UnsupportedVehicle, QQ 2026-12-07).
 --   The high wheelbase end admits KK HEAVY ANCHOR (7.55 m, Workshop 3856725546; 7 swapped in
---   the car-sized fallback, GitHub #13).
+--   the estimated wheelbase, 6 m for this car, GitHub #13).
 -- geometryValid depends only on extents and finite in-body COM x/z. Invalid COM x/z
 -- safely falls back to 0; mass, tires, steering and additive telemetry never poison it.
 -- Additive physics fields never affect valid/fallback/geometryValid. Missing APIs,

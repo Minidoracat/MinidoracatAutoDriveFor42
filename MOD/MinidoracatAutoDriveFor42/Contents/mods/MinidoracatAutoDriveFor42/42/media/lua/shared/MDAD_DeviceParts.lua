@@ -76,7 +76,8 @@ end
 -- ── 腳本注入 ────────────────────────────────────────────────────────────────
 
 -- 裝拆同步把 part index 當一個 byte 寫、讀回時 & 255，255 是封包結束標記（VehiclePartItem.java:21,54,62），
--- 所以加完兩個槽之後 part 總數必須 <= 255（最大索引 254）。
+-- 所以加完兩個槽之後 part 總數必須 <= 255（最大索引 254）。前提是兩槽都沒有 model：零件模型同步把索引讀成
+-- 有號 byte，超過 127 就整包讀錯（VehiclePartModels.java:28-34）。
 local MAX_PARTS = 255
 
 -- 模組限定名稱，避免與其他 template 同名；以 script identity 記錄本次 Lua runtime 注入。
