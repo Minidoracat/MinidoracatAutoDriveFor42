@@ -38858,8 +38858,35 @@ function drive.scenarioCornerCut()
         drive.fillWorld(-10, 100, -110, 20)
     end
 
-    -- (cut-commit)
+    -- (cut-wider) 這組柱子的內圈餘裕只有 0.01 m（< TUNE.CORNER_THIN_M），外圈比較寬＝走外圈；車尾過了併回點才丟（1225y）。
+    --   違規證明：不比外圈＝紅
     local st = arm()
+    snap(st, POSTS)
+    clearEv()
+    Dr.cornerCutPlan(st, dveh, 0)
+    local oc, cmp = st.cornerCut, cutEv("compare")[1]
+    nowMs = nowMs + 50
+    driveTick(dp, dveh)
+    local applied = oc ~= nil and hasVertexNear(st.profileRoute, oc.tx, oc.ty)
+    local function passAt(u)
+        clearEv()
+        dveh._x, dveh._y = 60, -u
+        setHeading(dveh, -math.pi / 2)
+        tickUntilReady(st)
+        driveTick(dp, dveh) -- 過完是剖面建好後每幀由 Drive.cutCap 判的
+        drive.nav.route = lroute()
+        nowMs = nowMs + 400
+        driveTick(dp, dveh)
+        return cutEv("drop")[1] ~= nil
+    end
+    local early, late = passAt(oc and oc.outU and oc.outU - 1 or 0), passAt(oc and oc.outU and oc.outU + 1 or 0)
+    checkTrue(oc ~= nil and oc.outU ~= nil and cmp ~= nil and cmp.side == nil and cmp.why == "narrower" and cmp.m < oc.m
+            and applied and not early and late and st.cornerCut == nil, "(cut-wider) 內圈 " .. tostring(cmp and cmp.m) .. "＜外圈 "
+            .. tostring(oc and oc.m) .. "：走外圈（套用 " .. tostring(applied) .. "、過完前丟 " .. tostring(early) .. "、過完丟 " .. tostring(late) .. "）")
+    -- (cut-commit)：內圈那條線本身的行為（門檻暫設 0＝視為夠寬，不問外圈）
+    local thinM = T.CORNER_THIN_M
+    T.CORNER_THIN_M = 0
+    st = arm()
     snap(st, POSTS)
     clearEv()
     Dr.cornerCutPlan(st, dveh, 0)
@@ -38933,6 +38960,7 @@ function drive.scenarioCornerCut()
     local drop = cutEv("drop")[1]
     checkTrue(drop ~= nil and drop.why == "target" and st.cornerCut == nil,
         "(cut-drop) 換目標：丟棄改線（drop why=" .. tostring(drop and drop.why) .. "）")
+    T.CORNER_THIN_M = thinM
     -- 這個轉角的幾何（Drive.cornerCutPlan 給 cornerCutTry 的 g，直接問驗線用）
     local function gOf(s1)
         local R0 = s1.vehicleProfile.rMin * T.KIN_PROOF_RMIN_K
@@ -41075,20 +41103,54 @@ function drive.scenarioCutOuter()
         checkTrue(w == "room" and far == false and Dr.cutOutDue(st, nowMs, true) == true, "(out-due) 等外圈只認原堵點（wait=" .. tostring(w)
             .. "、換堵點 " .. tostring(far) .. "）")
     end
-    -- (out-k2) k2 外圈也沒路（廢車壓到橋南側）：判堵錨在轉角區外＝不跑；硬把錨放進轉角：內圈有解就用內圈、外圈自己問也無解
+    -- (out-wider) 內圈有解但餘裕 < TUNE.CORNER_THIN_M：同一次停車多問一次外圈，嚴格較寬才換（1225y；作者 2026-12-25 卡 #638）。
+    --   k3 進城停在 x=7865.7（實機第一次停下的那一帶）是真算；門檻與平手改內外圈回傳的餘裕。違規證明：不比／平手也換／門檻含等號＝紅
+    do
+        local real = Dr.cutSide
+        local function ask(mi, mo, comp)
+            Dr.cutSide = function(...)
+                local r = real(...)
+                local out = select(8, ...) == "out"
+                if r.cut and mi and not out then r.cut.m, r.cut.comp = mi, 0.65 end
+                if out and mo then r.cut.m, r.cut.comp = mo, comp or 0.65 elseif out and mo == false then r.cut, r.why = nil, "sweep" end
+                return r
+            end
+            local st = setup("k3", INB, 7865.7, 5255.3, E, 7877.1, 5252.9, 1, -1)
+            Dr.cornerCutPlan(st, dveh, 0)
+            Dr.cutSide = real
+            local cm, cp = cutEv("commit", "any"), cutEv("compare", "any")
+            return { n = #cm, side = cm[1] and cm[1].side, m = cm[1] and cm[1].m, cap = cm[1] and cm[1].cap, outs = #cutEv("plan", "out"),
+                none = #cutEv("none", "any"), cmp = #cp, lose = cp[1] }
+        end
+        local r = ask()
+        checkTrue(r.n == 1 and r.side == "out" and r.cap <= 10 and r.cmp == 1 and r.none == 0 and r.lose.side == nil
+                and r.lose.why == "narrower" and r.lose.m < 0.3 and r.m > r.lose.m and r.lose.ms ~= nil, string.format(
+                "(out-wider) k3 內圈 %s、外圈 %s：走外圈", tostring(r.lose and r.lose.m), tostring(r.m)))
+        local tie, less, none, noff = ask(0.2, 0.2), ask(0.2, 0.1), ask(0.2, false), ask(0.2, 0.9, 0)
+        for _, c in ipairs({ { "一樣寬", tie, "narrower" }, { "外圈更窄", less, "narrower" }, { "外圈無解", none, "sweep" },
+            { "外圈較寬但前饋掃不過", noff, "comp" } }) do
+            local q = c[2]
+            checkTrue(q.n == 1 and q.side == nil and q.m == 0.2 and q.outs == 1 and q.cmp == 1 and q.none == 0 and q.lose.side == "out"
+                and q.lose.why == c[3], "(out-wider) " .. c[1] .. "：照用內圈（side=" .. tostring(q.side) .. " why=" .. tostring(q.lose and q.lose.why) .. "）")
+        end
+        local wide, thin = ask(0.3, 0.9), ask(0.299, 0.9)
+        checkTrue(wide.side == nil and wide.outs == 0 and wide.cmp == 0 and thin.side == "out", "(out-wider) 內圈餘裕 0.3 不問外圈、0.299 才問")
+    end
+    -- (out-k2) k2 外圈也沒路（廢車壓到橋南側）：判堵錨在轉角區外＝不跑；硬把錨放進轉角：內圈有解但窄，問一次外圈無解，照用內圈
     do
         local st = setup("k2", OUT, 7875.4, 5204.3, S, 7877.2, 5224.9, 1, 1)
         Dr.cornerCutPlan(st, dveh, 0)
         local ok1 = st.cornerCut == nil and #cutEv("plan", "any") == 0
         st = setup("k2", OUT, 7875.4, 5204.3, S, 7876.9, 5250.5, 1, 1)
         Dr.cornerCutPlan(st, dveh, 0)
-        local ok2 = cutEv("commit")[1] ~= nil and #cutEv("plan", "out") == 0
+        local cp = cutEv("compare", "any")
+        local ok2 = #cutEv("commit") == 1 and #cutEv("plan", "out") == 1 and #cp == 1 and cp[1].side == "out" and cp[1].m == nil
         st = setup("k2", OUT, 7875.4, 5204.3, S, 7876.9, 5250.5, 1, 1)
         local iK, dh = Dr.cornerZoneOf(OUT, 7876.9, 5250.5, 7875.4, 5204.3, st.vehicleProfile.rMin * T.KIN_PROOF_RMIN_K, st.bodyReach, 12)
         local g = { kx = KX, ky = KY, vx = 7875.4, vy = 5204.3, R0 = st.vehicleProfile.rMin * T.KIN_PROOF_RMIN_K, lvl = 1, att = 0,
             inW = 9.3, outW = 9.3 }
         local r = Dr.cutSide(st, 0, g, OUT, iK, dh, T.CORNER_CUT_OUT_MAX, "out")
-        checkTrue(ok1 and ok2 and r.cut == nil, "(out-k2) 錨在區外不跑（" .. tostring(ok1) .. "）、內圈有解只用內圈（" .. tostring(ok2)
+        checkTrue(ok1 and ok2 and r.cut == nil, "(out-k2) 錨在區外不跑（" .. tostring(ok1) .. "）、內圈窄、問過外圈仍用內圈（" .. tostring(ok2)
             .. "）、外圈無解（" .. tostring(r.why) .. "）")
     end
     -- (thin-*) 轉角窄線先停下找更寬的（1225w；作者 2026-12-25 卡 #638：只能是先後順序，不拒絕通行）。thinRun＝k3 進城走完整的 stepFollow

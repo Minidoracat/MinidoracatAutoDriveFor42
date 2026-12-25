@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1225w"
+Drive.REV = "1225y"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -734,7 +734,8 @@ TUNE.CORNER_CUT_PAIRS = 400           -- 格網對數上限（超過截斷，事
 -- 外圈（1225a；作者 2026-12-25 卡 #638 選「內圈不行就試外圈」）：內圈無解才試，改線段限速 10 km/h（作者指定）
 TUNE.CORNER_CUT_OUT_KMH = 10
 TUNE.CORNER_CUT_OUT_MAX = 4           -- 外圈的候選上限（每條最多 3 次掃掠）：和內圈同一次停車連著算，壓住合計時間（實機都是 2 次掃掠就過）
--- 轉角上的線掃掠餘裕低於這個值（m）＝先停下找更寬的（Drive.thinFirst）：優先試算的門檻，不是安全下限。實機撞車的承諾線 0.003–0.286
+-- 轉角上的線掃掠餘裕低於這個值（m）＝先停下找更寬的（Drive.thinFirst）、內圈改線多比一次外圈（Drive.cornerCutPlan）：優先試算的
+-- 門檻，不是安全下限。實機撞車的承諾線 0.003–0.286
 TUNE.CORNER_THIN_M = 0.3
 TUNE.CORNER_CUT_SNAP_M = 2            -- 重算的路線仍經過原轉角（頂點 2m 內、兩臂同向）才重套改線
 TUNE.CORNER_CUT_DUMP_N = 240         -- cut none 附帶的轉角點雲上限（Drive.cutHardDump；離線重建驗線用）
@@ -17160,10 +17161,11 @@ function Drive.cutSide(s, playerNum, g, pts, iK, dh, maxSweep, side)
         ms = getTimestampMs() - t0, sweeps = (s.sweepCount or 0) - sweeps0 }
 end
 
--- 算過但沒走的那條改線（Drive.cutSide 的 r）：記 cut compare。why＝thin（沒比擋著的窄線寬）。這次停車的規劃時間＝各筆 compare／none／
--- commit 的 ms 相加
+-- 算過但沒走的那條改線（Drive.cutSide 的 r）：記 cut compare。why＝narrower（另一側比較寬）、comp（比較寬但前饋掃不過）、thin（沒比擋著的
+-- 窄線寬），無解的照它自己的理由。這次停車的規劃時間＝各筆 compare／none／commit 的 ms 相加
 function Drive.cutLose(s, playerNum, g, r, side, why)
     local c = r.cut
+    if not c then why = r.why end
     diagEvent(s, playerNum, "cut", { phase = "compare", why = why, side = side, kx = g.kx, ky = g.ky, m = c and c.m, comp = c and c.comp,
         lvl = g.lvl, attempt = g.att, np = r.np, nc = r.nc, sweeps = r.sweeps, ms = r.ms, wms = Drive.replanElapsed(s) })
     if getDebug() then -- telemetry: cut compare 事件
@@ -17232,6 +17234,8 @@ end
 --   room＝這次嘗試有內圈候選只差進場長、而且還倒得了車（下一次嘗試內圈可能就有解：rc-prod-1114 是退回停點才承諾）。
 -- 出口：升級＝新的一級、倒車＝新的嘗試，都從內圈重來；倒不了或要改道了，由 Drive.cutOutDue 叫一次重判、直接試外圈（內圈不重跑）。
 -- 外圈也全滅＝自己的 cut none（side=out），判堵階梯照舊。
+-- 內圈有解但餘裕 < TUNE.CORNER_THIN_M：同一次停車多試一次外圈，外圈餘裕嚴格較大、而且不會丟掉前饋（comp，同 Drive.cutSide 的先後）才換，
+-- 否則照用內圈（1225y；卡 #638）。
 -- 判堵其實是擋著一條窄線（Drive.thinFirst）時，兩種都不等、當場試外圈；都無解或沒比窄線寬就放行原線。那次的 cornerCutTried 帶 thin：
 -- 之後真的堵住要從頭試（升級、倒車都還沒做過）。
 -- ponytail: 內外兩臂不混搭（一臂內、一臂外）、拖車排除（有自己的 T.shape）。
@@ -17312,6 +17316,13 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
             Drive.thinRelease(s, playerNum, "none")
             return
         end
+    elseif r.cut.m < TUNE.CORNER_THIN_M then
+        local lose = Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_OUT_MAX, "out")
+        local o, i, why = lose.cut, r.cut, "narrower"
+        if o and o.m > i.m then
+            if o.comp == 0 and i.comp ~= 0 then why = "comp" else side, r, lose = "out", lose, r end
+        end
+        Drive.cutLose(s, playerNum, g, lose, not side and "out" or nil, why)
     end
     local cut = r.cut
     if th then
