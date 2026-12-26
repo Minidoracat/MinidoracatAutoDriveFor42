@@ -213,6 +213,7 @@ local HAIRPIN_RAD = PI * 0.5
 local HAIRPIN_MAX_RAD = 150 * PI / 180
 local HAIRPIN_APEX_MIN = 1.0
 local HAIRPIN_APEX_MAX = 6.0
+local LONG_RESTART_M = 3.0 -- 特長車在彎口才起步（多半是倒車後）：離折點這麼近才開始打滿，理由見 MDADFollower.longKink
 local HAIRPIN_RMIN_DEFAULT = 3.0 -- 無車輛幾何（v3 路線）時的圓角半徑假設
 -- ≤90° 折點的轉向支點（1006）：rMin·tan(θ/2) 是無側滑點的圓角切點距，車身中心（參考點）在無側滑點前 LR，
 -- 放行要晚 LR＝參考點過切點 LR 才放。LR＝本常數×軸距：語料（上傳片段＋campaign）vt/yr 中位數一般車 0.5–0.7
@@ -1749,9 +1750,9 @@ end
 -- 繞行側移已開始、折點在承諾線裡時照線走，不套（同 control 反折切線的條件）：只提早起彎、不瞄出彎臂更糟。停留線從車位就開始
 -- 換道（offA 是候選的名義起點，setOffset 的 offStay），一律照線走。
 -- gap：放行傳車到折點的沿線距離，交接傳 0；提早壓速傳 nil，下面三項都不看。
--- 1 距離不到 6 m（原放行距）才要開始瞄的不套，上一幀已在瞄（kinkLongPrev）才繼續：倒車後常停在折點前 4 m、車頭已轉 48°，
---   這時打滿會切到彎內側的路牌（1226j–m 實機 6/6；照舊規則先往前再轉，改前 4/4 過彎）。上一幀瞄的是前一個彎也算：
---   S 彎換臂時，下一個折點會從 12 m 一幀跳到 5.9 m。
+-- 1 離折點 3–6 m（6＝原放行距）才要開始瞄的先照舊規則往前，剩 3 m 再打滿；上一幀已在瞄（kinkLongPrev）就繼續。倒車後的車頭
+--   多半已轉 40–60°：4 m 起步就打滿，6/6 切到彎內側的路牌；3 m 內才起步，打滿 13/14 過，照舊規則只有 6/13（往外打，頂到
+--   燈柱或又得倒車）（9950X3D 1226j–n）。上一幀瞄的是前一個彎也算：S 彎換臂時，下一個折點會從 12 m 一幀跳到 5.9 m。
 -- 2 車到折點之間還有弧或沒轉完的彎不套，否則前一個彎還沒轉就反打（只隔共線點不算）。入彎臂夠長也擋不住：調頭中放行距
 --   多 1.5 m，kinkArmLen 又是跟末段比、會跨過左右交替的短折。
 -- 3 起步先原地轉的階段（foldTangent=false）不套：車頭沿路、離折點 8 m 起步時，出彎方向的 90° 誤差會被當成要原地調頭。
@@ -1760,7 +1761,8 @@ function MDADFollower.longKink(profile, state, j, dth, gap)
             or state.offL ~= nil and (state.offStay or state.offA <= profile.s[j + 1]) then
         return false
     end
-    if gap and (state.foldTangent == false or gap < HAIRPIN_APEX_MAX and state.kinkLongPrev == nil) then return false end
+    if gap and (state.foldTangent == false
+            or gap > LONG_RESTART_M and gap < HAIRPIN_APEX_MAX and state.kinkLongPrev == nil) then return false end
     for k = gap and state.idx or j, j - 1 do
         local t = wrapPi(profile.segH[k + 1] - profile.segH[k])
         if profile.segKind[k] == MDADDynamics.SEG_ARC or t >= MDADDynamics.FILLET_MIN_RAD

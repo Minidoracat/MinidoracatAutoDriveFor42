@@ -1601,7 +1601,7 @@ do
     -- issue #16：ANCHOR 10×3 m（軸距 7.55、rMin 8.61）8 m 路轉進 5 m 路，9950X3D 改前每趟撞彎外側。(4) 的車位取自
     -- 只做「慢＋提早起彎」那版的遙測（t1/session-001，撞前 1.0 秒），當時誤差只有 26°、方向盤鬆回去。
     -- 違規證明：不壓速＝(2) 紅；放行距照舊夾 6 m＝(3) 紅；拿掉打滿＝(4) 紅；門檻改成一律套用＝(5) 紅；拿掉折角上下限＝(6)(7) 紅；
-    -- 後面的折點照看＝(8) 紅；只認緊接的頂點＝(9) 紅；不留容差＝(10) 紅；起步也套＝(11) 紅；不看承諾線＝(12) 紅；不看入彎臂長度＝(13)(17) 紅；不看沒轉完的彎＝(18) 紅；彎口起步也打滿＝(20) 紅。
+    -- 後面的折點照看＝(8) 紅；只認緊接的頂點＝(9) 紅；不留容差＝(10) 紅；起步也套＝(11) 紅；不看承諾線＝(12) 紅；不看入彎臂長度＝(13)(17) 紅；不看沒轉完的彎＝(18) 紅；彎口起步也打滿、3 m 內還先往前＝(20) 紅。
     local function build(wb, dx, dy, w, cap)
         local route = { pts = { 0, 0, 60, 0, 60 + dx, dy }, segSurface = { "paved", "paved" }, segWidth = { w or 8, 5 } }
         local p = F.begin(route, cap or 70, 4, { valid = true, geometryValid = true, halfW = 1.5, halfL = 5, rMin = wb * 1.1401626,
@@ -1753,7 +1753,9 @@ do
     -- 倒車後在折點前 4 m、車頭已轉 48° 起步（9950X3D l1/session-006 12.8 秒的車位；同位置改前 1225q 誤差 −2～−6°）
     local bend = { 57, 71, 51, 59, 51, 37, 14.5, 37 }
     local eR = path(bend, { 8, 8, 8 }, nil, 50.1, 41, -137.8, 1)
-    checkTrue(math.abs(eR) < 15, string.format("(20) 彎口裡才起步：先往前、不打滿（%.1f°，1226m −42° 切到彎內側的路牌 6/6）", eR))
+    checkTrue(math.abs(eR) < 15, string.format("(20) 離折點 4 m 才起步：先往前、不打滿（%.1f°，1226m −42° 切到彎內側的路牌 6/6）", eR))
+    eR = path(bend, { 8, 8, 8 }, nil, 52.2, 39.8, -148, 1)
+    checkTrue(eR < -25, string.format("(20) 離折點不到 3 m 才起步：直接打滿（%.1f°，1226n 往外打、2/2 頂到燈柱）", eR))
     local eT2, pR, sR = path(bend, { 8, 8, 8 }, nil, 51, 44.5, -90, 11)
     checkTrue(math.abs(eT2) > 85 and sR.kinkLongPrev ~= nil, "(20) 從 8.6 m 開進來的照樣打滿")
     local _, _, _, _, eC = F.control(pR, sR, 50.1, 41, math.rad(-137.8), 11, DT)
