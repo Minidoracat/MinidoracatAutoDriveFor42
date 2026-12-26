@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "Autodrive HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Shown above the vanilla vehicle dashboard. Theme and layout changes apply immediately.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Corner blocked on the inside? It creeps around the outside. GPS and autopilot now fit vehicles with lots of parts (e.g. ANCHOR).",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Tight gap at a corner? It stops to find more room.",
     "UI_MinidoracatAutoDrive_Section": "Autodrive",
     "UI_MinidoracatAutoDrive_SectionDrive": "Autodrive: Driving",
     "UI_MinidoracatAutoDrive_SectionVoice": "Autodrive: Voice & pauses",
