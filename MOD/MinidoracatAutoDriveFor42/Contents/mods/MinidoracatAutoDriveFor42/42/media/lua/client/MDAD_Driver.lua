@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1226p"
+Drive.REV = "1226q"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -3842,6 +3842,20 @@ function Drive.cornerExit(s, route, alt, fx, fy)
     return (ux * alt.ex + uy * alt.ey > c or ux * alt.bx + uy * alt.by < -c or ux * fx + uy * fy < -c) and "corner-exit" or nil
 end
 
+-- 第二問前作廢「圈緣貼著這個路口」的舊避讓圈：堵點就在這個彎，那次改到的還是同一個彎（所以又卡在這裡），圈卻蓋住直走穿過路口
+-- 的路，第二問只剩不經過路口的線＝corner-miss 交還（9950X3D 1226n–p 三次都是這樣）。堵點本身由 cornerExit 的 corner-block 驗。
+function Drive.dropCornerAvoid(s, kx, ky)
+    Drive.pushAvoidHist(s)
+    s.avoidX, s.avoidY, s.avoidR, s.avoidTow = nil, nil, nil, nil
+    local h = s.avoidHist
+    for i = h and #h - 2 or 0, 1, -3 do
+        local dx, dy = h[i] - kx, h[i + 1] - ky
+        if math.abs(sqrt(dx * dx + dy * dy) - h[i + 2]) <= TUNE.CORNER_AVOID_BACK_M then
+            for _ = 1, 3 do table.remove(h, i) end
+        end
+    end
+end
+
 -- 主 MOD 分幀還在算（requestDetourRoute 回 pending，或接的拖車調頭回 pending）＝回 (false, "pending")，本次的輸入記在
 -- s.detourWait（dvh 航向、dax／day 避讓圈、dmore 附的舊圈、drem 剩餘、rej back 拒收的線、alt 已在直角彎第二問）；
 -- Drive.detourWaitTick 重呼叫時不再驗前置條件、照第一次的輸入走完（同步時同一幀就有答案，車停著等）。交付的線驗「從車頭
@@ -3932,6 +3946,7 @@ function Drive.detourAttempt(s, playerNum, stuck)
             end
             alt.x0, alt.y0 = ax, ay
             ax, ay = alt.cx, alt.cy
+            Drive.dropCornerAvoid(s, alt.kx, alt.ky)
             more = Drive.avoidMore(s, vx, vy, s.lastTx, s.lastTy, ax, ay, true)
             local _, _, nfx, nfy = Drive.poseNow(s.vehicle)
             bfx, bfy = nfx, nfy
