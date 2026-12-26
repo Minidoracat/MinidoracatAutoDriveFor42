@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1227t"
+Drive.REV = "1227u"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -16276,9 +16276,9 @@ function Drive.cutTail(s, g, c, op, on, sCar, s0)
     if not (s1 - s0 > 1) then return end
     local sc, a = Drive.cutScratchOf(s), s.lastSNow + s0 - sCar
     local ln, b = Drive.cutSample(sc, op, on, s0, s1, g.ox, g.oy), a + s1 - s0
-    local ok, m, _, _, _, hx, hy = sweepLine(s, sc.lx, sc.ly, ln, a, b, a, a, b, b, 0, "cut-tail", s.sweepBase, 1, false, false)
+    local ok, m, _, _, _, hx, hy, mi = sweepLine(s, sc.lx, sc.ly, ln, a, b, a, a, b, b, 0, "cut-tail", s.sweepBase, 1, false, false)
     if ok then
-        if m < c.m then c.m = m end
+        if m < c.m then c.m, c.tailI = m, mi end -- tailI＝那個硬點：車尾過了它才放速度帽（cut.outU）
     elseif finite(hx) then
         c.tailHit, c.tailX, c.tailY = true, hx, hy
     end
@@ -16301,7 +16301,7 @@ function Drive.cutCap(s, targetSpeed, vx, vy, fx, fy)
     return c.cap
 end
 
--- 要走到底的改線還沒走完就倒車（startRecoveryAttempt；側推不算）＝那條線走不完（1227t）：不再壓偏航重算，內圈回到一般的「過完」
+-- 要走到底的改線還沒走完就倒車（startRecoveryAttempt，含調頭騰空間那一退；側推不算）＝那條線走不完（1227t）：不再壓偏航重算，內圈回到一般的「過完」
 -- 判定，不擋後面的重判與換量法；外圈的限速與過完判定不變。記在改線上、不看 episodeAttempts——往前開 10 m 就歸零（clearEpisode），
 -- 同一個 K 再承諾又不歸零。已經過完的不動：改回一般判定的話，之後折回平行的街又會被當成還沒過完。
 function Drive.cutReversed(s)
@@ -17234,9 +17234,10 @@ function Drive.cutSide(s, playerNum, g, pts, iK, dh, maxSweep, side)
     for q = 1, nc do
         g.swept = false
         local w, c = Drive.cornerCutTry(s, g, sc.lin[q], sc.lout[q], sc.win[q], sc.wout[q])
-        local past = c and c.tailHit and (c.tailX - g.kx) * ox + (c.tailY - g.ky) * oy - c.uB
-        if past and past > -s.bodyReach then -- 撞在更前面的直線旁＝拉長也閃不掉
-            -- 斜回原路線那段已知會撞（Drive.cutTail）：同一條線把出臂直線拉長再試，過了那個路邊物才斜回；算在 maxSweep 裡
+        if c and c.tailHit then
+            -- 斜回原路線那段已知會撞（Drive.cutTail）：同一條線把出臂直線拉長再試，過了那個路邊物才斜回；算在 maxSweep 裡。
+            -- 不先挑掉「撞點在 uB 之前」的：B 有圓角，車從 uB 前好幾公尺就開始往回偏，拉長照樣閃得掉
+            local past = (c.tailX - g.kx) * ox + (c.tailY - g.ky) * oy - c.uB
             for i = 1, TUNE.CUT_TAIL_TRIES do
                 g.dB = math.max(past, TUNE.CUT_TAIL_STEP_M) + (i - 1) * TUNE.CUT_TAIL_STEP_M
                 if swept + 1 >= maxSweep or g.dB > TUNE.CUT_TAIL_MAX_M then break end
@@ -17244,7 +17245,7 @@ function Drive.cutSide(s, playerNum, g, pts, iK, dh, maxSweep, side)
                 local w2, c2 = Drive.cornerCutTry(s, g, sc.lin[q], sc.lout[q], sc.win[q], sc.wout[q])
                 if g.swept then swept = swept + 1 end
                 if c2 and not c2.tailHit then c = c2 end
-                if c == c2 or w2 == "route" then break end -- route＝再長就接不回出臂
+                if c == c2 or w2 == "route" or w2 == "cover" then break end -- 再長就接不回出臂／還沒掃描到
             end
             g.dB, g.swept = nil, true
         end
@@ -17525,11 +17526,13 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     elseif r.cut.m < TUNE.CORNER_THIN_M then
         local lose = Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_OUT_MAX, "out")
         local o, i, why = lose.cut, r.cut, "narrower"
-        if o and o.tailHit and not i.tailHit then
-            why = "tail-hit" -- 斜回原路線那段已知會撞的，再寬也不換
-        elseif o and (o.m > i.m or i.tailHit and not o.tailHit) then
-            if o.comp == 0 and i.comp ~= 0 then why = "comp" else side, r, lose = "out", lose, r end
+        local take = o and o.m > i.m
+        if o and o.tailHit ~= i.tailHit then
+            why, take = "tail-hit", i.tailHit -- 只有一側斜回段已知會撞：收另一側，再寬、有沒有前饋都不換
+        elseif take and o.comp == 0 and i.comp ~= 0 then
+            why, take = "comp", false
         end
+        if take then side, r, lose = "out", lose, r end
         Drive.cutLose(s, playerNum, g, lose, not side and "out" or nil, why)
     end
     local cut = r.cut
@@ -17551,9 +17554,9 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
         math.sin(g.adh * 0.5)))
     -- 平移很大、斜回段沒有已知的障礙（1227rd）：要靠斜回段走回原路線，途中不收偏航重算（Drive.holdWideReroute），內圈也照外圈限速、走到底
     cut.out, cut.far = side ~= nil, math.abs(cut.lout) >= TUNE.CUT_FAR_M and not cut.tailHit or nil
-    if side or cut.far then -- 外圈整段限速：車尾過了併回原路線那一點（uM）才算過完
+    if side or cut.far then -- 外圈整段限速：車尾過了併回原路線那一點（uM）與斜回段最窄的硬點才算過完
         cut.cap = math.min(cut.cap, TUNE.CORNER_CUT_OUT_KMH)
-        cut.outU = math.max(cut.passU, cut.uM + vp.halfL)
+        cut.outU = math.max(cut.passU, Drive.cutPassU(cut, cut.uM, s.sensor, cut.tailI, vp.halfL, nil))
     end
     s.cornerCut = cut
     s.pendingRouteWhy, s.nextRouteMs = "cut", 0
