@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1226x"
+Drive.REV = "1226z"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -969,6 +969,9 @@ TUNE.ANIMAL_GENTLE_KMH = 15
 -- 而車沒真的前進（WAIT_PROGRESS_M）時兩個計時都不歸零（停→放→停 也有出口）。玩家一律停等，吃共用停等預算、
 -- WAIT_TIMEOUT_MS 到期以 Drive.KEY_PLAYER_STOP 交還（不推人）。
 TUNE.SOFT_STOP_GAP_M = 3.0         -- 停在目標前（車頭到目標）的距離
+-- 走進車道的玩家（issue #17）：正往車道走的人先當停等目標（Drive.softStopScan）；停等中的人從掃描消失先不走（Drive.walkinHold）
+TUNE.WALKIN_MPS = 2.2              -- 走路速度（畫面上的位置差還量不到時用）
+TUNE.WALKIN_HOLD_MS = 2000         -- 停等的人從掃描消失後，最多再等多久
 TUNE.ANIMAL_WAIT_MS = 6000         -- 動物擋線時停住多久才爬過
 TUNE.ANIMAL_CRAWL_KMH = 4          -- 等待到期後的爬行速度（≤4：引擎 <5 km/h 不算車損）
 TUNE.ANIMAL_CRAWL_MAX_MS = 15000   -- 爬行累計這麼久動物仍擋著＝交還（4 km/h 約 17m：推著牠走了一段還是沒讓開）
@@ -3092,6 +3095,8 @@ local function startSession(playerObj, playerNum, stage, summon)
         corpseSlow = true,  -- 同上，地面屍體
         animalSlow = 2,     -- 動物減速生效檔位（1 關／2 大型／3 全部；拖掛的 2 升成 3）
         softStopS = nil, softStopL = nil, softStopKind = nil, -- 本輪選定行駛線上閃不開的最近停等目標（Drive.softStopScan）
+        softStopMo = nil, softStopGo = nil, -- 上面那個目標是玩家時：物件、往旁邊走的橫向分量（右為正；nil＝沒在往旁邊走）
+        walkinMo = nil, walkinAt = 0, walkinUnseen = nil, -- 停等中的玩家、最後看到他擋著的時間、本幀是看不到人才等（Drive.walkinHold）
         softHoldKind = nil, -- 停等中的目標種類（nil／"animal"／"player"；E2E 情境讀）
         softHoldMs = 0,     -- 本次停等累計 ms（停住才計）
         softHoldTick = 0, softHoldStarted = false,
@@ -7338,8 +7343,11 @@ end
 -- ±(R＋舒適餘裕) 內＝閃不開或側移來不及：記最近一個給每幀的 Drive.softStopCap。目標讀 Sensor 另存的停等目標
 -- （stopS…，不受殭屍點陣溢出影響）；停等目標本身也收不下（stopOverflow）時，收不下的那段起點之後證明不了淨空，
 -- 照停等處理。動物照生效檔位分級、玩家永遠算；殭屍／屍體不在這裡（照既有裁定：閃不過就撞）。調頭中不判。
+-- 玩家用最新封包的橫向位置；正往車道走的（Sensor stopGo）固定往前看 ZOMBIE_PREDICT_S，不猜「車會先過」：位置晚到、車又在加速，
+-- 猜錯就是撞到人（issue #17）。往外走的只看他現在的位置。
 function Drive.softStopScan(s, speedKmh)
     s.softStopS, s.softStopL, s.softStopKind, s.softStopLane = nil, nil, nil, nil
+    s.softStopMo, s.softStopGo = nil, nil
     local sen = s.sensor
     if not sen or s.fstate.rotating then return end
     local n = finite(sen.stopN) and sen.stopN or 0
@@ -7366,10 +7374,16 @@ function Drive.softStopScan(s, speedKmh)
         if (kind == "player" or Drive.softKindIn(kind, false, lvl))
                 and finite(zs) and finite(zl) and zs > rs and zs <= sTo
                 and (s.softStopS == nil or zs < s.softStopS) then
-            local zlp, vl = zl, sen.stopVl[i]
+            local vl, go = sen.stopVl[i], 0
+            if kind == "player" then
+                zl, go = sen.stopTl[i], sen.stopGo[i]
+                local v = go * TUNE.WALKIN_MPS
+                if go ~= 0 and (vl * v <= 0 or math.abs(vl) < math.abs(v)) then vl = v end
+            end
+            local zlp = zl
             local tArr = (zs - rs - vp.halfL) / vms
             if finite(vl) and (vl > 0.2 or vl < -0.2) then
-                local t = tArr
+                local t = go ~= 0 and TUNE.ZOMBIE_PREDICT_S or tArr
                 if t < 0 then t = 0 elseif t > TUNE.ZOMBIE_PREDICT_S then t = TUNE.ZOMBIE_PREDICT_S end
                 zlp = zl + vl * t
             end
@@ -7387,6 +7401,7 @@ function Drive.softStopScan(s, speedKmh)
             local Rk = R + Drive.softPad(kind)
             if math.max(zl, zlp) > lane - Rk and math.min(zl, zlp) < lane + Rk then
                 s.softStopS, s.softStopL, s.softStopLane = zs, zl, lane
+                s.softStopMo, s.softStopGo = sen.stopMo[i], go ~= 0 and go or nil
                 s.softStopKind = kind == "player" and "player" or "animal"
             end
         end
@@ -7396,6 +7411,7 @@ function Drive.softStopScan(s, speedKmh)
             and (oK == "player" or Drive.softKindIn(oK, false, lvl))
             and (s.softStopS == nil or oS < s.softStopS) then
         s.softStopS, s.softStopL, s.softStopLane = oS, nil, nil
+        s.softStopMo, s.softStopGo = nil, nil
         s.softStopKind = oK == "player" and "player" or "animal"
     end
 end
@@ -7426,6 +7442,55 @@ function Drive.softGentleCap(s, playerNum, capIn, whyIn)
     return capIn, whyIn
 end
 
+-- 每幀重看上一輪收到的玩家：掃描一輪約 0.3 秒，人剛起步那一刻等下一輪就晚了。開始往旁邊走、或換了方向就馬上重判一次停等。
+function Drive.walkinFrame(s, now, speedKmh)
+    local sen, again = s.sensor, false
+    if not sen then return end
+    for i = 1, sen.stopN do
+        local mo = sen.stopMo[i]
+        if mo ~= nil then
+            local go = MDADSensor.playerGo(sen, mo, sen.stopNx[i], sen.stopNy[i], now)
+            if go ~= 0 and go * sen.stopGo[i] <= 0 then sen.stopGo[i], again = go, true end
+        end
+    end
+    if again then Drive.softStopScan(s, speedKmh) end
+end
+
+-- 停等中的玩家從掃描消失（車身已到他旁邊、或被車頭蓋住）不等於他走開了：看得到他在線外就照舊放行；看不到就先煞住，最多再等
+-- WALKIN_HOLD_MS；最新封包說他還在車頭前就一直等（共用停等預算到期照舊交還）。死亡、上車、進自己的車廂、離線＝放行。
+-- 回本幀的停等目標 (弧長, 種類)。
+function Drive.walkinHold(s, now, zs, kind)
+    s.walkinUnseen = nil
+    if kind == "player" then
+        s.walkinAt, s.walkinMo = now, s.softStopMo
+        return zs, kind
+    end
+    local mo, v, vp = s.walkinMo, s.vehicle, s.vehicleProfile
+    if mo == nil then return zs, kind end
+    if s.softHoldKind ~= "player" or not s.softHoldStarted or s.fstate.rotating or mo:getCurrentSquare() == nil
+            or MDADSensor.softKindOf(mo, v) ~= "player" then
+        s.walkinMo = nil
+        return zs, kind
+    end
+    local px, py = MDADSensor.playerNow(mo)
+    local f = BaseVehicle.allocVector3f()
+    v:getForwardVector(f)
+    local dx, dy, fx, fy = px - v:getX(), py - v:getY(), f:x(), f:z()
+    BaseVehicle.releaseVector3f(f)
+    local along, off = dx * fx + dy * fy, dx * fy - dy * fx
+    local R = vp.halfW + MDADCorridor.ZOMBIE_R + MDADCorridor.ZOMBIE_MARGIN
+    if along > 0 and along < vp.halfL + TUNE.SOFT_STOP_GAP_M and off > -R and off < R then
+        s.walkinAt = now
+    else
+        for i = 1, s.sensor.stopN do
+            if s.sensor.stopMo[i] == mo then return zs, kind end
+        end
+        if now - s.walkinAt > TUNE.WALKIN_HOLD_MS then return zs, kind end
+    end
+    s.walkinUnseen = true
+    return s.lastSNow + vp.halfL, "player"
+end
+
 -- 每幀的動物／玩家停等帽：與呼叫端目前的 sensor cap（capIn／whyIn）取小後回 (cap, 理由)；合法停等時設
 -- s.followHold（stepFollow 主函式 local 槽已滿，合併在這裡做）。接近包絡停在目標前 SOFT_STOP_GAP_M
 -- （同 trafficCap 讓車的單調式；減速度＝safeBrake×APPROACH_BRAKE_FRAC，Drive.visAssistForce 有 soft-stop 帳）。
@@ -7437,7 +7502,8 @@ end
 -- 狀態給 E2E／遙測讀：s.softHoldKind（nil／"animal"／"player"）、s.softHoldMs、s.softCrawl、s.softCrawlMs。
 function Drive.softStopCap(s, now, speedKmh, playerNum, capIn, whyIn)
     s.softStopCapKmh, s.softAnimalHold = -1, false
-    local zs, kind = s.softStopS, s.softStopKind
+    Drive.walkinFrame(s, now, speedKmh)
+    local zs, kind = Drive.walkinHold(s, now, s.softStopS, s.softStopKind)
     if s.softHoldKind ~= nil and s.softHoldKind ~= kind then
         local carry = s.softHoldKind == "animal" and finite(s.softAnimalAnchorS)
             and s.lastSNow - s.softAnimalAnchorS < MDADDynamics.WAIT_PROGRESS_M
@@ -7475,12 +7541,14 @@ function Drive.softStopCap(s, now, speedKmh, playerNum, capIn, whyIn)
             s.softHoldStarted = true
             if kind == "animal" and not finite(s.softAnimalAnchorS) then s.softAnimalAnchorS = s.lastSNow end
             -- offL＝判停用的「到目標時車身橫向」（nil＝停等目標收不下的溢出段）
+            -- go＝這個玩家往旁邊走的橫向分量（右為正；nil＝沒在往旁邊走、人已經在線上）
             diagEvent(s, playerNum, "soft", { phase = "start", why = reason, kind = kind,
                 s = zs - s.lastSNow, l = s.softStopL, offL = s.softStopLane, rs = s.lastSNow, speed = speedKmh,
-                ms = s.softHoldMs })
+                ms = s.softHoldMs, go = s.softStopGo })
             if getDebug() then
-                print(string.format("%spn=%d soft stop start kind=%s ds=%.1f l=%.2f at=%.2f v=%.1f ms=%d", LOG, playerNum,
-                    kind, zs - s.lastSNow, s.softStopL or 0, s.softStopLane or 0, speedKmh or 0, s.softHoldMs))
+                print(string.format("%spn=%d soft stop start kind=%s ds=%.1f l=%.2f at=%.2f v=%.1f ms=%d go=%.2f", LOG,
+                    playerNum, kind, zs - s.lastSNow, s.softStopL or 0, s.softStopLane or 0, speedKmh or 0, s.softHoldMs,
+                    s.softStopGo or 0))
             end
         end
     end
@@ -9566,6 +9634,7 @@ local function collectPhys(s, vehicle, fx, fy, expL, latDev)
     phys.softHoldKind = s.softHoldKind
     phys.softHoldMs = s.softHoldKind ~= nil and s.softHoldMs or nil
     phys.softCrawl = s.softCrawl or nil
+    phys.walkinUnseen = s.walkinUnseen
     -- 1005 soft4：gentle 動物接近帽（有才寫）、動物爬行累計 ms（爬行中才寫）
     phys.softGentleCap = (finite(s.softGentleCapKmh) and s.softGentleCapKmh >= 0) and s.softGentleCapKmh or nil
     phys.softCrawlMs = s.softCrawl and s.softCrawlMs or nil
@@ -22553,6 +22622,7 @@ local function onPlayerUpdate(player, viaTick)
             s.clearStreak = 0
             s.followHold = false
             s.softStopS, s.softStopKind = nil, nil -- 舊路線弧長；新路線首輪掃完再判
+            s.softStopMo, s.softStopGo, s.walkinMo = nil, nil, nil
             s.softGentleS, s.softAnimalAnchorS = nil, nil -- 同上（弧長座標系換了）
             -- 同目標 route cutover **不清停等預算**（階段 2 主體 1：這正是舊制
             -- 40s+ 續命的其中一條逃逸路徑）；但下面 lastSNow 歸零＝換了弧長
@@ -22990,7 +23060,7 @@ end
 -- 只列「時間點」（0／nil＝沒在計），累計量（waitAccumMs 等）不列；引擎自己用牆鐘的煞車閂（forceBrakeUntil）不列，推了會跟引擎脫節。
 -- buildPauseMs、detourWait.accMs 是別的扣時起點，漏推會把同一段再扣一次（waitTickMs 跑到未來）。
 Drive.PAUSE_KEYS = {
-    "waitTickMs", "buildPauseMs", "softHoldTick", "softCrawlTick", -- 停等
+    "waitTickMs", "buildPauseMs", "softHoldTick", "softCrawlTick", "walkinAt", -- 停等
     "progressSince", "progressUntil", "resumeProgressUntil", "verifyArmUntil", "progressPauseAt", "stepWallMs",
     "progressBrakedSince", -- 行進監督
     "areaWaitSince", "routeFarSince", "rotateStallSince", "startNearSince", "sinkSince", "overSince",

@@ -7306,6 +7306,7 @@ function drive.putMoving(x, y, mv)
         mv.getX = function() return wx end
         mv.getY = function() return wy end
     end
+    if mv.getCurrentSquare == nil then mv.getCurrentSquare = function() return sq end end -- 引擎：在地圖上就有，離線才是 nil
     sq._mv[#sq._mv + 1] = mv
 end
 
@@ -9732,6 +9733,175 @@ function drive.scenarioSoftArbiter()
     assert(armDrive())
 end
 drive.scenarioSoftArbiter()
+
+-- (walkin) issue #17：玩家往車道走就先停；停等中看不到人先別走。fixture 用單人遊戲（沒有封包，看實際位移；封包讀法在 test_sensor）。
+--   (walkin-stand)／(walkin-along)／(walkin-out) 站著、沿路走、往外走都不停
+--   (walkin-go) 往車道動 1.5 公分，不用等下一輪掃描就停；殭屍、牛同樣動法不停（判斷不變）
+--   (walkin-pause) 走幾步又停在路邊：1 秒後放行
+--   (walkin-side) 車道偏右、人在左側路肩（帶外）也停
+--   (walkin-gone) 停等中從掃描消失、不在車頭前：最多再等 2 秒就走；上車、離線、死亡、換路線＝馬上放行
+--   (walkin-hood) 消失但還在車頭前：一直等，停等預算到期以 PlayerBlockStop 交還；後面另有牛也不改成爬過去
+--   (walkin-seen) 看得到他已經走到線外：馬上放行
+-- 違規證明（temp/vp_issue17.py）：不每幀重看＝(walkin-go) 紅；猜車先過＝(walkin-pause)(walkin-side) 紅；記住不過期＝(walkin-pause) 紅；看不到就放行＝(walkin-gone)(walkin-hood) 紅；
+-- 不設上限＝(walkin-gone) 紅；不看車頭前＝(walkin-hood) 紅；不看上車離線＝(walkin-left) 紅；cutover 不清＝(walkin-cut) 紅。
+function drive.scenarioWalkin()
+    scenario("issue #17 玩家往車道走先停、停等中看不到人先別走")
+    local T = MDAD.Drive.debugTune()
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 40,
+        RightLaneBias = 0, ZombieAreaSlowdown = false, CorpseSlowdown = false, AnimalSlowdown = 2 })
+    local W
+    local function put(class)
+        W.mo = W.mo or { _class = class or "IsoPlayer", _isa = { IsoPlayer = class ~= "IsoZombie" },
+            getX = function() return W.x end, getY = function() return W.l end, isDead = function() return W.dead == true end,
+            getVehicle = function() return W.veh end, isHeld = function() return false end,
+            getData = function() return { getWeight = function() return 500 end } end,
+            getCurrentSquare = function() return W.off ~= true and {} or nil end }
+        drive.putMoving(math.floor(W.x), math.floor(W.l), W.mo)
+    end
+    local function arm(x, l, class)
+        drive.fillWorld(-10, 160, -9, 9)
+        assert(armDrive())
+        setHeading(dveh, 0)
+        dveh._speed, dveh._y = 20, 0
+        W = { x = x, l = l }
+        put(class)
+        drive.scanRound(true)
+        drive.scanRound(true)
+        return MDAD.Drive.debugSession(0)
+    end
+    local function tick(ms)
+        nowMs = nowMs + (ms or 16)
+        driveReset(dveh)
+        driveTick(dp, dveh)
+    end
+    local s = arm(22.5, -9)
+    local side = s.vehicleProfile.halfW + MDADCorridor.ZOMBIE_R + MDADCorridor.ZOMBIE_MARGIN + T.SOFT_COMFORT_M + 0.7
+
+    -- 站著、沿路走、往外走
+    s = arm(22.5, -side)
+    checkTrue(s.sensor.stopN == 1 and s.softStopKind == nil and not s.followHold, "(walkin-stand) 站在路邊的人不停")
+    for _ = 1, 5 do W.x = W.x + 0.05 tick() end
+    checkTrue(s.softStopKind == nil, "(walkin-along) 沿路走不停")
+    for _ = 1, 5 do W.l = W.l - 0.05 tick() end
+    checkTrue(s.softStopKind == nil, "(walkin-out) 往外走不停")
+    drive.scanRound(true)
+    checkTrue(s.softStopKind == nil, "(walkin-out) 往外走，下一輪也不停")
+
+    -- 往車道動 1.5 公分
+    s = arm(22.5, -side)
+    W.l = W.l + 0.015
+    tick()
+    checkTrue(s.softStopKind == "player" and s.lastSensorReason == "player-stop" and s.softStopCapKmh >= 0
+            and (s.softStopGo or 0) > 0.9,
+        "(walkin-go) 往車道動 1.5 公分：這一幀就停（kind " .. tostring(s.softStopKind) .. "、reason "
+        .. tostring(s.lastSensorReason) .. "、go " .. tostring(s.softStopGo) .. "）")
+    for _, class in ipairs({ "IsoAnimal", "IsoZombie" }) do
+        local other = arm(22.5, -side, class)
+        W.l = W.l + 0.015
+        tick()
+        drive.scanRound(true)
+        checkTrue(other.softStopKind == nil, "(walkin-go) " .. class .. " 同樣動法不停（判斷不變）")
+    end
+
+    -- 走幾步又停
+    s = arm(22.5, -side)
+    W.l = W.l + 0.1
+    tick()
+    checkTrue(s.softStopKind == "player", "(walkin-pause) 前置：走了兩步就停")
+    drive.scanRound(true)
+    checkTrue(s.softStopKind == "player", "(walkin-pause) 剛停下還算在走")
+    for _ = 1, 5 do drive.scanRound(true) end
+    checkTrue(s.softStopKind == nil and s.softHoldKind == nil and not s.followHold and MDAD.Drive.isActive(0),
+        "(walkin-pause) 停在路邊滿 1 秒：放行（kind " .. tostring(s.softStopKind) .. "）")
+
+    -- 車道偏右、人在左側路肩
+    local step = MDADSensor.step
+    MDADSensor.step = function(st, ...) st.scanBias = 1.1 return step(st, ...) end
+    s = arm(22.5, -5.2)
+    checkTrue(s.sensor.stopN == 1 and s.sensor.zomN == 0 and s.softStopKind == nil, "(walkin-side) 前置：帶外的人看得到、不停")
+    W.l = W.l + 0.015
+    tick()
+    checkTrue(s.softStopKind == "player", "(walkin-side) 從左側路肩走進來也停")
+    MDADSensor.step = step
+
+    -- 停在人前面，然後人從掃描消失
+    local function parked()
+        s = arm(22.5, 0.1)
+        drive.putSolid(22, 3, "soft_wall_r"); drive.putSolid(22, -4, "soft_wall_l")
+        dveh._x, dveh._speed = 22.5 - s.vehicleProfile.halfL - T.SOFT_STOP_GAP_M + 0.2, 0
+        drive.scanRound(true)
+        tick()
+        assert(s.softHoldKind == "player" and s.softHoldStarted and s.followHold, "停等前置")
+        drive.clearCell(22, 0)
+        drive.clearCell(22, 3); drive.clearCell(22, -4)
+    end
+    local function rounds(ms)
+        local t0 = nowMs
+        while nowMs - t0 < ms do drive.scanRound(true) end
+    end
+    parked()
+    W.x, W.l = 22.5, 7.5 -- 人在車外、掃描看不到
+    rounds(1200)
+    checkTrue(s.sensor.stopN == 0 and s.softHoldKind == "player" and s.followHold and s.walkinUnseen == true,
+        "(walkin-gone) 看不到人：先別走（kind " .. tostring(s.softHoldKind) .. "）")
+    rounds(1500)
+    checkTrue(s.softHoldKind == nil and not s.followHold and s.walkinUnseen == nil and MDAD.Drive.isActive(0),
+        "(walkin-gone) 最多再等 2 秒就走（kind " .. tostring(s.softHoldKind) .. "）")
+    for name, key in pairs({ ["上車"] = "veh", ["離線"] = "off", ["死亡"] = "dead" }) do
+        parked()
+        W[key] = true
+        rounds(300)
+        tick()
+        checkTrue(s.softHoldKind == nil and not s.followHold, "(walkin-left) " .. name .. "＝馬上放行")
+    end
+    parked()
+    local gen = s.routeGen
+    drive.nav.route = newRoute(40, 0, 0, 4, 0)
+    tick(300)
+    checkTrue(s.routeGen ~= gen and s.walkinMo == nil and s.softStopMo == nil, "(walkin-cut) 換路線：清掉停等的人")
+
+    -- 看得到他已經走到線外
+    parked()
+    W.l = side + 0.3
+    put()
+    drive.scanRound(true)
+    tick()
+    checkTrue(s.sensor.stopN == 1 and s.softHoldKind == nil and not s.followHold,
+        "(walkin-seen) 看得到他在線外：馬上放行（kind " .. tostring(s.softHoldKind) .. "）")
+
+    -- 消失但還在車頭前
+    parked()
+    W.x = dveh._x + 1.5 -- 被車頭蓋住：在掃描起點 2 公尺之內
+    local wx, wl = W.x, W.l
+    local cow = { x = 23.5, l = 0.2 }
+    W = setmetatable({ x = wx, l = wl }, { __index = W })
+    drive.putMoving(23, 0, { _class = "IsoAnimal", _isa = { IsoPlayer = true }, getX = function() return cow.x end,
+        getY = function() return cow.l end, isDead = function() return false end, getVehicle = function() return nil end,
+        isHeld = function() return false end, getData = function() return { getWeight = function() return 500 end } end })
+    rounds(T.WALKIN_HOLD_MS + 1500)
+    checkTrue(s.softHoldKind == "player" and s.followHold and s.walkinUnseen == true and not s.softCrawl,
+        "(walkin-hood) 還在車頭前：一直等、後面的牛不讓車爬過去（kind " .. tostring(s.softHoldKind) .. "、crawl "
+        .. tostring(s.softCrawl) .. "）")
+    clearList(halos)
+    local waited, moved = 0, false
+    while waited <= T.WAIT_TIMEOUT_MS + 3000 and MDAD.Drive.isActive(0) do
+        nowMs = nowMs + 250
+        driveTick(dp, dveh)
+        waited = waited + 250
+        if s.softCrawl or s.mode == "unstick" then moved = true end
+    end
+    local handed = false
+    for _, h in ipairs(halos) do
+        if noteReason(h.text) == "UI_MinidoracatAutoDrive_PlayerBlockStop" then handed = true end
+    end
+    checkTrue(not MDAD.Drive.isActive(0) and handed and not moved,
+        "(walkin-hood) 停等預算到期以 PlayerBlockStop 交還、期間不動車（等了 " .. waited .. "ms）")
+
+    drive.fillWorld(-2, 70, -7, 7)
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 40, RightLaneBias = 0 })
+    assert(armDrive())
+end
+drive.scenarioWalkin()
 
 -- (soft-k) 1005 E2E animal-sp cow（an-cow-1005b）：路緣硬物取樣柱在格內跳動，可行帶右緣每輪在「右縫剛好放得下」與
 --   「差 0.3m」之間換，舊制選縫每輪左右翻（want 5.04↔0.12），lane 停在牛前、43 km/h 擦過。重現：包一層

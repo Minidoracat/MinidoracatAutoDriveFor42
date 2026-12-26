@@ -278,6 +278,8 @@ local EK = {
     "scanS",
     -- 1222b blocked：拖車原線證明（Driver Drive.towLineClear）不放的原因、照原線的實體淨距 m、改寫弧弧尾弧長
     "tlw", "tlm", "arcE",
+    -- 1226z soft start：停等的玩家往旁邊走的橫向分量（Driver Drive.softStopScan；右為正，沒有這欄＝沒在往旁邊走、人已經在線上）
+    "go",
 }
 
 local function logOnce(msg)
@@ -1356,6 +1358,7 @@ local function encodePhys(phys)
     addStr("softHoldKind", "shk")
     addNum("softHoldMs", "shm")
     addBool("softCrawl", "scr")
+    addBool("walkinUnseen", "swu") -- 1226z：停等的玩家從掃描消失、還在等（Driver Drive.walkinHold；有才寫）
     -- 1005 soft4：sgc＝只在減速名單的動物（gentle）接近帽 km/h；scm＝動物爬行累計 ms（皆有才寫）
     addNum("softGentleCap", "sgc")
     addNum("softCrawlMs", "scm")

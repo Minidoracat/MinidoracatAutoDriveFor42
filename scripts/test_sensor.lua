@@ -72,6 +72,9 @@ function instanceof(obj, cls)
     return isa ~= nil and isa[cls] == true
 end
 
+-- 預設單人遊戲（玩家位置讀 getX）；多人的情境自己換掉
+function isClient() return false end
+
 -- bindFlags 在第一輪掃描開始時讀這兩顆一次；值只被拿去當 props:has 的鍵比較
 IsoFlagType = {
     water = "water", solidfloor = "solidfloor", doorN = "doorN", doorW = "doorW",
@@ -1118,6 +1121,133 @@ local function scenarioAnimalsPlayers()
     resetWorld()
 end
 
+-- issue #17：玩家往車道走。別的電腦上的玩家讀最新封包（getPlayerInfo，Java Float 物件），看他往哪邊走；看人的範圍放寬到整條掃描帶。
+-- 違規證明（temp/vp_issue17.py）：不轉數字＝(float) 紅；門檻改 2 公分＝(first) 紅；看外推位置的前後差＝(away) 紅；看面向＝當掉；
+-- 不記住＝(keep) 紅；離開再回來沿用舊位置＝(gap) 紅；單人遊戲或本機玩家也讀封包＝當掉；範圍不放寬、帶外也收動物殭屍＝(band) 紅；帶外的人進點陣＝(band-only) 紅；
+-- 帶外不限名額＝(crowd) 紅；reset 不清＝(reset) 紅。
+local function scenarioPlayerWalk()
+    scenario("issue #17 玩家往車道走：封包讀法、走向、記住 1 秒、看人範圍、名額")
+    resetWorld()
+    local oldClient, oldInfo = isClient, getPlayerInfo
+    local function float(v) return setmetatable({}, { __tostring = function() return tostring(v) end }) end
+    -- x,l＝畫面上的位置；rl/tl＝封包、外推的橫向；tx＝外推的縱向。座標量自路線起點、右為正
+    local function ped(x, l)
+        local p = { _class = "IsoPlayer", x = x, l = l, rl = l, tl = l, rx = x, tx = x }
+        function p:getX() return X0 + self.x end
+        function p:getY() return Y0 + self.l end
+        function p:isDead() return false end
+        function p:getVehicle() return nil end
+        function p:isLocalPlayer() return self.here == true end
+        function p:getForwardDirectionX() error("(face) 不能看角色面向") end
+        p.getForwardDirectionY, p.isPlayerMoving = p.getForwardDirectionX, p.getForwardDirectionX
+        return p
+    end
+    isClient = function() return true end
+    getPlayerInfo = function(p)
+        return { X = float(X0 + p.x), Y = float(Y0 + p.l), RealX = float(X0 + p.rx), RealY = float(Y0 + p.rl),
+            TargetX = float(X0 + p.tx), TargetY = float(Y0 + p.tl) }
+    end
+    local st = newSensor(60, 4, 0)
+    local now = 1000000
+    local function go(p, dt)
+        now = now + (dt or 16)
+        return (MDADSensor.playerGo(st, p, 0, 1, now))
+    end
+    local function packet(p, rl, tl) p.rl, p.tl = rl, tl or rl end
+
+    local p = ped(20, -4.5)
+    local x, y = MDADSensor.playerNow(p)
+    checkTrue(type(x) == "number" and type(y) == "number", "(float) 封包的 Java Float 轉成 Lua 數字")
+    checkEq(go(p), 0, "(stand) 剛看到、站著")
+    checkEq(go(p, 5000), 0, "(stand) 一直站著")
+    go(p)
+    packet(p, -4.485)
+    checkTrue(go(p) > 0.9, "(first) 起走的第一個封包只動 1.5 公分也算往右走")
+    checkTrue(go(p, 900) > 0.9, "(keep) 停下 0.9 秒內還算在走")
+    checkEq(go(p, 110), 0, "(keep) 滿 1 秒沒有新動作：不算在走")
+    packet(p, -4.2, -3.6)
+    checkTrue(go(p) > 0.9, "(extra) 有外推：往外推的方向走")
+    -- 往外走：外推位置在封包外側；新封包一到，外推往回修正 6 公分
+    packet(p, -4.4, -5.0)
+    checkTrue(go(p) < -0.9, "(away) 換方向往外走，馬上改判")
+    packet(p, -4.6, -4.94)
+    checkTrue(go(p) < -0.9, "(away) 外推位置往回修正，不能看成走進來")
+    -- 沿路走、斜著走、傳送
+    p = ped(30, 4.5)
+    go(p)
+    p.rx, p.tx = 30.5, 31.3
+    checkEq(go(p), 0, "(along) 沿著路走")
+    p.rx, p.tx, p.tl = 30.8, 31.4, 4.3
+    checkEq(go(p), 0, "(along) 沿著路走、偏 18 度以內")
+    p = ped(30, 4.5)
+    go(p)
+    packet(p, 0.5)
+    checkEq(go(p), 0, "(jump) 一次移 4 公尺是傳送，不算走")
+    packet(p, 0.45)
+    checkTrue(go(p) < -0.9, "(jump) 傳送後照新位置繼續看")
+    -- 離開掃描帶一陣子、換個位置回來站著
+    p = ped(30, -6.4)
+    go(p)
+    packet(p, -4.5)
+    checkEq(go(p, 3000), 0, "(gap) 3 秒沒看到、回來站在別處：不算在走")
+    -- 自己這台電腦的玩家（分割畫面）與單人遊戲：沒有封包，看實際位移
+    local info = getPlayerInfo
+    getPlayerInfo = function() error("(solo) 不讀封包") end
+    p = ped(30, -4.5)
+    p.here = true
+    go(p)
+    p.l = -4.47
+    checkTrue(go(p) > 0.9, "(local) 自己這台電腦的玩家：看實際位移")
+    isClient = function() return false end
+    p = ped(30, -4.5)
+    p.isLocalPlayer = nil
+    go(p)
+    for _ = 1, 3 do p.l = p.l + 0.002 go(p) end
+    checkTrue(go(p) > 0.9, "(solo) 單人遊戲：每幀只動 2 公釐，累積起來照樣看得出來")
+    getPlayerInfo = info
+    isClient = function() return true end
+
+    -- 整輪掃描：車道偏右 1.1 公尺，左側路肩的人離路線 5.2 公尺
+    local function place(q) squareAt(q:getX(), q:getY())._mov:add(q) return q end
+    local far = place(ped(20.5, -5.2))
+    far.tl = -5.0
+    putZombie(X0 + 24.5, Y0 - 5.2)
+    local cow = place(ped(28.5, -5.2))
+    cow._class = "IsoAnimal"
+    st = newSensor(60, 4, 0)
+    st.scanBias = 1.1
+    checkTrue(runRound(st), "完成一輪")
+    checkEq(st.stopN, 1, "(band) 左側路肩的玩家看得到")
+    checkEq(st.stopMo[1], far, "(band) 收的是那個玩家")
+    checkEq(st.stopKind[1], "player", "(band) 種類")
+    checkNear(st.stopS[1], 20.5, 1e-6, "(band) 弧長照畫面上的位置")
+    checkNear(st.stopTl[1], -5.0, 1e-6, "(band) 橫向照最新封包")
+    checkTrue(st.stopGo[1] > 0.9, "(band) 正往車道走")
+    checkEq(st.stopNx[1] * 10 + st.stopNy[1], 1, "(band) 那一步的路線法向")
+    checkEq(st.zomN, 0, "(band-only) 帶外的殭屍、動物、玩家都不進軟避讓點陣")
+    checkEq(st.playerN, 0, "(band-only) 不算進減速帶人數")
+    -- 帶內的動物沒有走向；同一個槽上一輪是玩家也要清掉
+    resetWorld()
+    squareAt(X0 + 20.5, Y0 + 0.5)._mov:add({ _class = "IsoAnimal", getX = function() return X0 + 20.5 end,
+        getY = function() return Y0 + 0.5 end, isDead = function() return false end, getVehicle = function() return nil end })
+    for _ = 1, 2 do runRound(st) end
+    checkEq(st.stopKind[1], "animal", "(animal) 動物照收")
+    checkNil(st.stopMo[1], "(animal) 動物不看走向")
+    -- 一群人站在路旁：不把車道上的人擠掉，也不算「收不下」
+    resetWorld()
+    for k = 1, 30 do place(ped(8.5 + k * 0.01, 5.5)) end
+    local mid = place(ped(30.5, 0.4))
+    st = newSensor(60, 4, 0)
+    runRound(st)
+    checkFalse(st.stopOverflow, "(crowd) 路旁 30 個人不算收不下")
+    checkEq(st.stopN, MDADSensor.STOP_MAX / 2 + 1, "(crowd) 帶外最多佔一半名額")
+    checkEq(st.stopMo[st.stopN], mid, "(crowd) 車道上的人照收")
+    MDADSensor.reset(st)
+    checkNil(next(st.ped), "(reset) 換路線清掉看過的人")
+    isClient, getPlayerInfo = oldClient, oldInfo
+    resetWorld()
+end
+
 -- issue #14：隊友在自己這台 KK 移動基地 ANCHOR 的車廂裡走（getVehicle()＝nil、座標在車廂地板上）不是行人；車外的人照停。
 -- 車廂地板量自車輛原點：前後各 4 公尺、左右各 1.5 公尺；車頭在 5.8、車尾 −4.2。「在車廂裡」＝AnchorRuntime.active 是自己這台、
 -- 多人時伺服器 1.5 秒內的名單也有他、座標在地板上，缺一不可。
@@ -2038,6 +2168,7 @@ scenarioTrafficVelocity()
 scenarioDiagonalCoverage()
 scenarioAnimalsPlayers()
 scenarioOwnCabin()
+scenarioPlayerWalk()
 scenarioHardSprite()
 scenarioThinPosts()
 scenarioSolidThumpable()
