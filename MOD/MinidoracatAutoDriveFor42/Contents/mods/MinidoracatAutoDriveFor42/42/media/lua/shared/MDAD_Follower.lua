@@ -1689,7 +1689,7 @@ end
 -- 車道折點前 0.95m 才放行、前視越過頂點又白拿 10m：33 km/h 放行 err 130–138° 誤進 ROTATE（E2E hairpin-sp
 -- 1002r 2/5）；放行壓到 12 km/h 則目標先落在車道折點前的出彎臂延長線（−13°、朝外），2m 內掃到 154°（1002j）。
 -- 只處理彎內側（shift<0）；外側車道折點在頂點後，放行時機照舊。承諾線／繞行剖面作用時不估（照舊）。
--- ≤90°（handover＝true 才估）用在跨臂交接與放行後的出彎前視：彎內側的車離中心線頂點永遠 ≥b·√2，舊交接圓（rel）
+-- ≤90°（gap 有傳才估）用在跨臂交接與放行後的出彎前視：彎內側的車離中心線頂點永遠 ≥b·√2，舊交接圓（rel）
 -- 進不去＝投影釘在入彎臂、前視點不前進、車繞著它轉（正式服 0.17.0 clip-09：4.3m 首段接 90°、常駐 2.5）；前視
 -- 不補車道弧長＝目標落在車旁／車後誤進 ROTATE（正式服 1002y：2.94m 首段接 90°）。≤90° 的鉗點／放行仍量中心線
 -- （提前 b 會把大車窄路的內切加深 0.1–0.4m，未經 campaign 證實前不動）——呼叫端只取 shift 補前視。
@@ -1748,14 +1748,18 @@ end
 -- 段 j 尾端的折點這一刻套不套特長車急折：longBend 之外還看承諾線。
 -- 繞行側移已開始、折點在承諾線裡時照線走，不套（同 control 反折切線的條件）：只提早起彎、不瞄出彎臂更糟。停留線從車位就開始
 -- 換道（offA 是候選的名義起點，setOffset 的 offStay），一律照線走。
--- from（段索引）：放行、交接傳車所在的段，到折點之間還有弧或沒轉完的彎就不套，否則前一個彎還沒轉就反打（只隔共線點不算）；
--- 入彎臂夠長也擋不住：調頭中放行距多 1.5 m，kinkArmLen 又是跟末段比、會跨過左右交替的短折。提早壓速不看，傳 j。
-function MDADFollower.longKink(profile, state, j, dth, from)
+-- gap：放行傳車到折點的沿線距離，交接傳 0；提早壓速傳 nil，下面兩項都不看。
+-- 1 距離不到 6 m（原放行距）才要開始瞄的不套，上一幀已在瞄（kinkLongPrev）才繼續：倒車後常停在折點前 4 m、車頭已轉 48°，
+--   這時打滿會切到彎內側的路牌（1226j–m 實機 7/7；照舊規則先往前再轉，改前 4/4 過彎）。
+-- 2 車到折點之間還有弧或沒轉完的彎不套，否則前一個彎還沒轉就反打（只隔共線點不算）。入彎臂夠長也擋不住：調頭中放行距
+--   多 1.5 m，kinkArmLen 又是跟末段比、會跨過左右交替的短折。
+function MDADFollower.longKink(profile, state, j, dth, gap)
     if not MDADFollower.longBend(profile, j, dth) or state.offL == nil and (state.ovN or 0) >= 2
             or state.offL ~= nil and (state.offStay or state.offA <= profile.s[j + 1]) then
         return false
     end
-    for k = from, j - 1 do
+    if gap and gap < HAIRPIN_APEX_MAX and state.kinkLongPrev ~= profile.segH[j + 1] then return false end
+    for k = gap and state.idx or j, j - 1 do
         local t = wrapPi(profile.segH[k + 1] - profile.segH[k])
         if profile.segKind[k] == MDADDynamics.SEG_ARC or t >= MDADDynamics.FILLET_MIN_RAD
                 or t <= -MDADDynamics.FILLET_MIN_RAD then
@@ -1765,8 +1769,8 @@ function MDADFollower.longKink(profile, state, j, dth, from)
     return true
 end
 
-local function kinkRelease(profile, state, ji, dth, handover)
-    local long = MDADFollower.longKink(profile, state, ji, dth, handover and state.idx or ji)
+local function kinkRelease(profile, state, ji, dth, gap)
+    local long = MDADFollower.longKink(profile, state, ji, dth, gap)
     if long and dth > HAIRPIN_RAD then dth = HAIRPIN_RAD end
     local rel = profile.rMin * tan(dth * 0.5)
     if not long then
@@ -1776,7 +1780,7 @@ local function kinkRelease(profile, state, ji, dth, handover)
     local b = state.laneBias
     -- ≥HAIRPIN_MAX_RAD 近反平行車道無局部內側折點（sin(th)->0 會令 shift 炸到數十～數百公尺）；
     -- 短臂容不下 -shift 或 cornerOut 時車道折點落在實際線段外，兩者皆退回中心線基準（shift=0）。
-    if dth < MDADDynamics.FILLET_MIN_RAD or dth >= HAIRPIN_MAX_RAD or (dth <= HAIRPIN_RAD and not handover)
+    if dth < MDADDynamics.FILLET_MIN_RAD or dth >= HAIRPIN_MAX_RAD or (dth <= HAIRPIN_RAD and not gap)
             or not isFinite(b) or b == 0 or (state.ovN or 0) >= 2 or state.offL ~= nil then
         return rel, 0, 0
     end
@@ -1798,7 +1802,7 @@ end
 
 -- 跨臂交接（投影從入彎臂 idx 跳到出彎臂）：車在交接圓內（半徑 rel）且車頭朝出臂的前半平面。回出彎臂段號（idx+1，
 -- 或共線短樁後的真折點出臂），不成立回 false。
--- 髮夾與 ≤90° 折點的彎內側都量到車道折點（kinkRelease handover＝true；鉗制／放行同一個基準）——中心線頂點
+-- 髮夾與 ≤90° 折點的彎內側都量到車道折點（kinkRelease 有傳 gap；鉗制／放行同一個基準）——中心線頂點
 -- 對彎內側的車永遠 ≥b·√2，交接圓進不去＝投影釘在入彎臂（正式服 0.17.0 clip-09）。獨立成函式是為了 control
 -- 的 local 槽數（Kahlua 190 上限）。投影每幀都問（control 的段尾延伸），遠離頂點時先粗篩、不估車道折點：
 -- 圓半徑 ≤ HAIRPIN_APEX_MAX（特長車 rMin），圓心離頂點 ≤ |shift|＋|bIn| ≤ |b|·(1＋2/sinθ)（夾過的車道偏移不超過 |b|）。
@@ -1835,7 +1839,7 @@ local function kinkHandover(profile, state, idx, x, y, heading)
             near = dx0 * dx0 + dy0 * dy0 <= reach * reach
         end
         if near then
-            local join, shift, _, bIn = kinkRelease(profile, state, j, turn, true)
+            local join, shift, _, bIn = kinkRelease(profile, state, j, turn, 0)
             local cx, cy = px[i], py[i]
             if shift < 0 then
                 local h = segH[j]
@@ -2046,11 +2050,11 @@ local function arcLookaheadMs(profile, state, from, sNow, target, coast, skipRun
                     if dth >= HAIRPIN_MAX_RAD then
                         rel = MDADFollower.foldReleaseDist(profile, state)
                     else
-                        rel, shift = kinkRelease(profile, state, j - 1, dth)
+                        rel, shift = kinkRelease(profile, state, j - 1, dth, nil)
                     end
                     local cap = sqrt(look * rMin)
                     local crawl = profile.oversize and dth >= profile.turnHard
-                        or MDADFollower.longKink(profile, state, j - 1, dth, j - 1)
+                        or MDADFollower.longKink(profile, state, j - 1, dth, nil)
                     if dth > HAIRPIN_RAD or cap < MIN_SPEED_MS or crawl then cap = MIN_SPEED_MS end
                     local d = dist + shift - rel - (crawl and hold or 0)
                     if d < 0 then d = 0 end
@@ -2280,8 +2284,8 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
                     state.kinkExitS, state.kinkTurnR, state.kinkFold = sV, nil, true
                 end
             elseif dth > HAIRPIN_RAD or fallbackW then
-                local rel, shift, cornerOut = kinkRelease(profile, state, j, dth, true)
-                local long = MDADFollower.longKink(profile, state, j, dth, state.idx)
+                local rel, shift, cornerOut = kinkRelease(profile, state, j, dth, sV - sNow)
+                local long = MDADFollower.longKink(profile, state, j, dth, sV - sNow)
                 cornerS = sV + (dth > HAIRPIN_RAD and not long and shift or 0)
                 if cornerS < sTarget then
                     if (dth > HAIRPIN_RAD and state.kinkExitS ~= nil and state.kinkExitS > sNow and sV > state.kinkExitS)
@@ -2915,6 +2919,7 @@ function MDADFollower.resetControl(state)
     state.dFilt = 0
     state.kinkHeld = nil -- 鉗制中的頂點弧長（nil＝未鉗）；切換／放行幀清 D
     state.kinkExitS = nil
+    state.kinkLongPrev = nil
     -- errPrev 刻意留空（不是 0）：control 對缺值會用「當幀誤差」當歷史，因此重設後的
     -- 第一幀微分項貢獻 0。若填 0，車頭原本偏 130° 時第一幀會吃到 (2.27-0)/dt 的假尖刺。
     state.errPrev = nil

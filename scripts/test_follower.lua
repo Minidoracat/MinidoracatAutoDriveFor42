@@ -1601,7 +1601,7 @@ do
     -- issue #16：ANCHOR 10×3 m（軸距 7.55、rMin 8.61）8 m 路轉進 5 m 路，9950X3D 改前每趟撞彎外側。(4) 的車位取自
     -- 只做「慢＋提早起彎」那版的遙測（t1/session-001，撞前 1.0 秒），當時誤差只有 26°、方向盤鬆回去。
     -- 違規證明：不壓速＝(2) 紅；放行距照舊夾 6 m＝(3) 紅；拿掉打滿＝(4) 紅；門檻改成一律套用＝(5) 紅；拿掉折角上下限＝(6)(7) 紅；
-    -- 後面的折點照看＝(8) 紅；只認緊接的頂點＝(9) 紅；不留容差＝(10) 紅；起步也套＝(11) 紅；不看承諾線＝(12) 紅；不看入彎臂長度＝(13)(17) 紅；不看沒轉完的彎＝(18) 紅。
+    -- 後面的折點照看＝(8) 紅；只認緊接的頂點＝(9) 紅；不留容差＝(10) 紅；起步也套＝(11) 紅；不看承諾線＝(12) 紅；不看入彎臂長度＝(13)(17) 紅；不看沒轉完的彎＝(18) 紅；彎口起步也打滿＝(20) 紅。
     local function build(wb, dx, dy, w, cap)
         local route = { pts = { 0, 0, 60, 0, 60 + dx, dy }, segSurface = { "paved", "paved" }, segWidth = { w or 8, 5 } }
         local p = F.begin(route, cap or 70, 4, { valid = true, geometryValid = true, halfW = 1.5, halfL = 5, rMin = wb * 1.1401626,
@@ -1612,8 +1612,9 @@ do
         for i = 1, p.n - 1 do v = math.min(v, p.curveV[i]) end
         return p, v * KMH
     end
-    local function at(p, x, y, deg, kmh)
+    local function at(p, x, y, deg, kmh, prev) -- prev＝上一幀已在瞄的出彎方向（從 8.6 m 一路轉過來）
         local st = F.newState()
+        st.kinkLongPrev = prev
         F.setRuntimeLimits(st, 3, 6, 9, 3)
         local _, tgt, _, _, err = F.control(p, st, x, y, math.rad(deg), kmh, DT)
         return tgt, math.deg(err), st
@@ -1627,7 +1628,7 @@ do
     local _, before = at(p, 60 - p.rMin - 0.2, 0, 0, 12)
     local _, after = at(p, 60 - p.rMin + 0.2, 0, 0, 12)
     checkTrue(math.abs(before) < 1 and after > 85, string.format("(3) 離折點 8.6 m 起彎（前 %.1f°、後 %.1f°）", before, after))
-    local _, mid, st = at(p, 55.7, 2.5, 18, 11)
+    local _, mid, st = at(p, 55.7, 2.5, 18, 11, math.pi / 2)
     checkTrue(math.abs(mid - 72) < 1 and st.kinkTurnR == p.longTurnR,
         string.format("(4) 轉到一半仍瞄出彎方向、方向盤打滿（誤差 %.1f°）", mid))
     -- 交接圓跟放行距同一個半徑：離折點 7.4 m、車頭已轉 75° 就換到出彎臂（夾 6 m 會多釘在入彎臂上一段）
@@ -1661,7 +1662,7 @@ do
     checkTrue(vh == vh0 and vh > 15, string.format("(7) 100° 的前看車速也照舊（%.1f／%.1f km/h）", vh, vh0))
 
     -- 以下是審查（gpt-6.3-astra）推出的反例，1226g 初版都錯：
-    local function path(pts, ws, fold, x, y, deg, kmh)
+    local function path(pts, ws, fold, x, y, deg, kmh, prev)
         local srf = {}
         for i = 1, #ws do srf[i] = "paved" end
         local r = F.begin({ pts = pts, segSurface = srf, segWidth = ws }, 70, 4, { valid = true, geometryValid = true,
@@ -1670,26 +1671,26 @@ do
         r.lookScale = 1.5
         local s1 = F.newState()
         F.setRuntimeLimits(s1, 3, 6, 9, 3)
-        s1.foldTangent = fold
+        s1.foldTangent, s1.kinkLongPrev = fold, prev
         local _, _, _, _, e = F.control(r, s1, x, y, math.rad(deg), kmh, DT)
         return math.deg(e), r, s1
     end
-    local eS = path({ 0, 0, 60, 0, 60, 6, 120, 6 }, { 8, 5, 5 }, nil, 57.5, 2.3, 40, 11)
+    local eS = path({ 0, 0, 60, 0, 60, 6, 120, 6 }, { 8, 5, 5 }, nil, 57.5, 2.3, 40, 11, math.pi / 2)
     checkTrue(math.abs(eS - 50) < 1, string.format("(8) S 彎：第一個彎轉完前不被第二個折點蓋掉（%.1f°，初版反打 −3°）", eS))
-    local eH, _, sH = path({ 0, 0, 60, 0, 60, 3, 120, 3 }, { 8, 5, 5 }, nil, 57.5, 1.4, 40, 11)
+    local eH, _, sH = path({ 0, 0, 60, 0, 60, 3, 120, 3 }, { 8, 5, 5 }, nil, 57.5, 1.4, 40, 11, math.pi / 2)
     checkTrue(math.abs(eH - 50) < 1 and sH.kinkExitS == 60 and sH.kinkTurnR == p.longTurnR,
         string.format("(8) 中間只有 3 m：方向與轉彎半徑都還是第一個彎的（%.1f°、折點 %s）", eH, tostring(sH.kinkExitS)))
-    local eC = path({ 0, 0, 58, 0, 60, 0, 60, 60 }, { 8, 8, 5 }, nil, 55.7, 2.5, 18, 11)
+    local eC = path({ 0, 0, 58, 0, 60, 0, 60, 60 }, { 8, 8, 5 }, nil, 55.7, 2.5, 18, 11, math.pi / 2)
     checkTrue(math.abs(eC - 72) < 1, string.format("(9) 折點前 2 m 有共線點，照樣打滿（%.1f°，初版 26°）", eC))
     local hx, hy = math.cos(math.atan(-10, 40)), math.sin(math.atan(-10, 40))
     local eU, pU = path({ 0, 10, 40, 0, 50, 40 }, { 8, 5 }, nil, 40 - 8 * hx, -8 * hy, math.deg(math.atan(-10, 40)), 11)
-    checkTrue(F.longKink(pU, F.newState(), 1, math.pi / 2 + 4e-16, 1) and eU > 85,
+    checkTrue(F.longKink(pU, F.newState(), 1, math.pi / 2 + 4e-16, 8) and eU > 85,
         string.format("(10) 斜向的直角（atan2 相減多一個末位）照樣套（%.1f°）", eU))
-    checkFalse(F.longKink(pU, F.newState(), 1, math.rad(91), 1), "(10) 真的超過 90° 不套")
+    checkFalse(F.longKink(pU, F.newState(), 1, math.rad(91), 8), "(10) 真的超過 90° 不套")
     local e0 = path({ 0, 0, 60, 0, 60, 60 }, { 8, 5 }, false, 52, 0, 0, 0)
     checkTrue(math.abs(e0) < 30, string.format("(11) 起步先原地轉的階段不瞄出彎方向（%.1f°，初版 90° 會原地調頭）", e0))
-    checkTrue(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 75 }, 1, math.pi / 2, 1), "(12) 側移還沒開始的承諾線：照套")
-    checkFalse(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 50 }, 1, math.pi / 2, 1), "(12) 折點在側移裡：照承諾線、不套")
+    checkTrue(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 75 }, 1, math.pi / 2, 8), "(12) 側移還沒開始的承諾線：照套")
+    checkFalse(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 50 }, 1, math.pi / 2, 8), "(12) 折點在側移裡：照承諾線、不套")
     -- 第二輪審查（gpt-6.3-astra、gemini-4-neon）的反例，1226h 都錯：
     local eM, pM, sM = path({ 24, 98, 60, 50, 65, 50, 65, 0 }, { 5, 5, 5 }, nil, 58.8, 51.6, -53.13, 11)
     checkTrue(pM.filletFallbackN == 2 and eM > 0 and sM.kinkLongH == nil,
@@ -1697,7 +1698,7 @@ do
     F.control(pM, sM, 62.5, 50.2, math.rad(-5), 11, DT)
     checkTrue(sM.idx == 2 and sM.kinkLongH == nil and pM.curveV[3] * KMH > 20,
         string.format("(13) 中間那段比起彎距離短：第二個彎整套照舊，頂點也不壓慢（%.1f km/h）", pM.curveV[3] * KMH))
-    local e1, pS, s2 = path({ 0, 0, 60, 0, 60, 9, 120, 9 }, { 8, 5, 5 }, nil, 57.6, 2.3, 40, 11)
+    local e1, pS, s2 = path({ 0, 0, 60, 0, 60, 9, 120, 9 }, { 8, 5, 5 }, nil, 57.6, 2.3, 40, 11, math.pi / 2)
     local steer, _, _, _, e2 = F.control(pS, s2, 57.68, 2.365, math.rad(40), 11, DT)
     checkTrue(e1 > 49 and math.deg(e2) < -39 and s2.dFilt == 0 and math.abs(steer) < 3,
         string.format("(14) S 彎交接換瞄下一臂（%.0f°→%.0f°）：清 D，方向盤不暴衝（%.2f，1226h −5）", e1, math.deg(e2), steer))
@@ -1736,7 +1737,7 @@ do
         string.format("(18) 調頭中放行距多 1.5 m：9 m 中臂後的直角不搶（%.0f°，1226k 84° 會被當成調頭完成）", math.deg(e9)))
     -- 最後確認（gpt-6.3-astra）：索引被寫壞時，交接要先補正再讀（1226l 這裡直接出錯）
     local function broken(i)
-        local sB = { idx = i } -- 不用 newState：它第一幀先重新定位、不走交接
+        local sB = { idx = i, kinkLongPrev = math.pi / 2 } -- 不用 newState：它第一幀先重新定位、不走交接
         F.setRuntimeLimits(sB, 3, 6, 9, 3)
         local steerB = F.control(p, sB, 59, 0, math.rad(80), 11, DT)
         return steerB, sB.idx
@@ -1744,6 +1745,18 @@ do
     local st1, i1 = broken(1)
     local st0, i0 = broken(0)
     checkTrue(i1 == i0 and st1 == st0, "(19) 特長車在直角彎交接時索引是 0：結果和 1 一樣")
+    -- 倒車後在折點前 4 m、車頭已轉 48° 起步（9950X3D l1/session-006 12.8 秒的車位；同位置改前 1225q 誤差 −2～−6°）
+    local bend = { 57, 71, 51, 59, 51, 37, 14.5, 37 }
+    local eR = path(bend, { 8, 8, 8 }, nil, 50.1, 41, -137.8, 1)
+    checkTrue(math.abs(eR) < 15, string.format("(20) 彎口裡才起步：先往前、不打滿（%.1f°，1226m −42° 切到彎內側的路牌 7/7）", eR))
+    local eT2, pR, sR = path(bend, { 8, 8, 8 }, nil, 51, 44.5, -90, 11)
+    checkTrue(math.abs(eT2) > 85 and sR.kinkLongPrev ~= nil, "(20) 從 8.6 m 開進來的照樣打滿")
+    local _, _, _, _, eC = F.control(pR, sR, 50.1, 41, math.rad(-137.8), 11, DT)
+    checkTrue(math.abs(math.deg(eC)) > 40, string.format("(20) 已經在打滿就轉到底（%.1f°）", math.deg(eC)))
+    F.resetControl(sR)
+    F.setRuntimeLimits(sR, 3, 6, 9, 3)
+    _, _, _, _, eC = F.control(pR, sR, 50.1, 41, math.rad(-137.8), 1, DT)
+    checkTrue(math.abs(math.deg(eC)) < 15, string.format("(20) 倒車重設後重新判斷（%.1f°）", math.deg(eC)))
 end
 
 scenario("adaptive v4 fillet is C1/band-safe with aligned metadata and explicit fallback")
