@@ -263,17 +263,19 @@ end
 
 -- 走進車道的玩家（issue #17）。別的電腦上的玩家，畫面上的位置（getX）是角色一步一步追封包，晚 0.5–0.9 秒；引擎手上由最新封包
 -- 外推的位置（TargetX／Y）比較新，另回封包原位置（RealX／Y）。連線時引擎會先填好（ConnectedPacket.java:145-152）；乘車時填的是車的
--- 中心，下車後到第一個走路封包之前都停在那裡（IsoPlayer.java:6649-6663）。單人遊戲、自己這台電腦的玩家、不走連線的（NPC MOD）沒有封包：
--- 兩組都用 getX。
+-- 中心，下車後到第一個走路封包之前都停在那裡（IsoPlayer.java:6649-6663）。單人遊戲、自己這台電腦的玩家、從沒收過封包的
+-- （NPC MOD 建的，Real 停在 0）：兩組都用 getX。第五個回傳＝位置是不是來自封包。
 function MDADSensor.playerNow(mo)
     if isClient() and mo:isRemote() then
         local inf = getPlayerInfo(mo)
         -- 表裡是 Java Float 物件，不是 Lua 數字：直接算會丟錯
-        return tonumber(tostring(inf.TargetX)), tonumber(tostring(inf.TargetY)),
-            tonumber(tostring(inf.RealX)), tonumber(tostring(inf.RealY))
+        local rx = tonumber(tostring(inf.RealX))
+        if rx ~= 0 then
+            return tonumber(tostring(inf.TargetX)), tonumber(tostring(inf.TargetY)), rx, tonumber(tostring(inf.RealY)), true
+        end
     end
     local x, y = mo:getX(), mo:getY()
-    return x, y, x, y
+    return x, y, x, y, false
 end
 -- 往哪邊走：路線橫向分量（右為正，−1..1；0＝沒走，或沿著路走）、最新 x、y。有外推就看外推的方向，還沒外推就看封包位置比上次
 -- 移了哪邊。不看外推位置的前後差：每收到新封包它會往回修正，往外走的人會被看成走進來。不看角色面向：剛起步會先往反方向轉。
@@ -284,7 +286,7 @@ end
 MDADSensor.PED_BAND_HALF = 6.5
 MDADSensor.PED_GO_MIN, MDADSensor.PED_KEEP_MS, MDADSensor.PED_MOVE_MIN_M = 0.35, 1000, 0.005 -- 0.35＝偏離路線方向約 20 度
 function MDADSensor.playerGo(state, mo, nx, ny, now)
-    local tx, ty, rx, ry = MDADSensor.playerNow(mo)
+    local tx, ty, rx, ry, net = MDADSensor.playerNow(mo)
     local p = state.ped[mo]
     if p == nil or abs(now - p.seen) > MDADSensor.PED_KEEP_MS then -- 離開掃描帶一陣子再回來：從現在的位置重新看
         if p == nil then
@@ -302,7 +304,7 @@ function MDADSensor.playerGo(state, mo, nx, ny, now)
         moved = moved or tx ~= p.tx or ty ~= p.ty
     else
         dx, dy = sx, sy
-        if step > 0.5 then
+        if net and step > 0.5 then
             local ex, ey = mo:getX() - rx, mo:getY() - ry
             moved = ex * ex + ey * ey > 0.0625
         end
@@ -1901,7 +1903,7 @@ function MDADSensor.newState()
         wZomS = {}, wZomL = {}, wZomN = 0, wZomOverflow = false, -- 混合軟避讓點；殭屍一點／屍體兩點
         wZomIsCorpse = {},
         wZomKind = {}, -- 每槽種類（"zombie"／"corpse"／"animal"／"small"／"player"）
-        wStopS = {}, wStopL = {}, wStopKind = {}, wStopVl = {}, wStopN = 0, -- 停等目標（動物／玩家）working，上限 STOP_MAX
+        wStopS = {}, wStopL = {}, wStopKind = {}, wStopVl = {}, wStopN = 0, wStopOutN = 0, -- 停等目標（動物／玩家）working，上限 STOP_MAX
         wStopOverflow = false, wStopOverS = nil, wStopOverKind = nil,
         wStopTl = {}, wStopGo = {}, wStopMo = {}, wStopNx = {}, wStopNy = {}, wStopNc = {}, -- 停等目標是玩家時才有（見檔頭）
         ped = {}, -- 看過的玩家（物件為鍵）：上次封包位置、走向與看到的時間（playerGo）；reset 清

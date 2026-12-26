@@ -9743,12 +9743,12 @@ drive.scenarioSoftArbiter()
 --   (walkin-side) 車道偏右、人在左側路肩（帶外）也停
 --   (walkin-gone) 停等中從掃描消失、不在車頭前：最多再等 2 秒就走；上車、離線、死亡、換路線＝馬上放行
 --   (walkin-hood) 消失但還在車頭前：一直等，停等預算到期以 PlayerBlockStop 交還；後面另有牛也不改成爬過去
---   (walkin-two) 消失但還在車頭前、遠處另有一個人擋線：不改等遠的那個　(walkin-real) 外推說他離開、封包原位置還在車頭前：照等
---   (walkin-floor) 同一點但上了樓＝放行　(walkin-resume) 手動開過去再放手：不為車後的人停
+--   (walkin-two) 消失但還在車頭前、遠處另有一個人擋線：不改等遠的那個；換成遠的之後他也消失＝不煞；兩人先後被蓋住、走開一個＝等另一個　(walkin-real) 外推說他離開、封包原位置還在車頭前：照等
+--   (walkin-clock) 系統時間往回調：不會提早放行、也不會多等　(walkin-floor) 同一點但上了樓＝放行　(walkin-resume) 手動開過去再放手：不為車後的人停
 --   (walkin-seen) 看得到他已經走到線外：馬上放行
 -- 違規證明（temp/vp_issue17.py）：不每幀重看＝(walkin-go) 紅；猜車先過＝(walkin-pause)(walkin-side) 紅；記住不過期＝(walkin-pause) 紅；看不到就放行＝(walkin-gone)(walkin-hood) 紅；
 -- 不設上限＝(walkin-gone) 紅；不看車頭前＝(walkin-hood) 紅；不看上車離線＝(walkin-left) 紅；cutover 不清＝(walkin-cut) 紅；
--- 同方向不重看＝(walkin-turn) 紅；兩輪之間上車不排除＝(walkin-board) 紅；遠的人蓋過藏著的人＝(walkin-two) 紅；只看外推＝(walkin-real) 紅；不看樓層＝(walkin-floor) 紅；
+-- 同方向不重看＝(walkin-turn) 紅；兩輪之間上車不排除＝(walkin-board) 紅；遠的人蓋過藏著的人、只記一個人＝(walkin-two) 紅；時間往回調當成已經等過＝(walkin-clock) 紅；只看外推＝(walkin-real) 紅；不看樓層＝(walkin-floor) 紅；
 -- 放手恢復不清＝(walkin-resume) 紅。
 function drive.scenarioWalkin()
     scenario("issue #17 玩家往車道走先停、停等中看不到人先別走")
@@ -9822,6 +9822,13 @@ function drive.scenarioWalkin()
     W.veh, W.l = {}, W.l + 1
     tick()
     checkTrue(s.softStopKind == nil and s.sensor.stopMo[1] == nil, "(walkin-board) 上了停在路邊的車：不停")
+    s = arm(22.5, -side)
+    W.l = W.l + 0.1
+    tick()
+    checkTrue(s.softStopKind == "player", "(walkin-board) 前置：往車道跨一步就停")
+    W.veh, W.l = {}, W.l - 1
+    tick()
+    checkTrue(s.softStopKind == nil and not s.followHold, "(walkin-board) 跨一步又上車：這一幀就放行")
 
     -- 走幾步又停
     s = arm(22.5, -side)
@@ -9878,8 +9885,18 @@ function drive.scenarioWalkin()
     local gen = s.routeGen
     drive.nav.route = newRoute(40, 0, 0, 4, 0)
     tick(300)
-    checkTrue(s.routeGen ~= gen and s.walkinMo == nil and s.softStopMo == nil, "(walkin-cut) 換路線：清掉停等的人")
+    checkTrue(s.routeGen ~= gen and s.walkinHeld[W.mo] == nil and s.softStopMo == nil, "(walkin-cut) 換路線：清掉停等的人")
 
+    parked()
+    W.x, W.l = 22.5, 7.5
+    rounds(300)
+    local wall = nowMs
+    nowMs = nowMs - 3000
+    tick()
+    checkTrue(s.softHoldKind == "player" and s.followHold, "(walkin-clock) 系統時間往回調 3 秒：照等")
+    rounds(T.WALKIN_HOLD_MS + 600)
+    checkTrue(s.softHoldKind == nil, "(walkin-clock) 從調過的時間再等 2 秒就走")
+    nowMs = math.max(nowMs, wall)
     parked()
     W.x, W.l = 22.5, 7.5
     dveh._x = dveh._x + 20
@@ -9900,15 +9917,34 @@ function drive.scenarioWalkin()
     parked()
     W.x = dveh._x + 1.5
     drive.putSolid(38, 3, "soft_wall_r"); drive.putSolid(38, -4, "soft_wall_l") -- 兩旁有牆：閃不開
-    drive.putMoving(38, 0, { _class = "IsoPlayer", _isa = { IsoPlayer = true }, isDead = function() return false end,
-        getVehicle = function() return nil end })
+    local two = { x = 38.5, l = 0.5 }
+    two.mo = { _class = "IsoPlayer", _isa = { IsoPlayer = true }, isDead = function() return false end,
+        getVehicle = function() return nil end, getX = function() return two.x end, getY = function() return two.l end }
+    drive.putMoving(38, 0, two.mo)
     rounds(T.WALKIN_HOLD_MS + 1500)
     checkTrue(s.softStopMo ~= nil and s.softStopMo ~= W.mo and s.softHoldKind == "player" and s.followHold
-            and s.walkinMo == W.mo and s.softStopCapKmh == 0,
+            and s.softStopCapKmh == 0,
         "(walkin-two) 遠處另有一個人擋線：照樣等車頭前這個（cap " .. tostring(s.softStopCapKmh) .. "）")
     W.x, W.l = 22.5, 7.5
     rounds(T.WALKIN_HOLD_MS + 300)
-    checkTrue(s.walkinMo == s.softStopMo and not s.followHold, "(walkin-two) 這個人走開了：換成等遠的那個，車往前開")
+    checkTrue(s.softStopMo == two.mo and not s.followHold, "(walkin-two) 這個人走開了：換成等遠的那個，車往前開")
+    drive.clearCell(38, 0)
+    two.l = 7.5
+    drive.scanRound(true)
+    tick()
+    checkTrue(s.softHoldKind == nil and not s.followHold, "(walkin-two) 遠的那個還沒停到他面前就走掉：不煞")
+    parked()
+    W.x = dveh._x + 1.5
+    two.x, two.l = 22.5, 0.5
+    drive.putMoving(22, 0, two.mo)
+    rounds(600)
+    checkTrue(s.softStopMo == two.mo and s.softStopCapKmh == 0, "(walkin-two) 前置：第一個被蓋住、第二個走到車頭前")
+    drive.clearCell(22, 0)
+    two.x = W.x
+    rounds(300)
+    W.x, W.l = 22.5, 7.5
+    rounds(T.WALKIN_HOLD_MS + 900)
+    checkTrue(s.softHoldKind == "player" and s.followHold, "(walkin-two) 兩個都被蓋住、第一個走開：等第二個")
     local playerNow = MDADSensor.playerNow
     parked()
     W.x, W.l = 22.5, 7.5
@@ -10525,7 +10561,7 @@ function drive.scenarioSoftHoldJitter()
     end
     local zsHold = 100 + halfL + T.SOFT_STOP_GAP_M -- d＝0：帽 0（hold）
     local fs = { softStopKind = "animal", softHoldMs = 0, softHoldTick = 0, softHoldStarted = false, softCrawl = false,
-        softCrawlTick = 0, softCrawlMs = 0, softAnimalCarryMs = 0, softCrawlCarry = false, lastSNow = 100,
+        softCrawlTick = 0, softCrawlMs = 0, softAnimalCarryMs = 0, softCrawlCarry = false, lastSNow = 100, walkinHeld = {},
         vehicleProfile = { halfL = halfL }, safeBrake = brake }
     local now, crawlAt, flips = 5000000, nil, 0
     for i = 0, 120 do

@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1226za"
+Drive.REV = "1226zb"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -3096,7 +3096,7 @@ local function startSession(playerObj, playerNum, stage, summon)
         animalSlow = 2,     -- 動物減速生效檔位（1 關／2 大型／3 全部；拖掛的 2 升成 3）
         softStopS = nil, softStopL = nil, softStopKind = nil, -- 本輪選定行駛線上閃不開的最近停等目標（Drive.softStopScan）
         softStopMo = nil, softStopGo = nil, -- 上面那個目標是玩家時：物件、往旁邊走的橫向分量（右為正；nil＝沒在往旁邊走）
-        walkinMo = nil, walkinAt = 0, walkinUnseen = nil, -- 停等中的玩家、最後看到他擋著的時間、本幀是看不到人才等（Drive.walkinHold）
+        walkinHeld = {}, walkinUnseen = nil, -- 停在面前的玩家→最後看到他擋著的時間、本幀是看不到人才等（Drive.walkinHold）
         softHoldKind = nil, -- 停等中的目標種類（nil／"animal"／"player"；E2E 情境讀）
         softHoldMs = 0,     -- 本次停等累計 ms（停住才計）
         softHoldTick = 0, softHoldStarted = false,
@@ -7442,14 +7442,21 @@ function Drive.softGentleCap(s, playerNum, capIn, whyIn)
     return capIn, whyIn
 end
 
--- 每幀重看上一輪收到的玩家：掃描一輪約 0.3 秒，人剛起步或轉向的那一刻等下一輪就晚了。有人往旁邊走，就用他現在的位置與方向重判停等。
+-- 這個人還算不算「車外的行人」：離線（不在任何一格上）、不同樓層、死亡、上車、在自己的車廂裡都不算。
+function Drive.walkinValid(mo, v)
+    return mo:getCurrentSquare() ~= nil and math.floor(mo:getZ()) == math.floor(v:getZ())
+        and MDADSensor.softKindOf(mo, v) == "player"
+end
+
+-- 每幀重看上一輪收到的玩家：掃描一輪約 0.3 秒，人剛起步或轉向的那一刻等下一輪就晚了。有人往旁邊走，就用他現在的位置與方向重判停等；
+-- 兩輪之間上車（封包位置跳到車上）、離線的人拿掉再重判。
 function Drive.walkinFrame(s, now, speedKmh)
     local sen, again = s.sensor, false
     if not sen then return end
     for i = 1, sen.stopN do
         local mo = sen.stopMo[i]
-        if mo ~= nil and MDADSensor.softKindOf(mo, s.vehicle) ~= "player" then
-            sen.stopMo[i], sen.stopGo[i], sen.stopVl[i] = nil, 0, 0 -- 兩輪之間上車（封包位置跳到車上）或死亡：不是走動，等下一輪
+        if mo ~= nil and not Drive.walkinValid(mo, s.vehicle) then
+            sen.stopMo[i], sen.stopKind[i], again = nil, "", true
         elseif mo ~= nil then
             local nx, ny = sen.stopNx[i], sen.stopNy[i]
             local go, x, y = MDADSensor.playerGo(sen, mo, nx, ny, now)
@@ -7472,35 +7479,39 @@ function Drive.atHood(v, vp, x, y)
     return along > 0 and along < vp.halfL + TUNE.SOFT_STOP_GAP_M and off > -R and off < R
 end
 
--- 停等中的玩家從掃描消失（車身已到他旁邊、或被車頭蓋住）不等於他走開了：看得到他在線外就照舊放行；看不到就先煞住，最多再等
--- WALKIN_HOLD_MS；最新封包（原位置或外推位置）說他還在車頭前就一直等（共用停等預算到期照舊交還）。死亡、上車、進自己的車廂、離線、
--- 上下樓＝放行。前方另外有人或動物擋線，也要等這個人確定走開才換過去。回本幀的停等目標 (弧長, 種類)。
+-- 停在他前面的玩家從掃描消失（車身已到他旁邊、或被車頭蓋住）不等於他走開了：看得到他在線外就照舊放行；看不到就先煞住，最多再等
+-- WALKIN_HOLD_MS；最新封包（原位置或外推位置）說他還在車頭前就一直等（共用停等預算到期照舊交還）。不算行人了（Drive.walkinValid）＝放行。
+-- 每個人各記各的（s.walkinHeld：玩家→最後看到他擋著的時間）：兩個人先後被車頭蓋住，走開一個還要等另一個；前方遠處另有人或動物擋線，
+-- 也要等車頭前的人走開才換過去。回本幀的停等目標 (弧長, 種類)。
 function Drive.walkinHold(s, now, zs, kind)
     s.walkinUnseen = nil
-    local mo, v = s.walkinMo, s.vehicle
-    if mo ~= nil and (kind ~= "player" or s.softStopMo ~= mo) and s.softHoldKind == "player" and s.softHoldStarted
-            and not s.fstate.rotating and mo:getCurrentSquare() ~= nil and math.floor(mo:getZ()) == math.floor(v:getZ())
-            and MDADSensor.softKindOf(mo, v) == "player" then
-        local tx, ty, rx, ry = MDADSensor.playerNow(mo)
-        local seen = false
-        for i = 1, s.sensor.stopN do
-            if s.sensor.stopMo[i] == mo then seen = true end
-        end
-        local hood = Drive.atHood(v, s.vehicleProfile, tx, ty) or not seen and Drive.atHood(v, s.vehicleProfile, rx, ry)
-        if hood then s.walkinAt = now end
-        if hood or not seen and math.abs(now - s.walkinAt) <= TUNE.WALKIN_HOLD_MS then
-            s.walkinUnseen = true
-            return s.lastSNow + s.vehicleProfile.halfL, "player"
+    local held, v, vp = s.walkinHeld, s.vehicle, s.vehicleProfile
+    local cur = kind == "player" and s.softStopMo or nil
+    -- 多留 1 公尺：停住時的間距會抖
+    if cur ~= nil then held[cur] = zs - s.lastSNow - vp.halfL < TUNE.SOFT_STOP_GAP_M + 1 and now or nil end
+    for mo, at in pairs(held) do
+        if mo ~= cur then
+            local wait = false
+            if not s.fstate.rotating and Drive.walkinValid(mo, v) then
+                local tx, ty, rx, ry = MDADSensor.playerNow(mo)
+                local seen = false
+                for i = 1, s.sensor.stopN do
+                    if s.sensor.stopMo[i] == mo then seen = true end
+                end
+                local hood = Drive.atHood(v, vp, tx, ty) or not seen and Drive.atHood(v, vp, rx, ry)
+                if hood or now < at then held[mo], at = now, now end -- now < at：系統時間往回調，重新計時
+                wait = hood or not seen and now - at <= TUNE.WALKIN_HOLD_MS
+            end
+            if wait then s.walkinUnseen = true else held[mo] = nil end
         end
     end
-    s.walkinMo = kind == "player" and s.softStopMo or nil
-    s.walkinAt = now
+    if s.walkinUnseen then return s.lastSNow + vp.halfL, "player" end
     return zs, kind
 end
 
 -- 清掉選定的停等目標（弧長座標換了、或車已經被開到別處）：等新一輪掃完再判。
 function Drive.softStopClear(s)
-    s.softStopS, s.softStopKind, s.softStopMo, s.softStopGo, s.walkinMo = nil, nil, nil, nil, nil
+    s.softStopS, s.softStopKind, s.softStopMo, s.softStopGo, s.walkinHeld = nil, nil, nil, nil, {}
 end
 
 -- 每幀的動物／玩家停等帽：與呼叫端目前的 sensor cap（capIn／whyIn）取小後回 (cap, 理由)；合法停等時設
@@ -23074,7 +23085,7 @@ end
 -- 只列「時間點」（0／nil＝沒在計），累計量（waitAccumMs 等）不列；引擎自己用牆鐘的煞車閂（forceBrakeUntil）不列，推了會跟引擎脫節。
 -- buildPauseMs、detourWait.accMs 是別的扣時起點，漏推會把同一段再扣一次（waitTickMs 跑到未來）。
 Drive.PAUSE_KEYS = {
-    "waitTickMs", "buildPauseMs", "softHoldTick", "softCrawlTick", "walkinAt", -- 停等
+    "waitTickMs", "buildPauseMs", "softHoldTick", "softCrawlTick", -- 停等
     "progressSince", "progressUntil", "resumeProgressUntil", "verifyArmUntil", "progressPauseAt", "stepWallMs",
     "progressBrakedSince", -- 行進監督
     "areaWaitSince", "routeFarSince", "rotateStallSince", "startNearSince", "sinkSince", "overSince",
@@ -23104,6 +23115,7 @@ function Drive.pauseTick()
                 local v = s[k]
                 if type(v) == "number" and v > 0 then s[k] = v + dt end
             end
+            for mo, t in pairs(s.walkinHeld) do s.walkinHeld[mo] = t + dt end
             local w = s.detourWait
             if w then w.t0, w.accMs = w.t0 + dt, w.accMs + dt end
         end

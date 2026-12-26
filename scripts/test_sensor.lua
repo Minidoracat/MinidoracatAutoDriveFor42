@@ -1125,7 +1125,7 @@ end
 -- 違規證明（temp/vp_issue17.py）：不轉數字＝(float) 紅；門檻改 2 公分＝(first) 紅；看外推位置的前後差＝(away) 紅；看面向＝當掉；
 -- 不記住＝(keep) 紅；離開再回來沿用舊位置＝(gap) 紅；單人遊戲或本機玩家也讀封包＝當掉；範圍不放寬、帶外也收動物殭屍＝(band) 紅；帶外的人進點陣＝(band-only) 紅；
 -- 帶外不限名額＝(crowd) 紅；帶內帶外共用名額＝(mix) 紅；reset 不清＝(reset) 紅；離開的人留著＝(gone) 紅；傳送的位移當速度＝(jump) 紅；
--- 斷線時外推停住還算走＝(frozen) 紅；方向存成對路線的投影＝(curve) 紅；下車後的第一個封包算走＝(exit) 紅。
+-- 斷線時外推停住還算走＝(frozen) 紅；方向存成對路線的投影＝(curve) 紅；下車後的第一個封包算走＝(exit) 紅；本機玩家也套下車判斷＝(local) 紅；沒收過封包也照讀＝(npc) 紅。
 local function scenarioPlayerWalk()
     scenario("issue #17 玩家往車道走：封包讀法、走向、記住 1 秒、看人範圍、名額")
     resetWorld()
@@ -1221,14 +1221,22 @@ local function scenarioPlayerWalk()
     go(p)
     p.l = -4.47
     checkTrue(go(p) > 0.9, "(local) 自己這台電腦的玩家：看實際位移")
+    p = ped(30, -4.5)
+    p.here = true
+    go(p)
+    p.l = -3.9
+    checkTrue(go(p, 300) > 0.9, "(local) 兩次之間走了 0.6 公尺也算走")
     isClient = function() return false end
     p = ped(30, -4.5)
     p.isRemote = nil
     go(p)
     for _ = 1, 3 do p.l = p.l + 0.002 go(p) end
     checkTrue(go(p) > 0.9, "(solo) 單人遊戲：每幀只動 2 公釐，累積起來照樣看得出來")
-    getPlayerInfo = info
     isClient = function() return true end
+    getPlayerInfo = function() return { X = float(0), Y = float(0), RealX = float(0), RealY = float(0), TargetX = float(0), TargetY = float(0) } end
+    x, y = MDADSensor.playerNow(ped(30, -4.5))
+    checkTrue(x == X0 + 30 and y == Y0 - 4.5, "(npc) 從沒收過封包：用畫面上的位置")
+    getPlayerInfo = info
 
     -- 整輪掃描：車道偏右 1.1 公尺，左側路肩的人離路線 5.2 公尺
     local function place(q) squareAt(q:getX(), q:getY())._mov:add(q) return q end
