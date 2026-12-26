@@ -1170,6 +1170,17 @@ checkEq(toasts[1] and toasts[1].maxLines, 4, "failure Toast wraps instead of tru
 checkEq(MDADDiagnostics.toastHoldMs("hi"), 3000, "short text holds the 3 s floor")
 checkEq(MDADDiagnostics.toastHoldMs(string.rep("x", 50)), 6500, "hold grows 80 ms per character")
 checkEq(MDADDiagnostics.toastHoldMs(string.rep("x", 500)), 12000, "long text caps at 12 s")
+-- 提前提示（卡 #693）：自訂停留、回傳 Toast 物件、可以提前收掉；框架沒有 dismiss 也不出錯。
+do
+    local t = MDADDiagnostics.toastHold("hint", "bad", 9400)
+    checkEq(t and t.holdMs, 9400, "toastHold takes a custom hold and returns the handle")
+    local dismissed = nil
+    MDADDiagnostics.toastDismiss(t)
+    MinidoracatUI.v1.Toast.dismiss = function(x) dismissed = x end
+    MDADDiagnostics.toastDismiss(t)
+    check(dismissed ~= nil and dismissed == t, "toastDismiss hands the same object to the framework")
+    MinidoracatUI.v1.Toast.dismiss = nil
+end
 MinidoracatUI.v1.Toast.show = function(opts) toasts[#toasts + 1] = opts return nil end
 toasts, halos = {}, {}
 check(MDADDiagnostics.copyReportLink(0) == true, "pending Toast copy still succeeds")

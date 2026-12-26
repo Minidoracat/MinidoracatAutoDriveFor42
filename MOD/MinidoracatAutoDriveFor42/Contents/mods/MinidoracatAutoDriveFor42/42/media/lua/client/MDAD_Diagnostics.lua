@@ -411,16 +411,25 @@ function D.toastHoldMs(text)
     return math.max(3000, math.min(12000, 2500 + 80 * string.len(text)))
 end
 function D.toast(text, kind)
-    if type(text) ~= "string" or text == "" then return end
+    if type(text) == "string" and text ~= "" then D.toastHold(text, kind, D.toastHoldMs(text)) end
+end
+-- 自訂停留 holdMs；回傳 Toast 物件給 toastDismiss（沒有框架、排隊中或被丟棄＝nil）
+function D.toastHold(text, kind, holdMs)
     local fw = frameworkToast()
-    if not fw then return end
-    pcall(fw.show, {
+    if not fw then return nil end
+    local ok, shown = pcall(fw.show, {
         title = localized("UI_MinidoracatAutoDrive_Section", "AutoDrive"),
         message = text,
         colors = TOAST_COLORS[kind],
-        holdMs = D.toastHoldMs(text),
+        holdMs = holdMs,
         maxLines = 4,
     })
+    return ok and shown or nil
+end
+-- 提前收掉一則 Toast（已經自己消失的再收也沒事）
+function D.toastDismiss(toast)
+    local fw = frameworkToast()
+    if fw and type(fw.dismiss) == "function" then pcall(fw.dismiss, toast) end
 end
 
 -- 複製成功的唯一回饋出口（最新檔與資料夾共用）。Toast.show 回 nil 可能是 pending

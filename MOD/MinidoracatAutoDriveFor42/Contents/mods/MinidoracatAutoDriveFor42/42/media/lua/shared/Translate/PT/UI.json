@@ -259,6 +259,7 @@
     "UI_MinidoracatAutoDrive_TrailerSyncLostShort": "Reboque dessincronizado. Dê ré e ele engata sozinho.",
     "UI_MinidoracatAutoDrive_Detour": "Rota alternativa encontrada, desviando",
     "UI_MinidoracatAutoDrive_NoDetour": "Nenhuma rota alternativa utilizável",
+    "UI_MinidoracatAutoDrive_NoWayYet": "Ainda não há uma passagem segura. Prepare-se para assumir; a direção automática continua tentando.",
     "UI_MinidoracatAutoDrive_KnoxGateNo": "O portão do Knox Pass não abre para este veículo: %1",
     "UI_MinidoracatAutoDrive_KnoxGateNoGeneric": "O portão do Knox Pass não abre para este veículo.",
     "UI_MinidoracatAutoDrive_KnoxGateShut": "O portão do Knox Pass não abriu.",

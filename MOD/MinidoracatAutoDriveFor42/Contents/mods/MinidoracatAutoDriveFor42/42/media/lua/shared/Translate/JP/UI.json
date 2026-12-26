@@ -259,6 +259,7 @@
     "UI_MinidoracatAutoDrive_TrailerSyncLostShort": "トレーラー同期切れ。バックすれば自動で連結されます",
     "UI_MinidoracatAutoDrive_Detour": "迂回ルートが見つかりました。迂回します",
     "UI_MinidoracatAutoDrive_NoDetour": "使える迂回ルートがありません",
+    "UI_MinidoracatAutoDrive_NoWayYet": "安全に通れる道が見つかりません。運転を代わる準備をしてください。オートドライブはまだ試しています。",
     "UI_MinidoracatAutoDrive_KnoxGateNo": "Knox Pass のゲートはこの車では開きません：%1",
     "UI_MinidoracatAutoDrive_KnoxGateNoGeneric": "Knox Pass のゲートはこの車では開きません。",
     "UI_MinidoracatAutoDrive_KnoxGateShut": "Knox Pass のゲートが開きませんでした。",

@@ -259,6 +259,7 @@
     "UI_MinidoracatAutoDrive_TrailerSyncLostShort": "Remolque desincronizado. Retrocede y se enganchará solo.",
     "UI_MinidoracatAutoDrive_Detour": "Se encontró una ruta alternativa, cambiando de ruta",
     "UI_MinidoracatAutoDrive_NoDetour": "No hay una ruta alternativa utilizable",
+    "UI_MinidoracatAutoDrive_NoWayYet": "Por ahora no hay un paso seguro. Prepárate para tomar el control; la conducción automática sigue intentándolo.",
     "UI_MinidoracatAutoDrive_KnoxGateNo": "La puerta de Knox Pass no se abre para este vehículo: %1",
     "UI_MinidoracatAutoDrive_KnoxGateNoGeneric": "La puerta de Knox Pass no se abre para este vehículo.",
     "UI_MinidoracatAutoDrive_KnoxGateShut": "La puerta de Knox Pass no se abrió.",

@@ -259,6 +259,7 @@
     "UI_MinidoracatAutoDrive_TrailerSyncLostShort": "Anhänger nicht synchron. Zurücksetzen — er kuppelt sich selbst an.",
     "UI_MinidoracatAutoDrive_Detour": "Alternative Route gefunden, Umleitung",
     "UI_MinidoracatAutoDrive_NoDetour": "Keine brauchbare alternative Route",
+    "UI_MinidoracatAutoDrive_NoWayYet": "Noch kein sicherer Weg gefunden. Mach dich bereit zu übernehmen; der Autopilot versucht es weiter.",
     "UI_MinidoracatAutoDrive_KnoxGateNo": "Das Knox-Pass-Tor öffnet sich für dieses Fahrzeug nicht: %1",
     "UI_MinidoracatAutoDrive_KnoxGateNoGeneric": "Das Knox-Pass-Tor öffnet sich für dieses Fahrzeug nicht.",
     "UI_MinidoracatAutoDrive_KnoxGateShut": "Das Knox-Pass-Tor hat sich nicht geöffnet.",
