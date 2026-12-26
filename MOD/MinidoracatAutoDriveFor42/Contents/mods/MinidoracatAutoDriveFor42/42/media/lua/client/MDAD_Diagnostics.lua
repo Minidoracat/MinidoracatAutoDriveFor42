@@ -258,6 +258,9 @@ local EK = {
     -- 1026d detour why=back／back-turn／towturn 與 tow turn 拒收（Driver Drive.rejectFields）：被拒改道線前 2 點、第一段長度 m
     -- 與對車頭夾角（度，0＝正前）；snapDist 沿用上面的鍵。detour 的 tt＝接拖車調頭繞路（Drive.towTurnaround）的結果
     "r1x", "r1y", "r2x", "r2y", "blen", "bdeg", "tt",
+    -- 1226a detour phase=stuck（Driver Drive.cornerAvoid）：第一問被拒 through 後，直角彎換圈再問的結果——asked＝問了第二次（why、
+    -- ax／ay 是第二問的，ax0／ay0 是第一問的圈心），其他＝沒問的原因（tow uturn summon no-corner aligned target approach）
+    "alt", "ax0", "ay0",
     -- 1108d dpend（Driver Drive.detourNote，主 MOD nav v14 改道分幀）：開查詢當下的起點（召喚＝車位；交付的線從這裡起）
     "qx", "qy",
     -- 1110a tow rh-*（Driver Drive.rehitchNote）：倒車掛回時引擎把牽引車物理關著（42.22 等待重接）、本 MOD 打開的次數

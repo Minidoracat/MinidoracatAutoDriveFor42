@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1225q"
+Drive.REV = "1226a"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -578,6 +578,12 @@ TUNE.STUCK_DETOUR_ANCHOR_M = 30
 -- 另一條就是交還，繞 10 km 也比停在路上好；比拖車調頭（×3＋2000）寬
 TUNE.STUCK_DETOUR_LEN_RATIO = 4
 TUNE.STUCK_DETOUR_LEN_SLACK = 10000
+-- 直角彎的第二個避讓圈（Drive.cornerAvoid，issue #15）：車頭沿出彎方向再空 PAD 公尺才是圈緣（直走穿過路口的路離圈心
+-- ≥R＋PAD，不會剛好壓在圈緣上）；車心離折點 ≤ 半車長＋BACK 才算卡在這個彎（倒車最多 3 次、每次約 4 m）；車頭已在出彎方向
+-- ALIGN_COS（20°）內＝彎已轉完。
+TUNE.CORNER_AVOID_PAD_M = 5
+TUNE.CORNER_AVOID_BACK_M = 12
+TUNE.CORNER_AVOID_ALIGN_COS = math.cos(20 * math.pi / 180)
 -- 拖車需要調頭時的繞行（Drive.towTurnaround）：避讓圈放車尾正後方、近緣離車心 GAP，往回走的路都得穿圈；
 -- 繞一圈本來就長，長度上限放寬到剩餘×RATIO+SLACK；新路線沿起點走 LOOK 公尺的點要在車頭前半平面。
 TUNE.TOW_TURN_AVOID_R = 12
@@ -3666,7 +3672,12 @@ function Drive.detourWaitTick(s, vehicle, playerNum, now)
     else
         ok, why = Drive.requestDetour(playerNum, false, w.src)
     end
-    if s.detourWait ~= w then return false end -- 有結果了（收下／拒收／逾時）：這幀照常控制
+    local nw = s.detourWait
+    if nw ~= w then
+        -- 有結果了（收下／拒收／逾時）：這幀照常控制；第一問被拒、直角彎第二問接著在算（alt）＝同一次等待，繼續停住
+        if not (nw and nw.alt) then return false end
+        w = nw
+    end
     if why ~= "pending" then
         Drive.detourEnd(s, playerNum, "drop", tostring(why))
         return false
@@ -3705,6 +3716,7 @@ function Drive.requestDetour(playerNum, stuck, src)
     if s.driveway then return false, "driveway" end
     s.detourAvoidN, s.detourAx, s.detourAy = nil, nil, nil -- 本次附給主 MOD 的舊避讓圈數／避讓圈圓心（detourAttempt 寫；早退＝nil）
     s.detourRej, s.detourTT = nil, nil -- 本次 back 拒收的線與接調頭繞路的結果（detourAttempt 寫；只活到本函式記完事件）
+    s.detourAlt, s.detourAx0, s.detourAy0 = nil, nil, nil -- 直角彎第二問：結果名與第一問的圈心（同上）
     local ok, why, len = Drive.detourAttempt(s, playerNum, stuck)
     if why == "pending" then -- 主 MOD 分幀還在算：不是失敗，不記 detour 事件（等完由 Drive.detourWaitTick 重呼叫本函式）
         local w = s.detourWait
@@ -3719,7 +3731,8 @@ function Drive.requestDetour(playerNum, stuck, src)
         why = ok and (why or "ok") or tostring(why), x = vx, y = vy, s = s.lastSNow,
         hitX = s.blockHitX, hitY = s.blockHitY, ms = s.waitAccumMs, attempt = s.episodeAttempts,
         lvl = s.wideArmed and Drive.wideLevelOf(s) or nil, len = len, avoidN = s.detourAvoidN,
-        ax = s.detourAx, ay = s.detourAy, tt = s.detourTT }, rej, vx, vy, cos(vh), sin(vh)))
+        ax = s.detourAx, ay = s.detourAy, tt = s.detourTT,
+        alt = s.detourAlt, ax0 = s.detourAx0, ay0 = s.detourAy0 }, rej, vx, vy, cos(vh), sin(vh)))
     s.detourRej, s.detourTT = nil, nil
     return ok, why
 end
@@ -3747,10 +3760,60 @@ function Drive.rejectFields(p, route, vx, vy, fx, fy)
     return p
 end
 
+-- 直角彎的第二個避讓圈（issue #15）：車卡在約 90° 的彎，交還前那次改道的圈沿「車→堵點」或路段切線推，常蓋到直走穿過
+-- 路口的路，主 MOD 回的線一律穿圈＝拒收 through、12 次交還全是這樣（卡 #641，10 m 長車）。這裡給「轉彎後那段路」的圈：
+-- 圓心＝車頭＋(R＋PAD)×出彎方向，封住出彎那段、放開路口其他出口。只在第一問被拒（through）後才用，第一問問得到路的
+-- 結果不變。回 圈心 x, y, 折點 x, y；不適用回 nil, 原因（detour 事件的 alt）：
+--   tow／uturn／summon 拖車、調頭中、召喚（各有自己的繞路規則）；no-corner 車旁沒有約 90° 的折點（直路堵車）；
+--   aligned 已轉進出彎方向；target 目標在圈內（問了也必穿圈）；approach 路面上的堵點在進彎前那段（直走也過不去）。
+-- 「約 90°」＝直走的路離圈心夠遠：sin(折角)×(R＋PAD) > R，約 63°–117°。
+function Drive.cornerAvoid(s, playerNum, vx, vy, vh)
+    if s.tow or s.rehitch then return nil, "tow" end
+    if s.uturn or s.fstate.rotating then return nil, "uturn" end
+    if Drive.summons[playerNum] then return nil, "summon" end
+    local _, k = Drive.routeDist(s.route, vx, vy)
+    if not k or not MDADDynamics.finite(vh) then return nil, "no-corner" end
+    local pts, sw, halfL = s.route.pts, s.route.segWidth, s.vehicleProfile.halfL
+    local r, out = TUNE.DETOUR_AVOID_R, TUNE.DETOUR_AVOID_R + TUNE.CORNER_AVOID_PAD_M
+    local fx, fy, why = cos(vh), sin(vh), "no-corner"
+    for i = k, k + 1 do -- 最近段的起點（車心剛過折點、車身還跨在彎上），其次終點（還沒到折點）
+        local a = i >= 2 and i < #pts / 2 and Drive.routeTurnAt(pts, i) or nil
+        local kx, ky = pts[2 * i - 1], pts[2 * i]
+        local reach = i > k and halfL + TUNE.CORNER_AVOID_BACK_M or halfL
+        local ex, ey, along = 0, 0, 1
+        if a and math.abs(sin(a)) * out > r
+                and (kx - vx) * (kx - vx) + (ky - vy) * (ky - vy) <= reach * reach then
+            ex, ey = pts[2 * i + 1] - kx, pts[2 * i + 2] - ky
+            local el = sqrt(ex * ex + ey * ey)
+            ex, ey = ex / el, ey / el
+            along = fx * ex + fy * ey
+            if along > TUNE.CORNER_AVOID_ALIGN_COS then why = "aligned" end
+        end
+        if along <= TUNE.CORNER_AVOID_ALIGN_COS then
+            local cx, cy = vx + fx * halfL + ex * out, vy + fy * halfL + ey * out
+            if (s.lastTx - cx) * (s.lastTx - cx) + (s.lastTy - cy) * (s.lastTy - cy) <= r * r then return nil, "target" end
+            local hx, hy = s.blockHitX, s.blockHitY
+            if MDADDynamics.finite(hx) and MDADDynamics.finite(hy) then
+                local bx, by = kx - pts[2 * i - 3], ky - pts[2 * i - 2]
+                local bl = sqrt(bx * bx + by * by)
+                bx, by = bx / bl, by / bl
+                local halfIn = (type(sw) == "table" and sw[i - 1] or 8) * 0.5
+                local halfOut = (type(sw) == "table" and sw[i] or 8) * 0.5
+                if (hx - vx) * bx + (hy - vy) * by > 0 and (kx - hx) * bx + (ky - hy) * by > halfOut
+                        and math.abs((hx - kx) * by - (hy - ky) * bx) <= halfIn then
+                    return nil, "approach"
+                end
+            end
+            return cx, cy, kx, ky
+        end
+    end
+    return nil, why
+end
+
 -- 主 MOD 分幀還在算（requestDetourRoute 回 pending，或接的拖車調頭回 pending）＝回 (false, "pending")，本次的輸入記在
--- s.detourWait（dvh 航向、dax／day 避讓圈、dmore 附的舊圈、drem 剩餘、rej back 拒收的線）；Drive.detourWaitTick 重呼叫時
--- 不再驗前置條件、照第一次的輸入走完（同步時同一幀就有答案，車停著等）。交付的線驗「從車頭方向出發」用現在的車位與
--- 車頭（Drive.poseNow，1108f），不沿用開查詢當下的。
+-- s.detourWait（dvh 航向、dax／day 避讓圈、dmore 附的舊圈、drem 剩餘、rej back 拒收的線、alt 已在直角彎第二問）；
+-- Drive.detourWaitTick 重呼叫時不再驗前置條件、照第一次的輸入走完（同步時同一幀就有答案，車停著等）。交付的線驗「從車頭
+-- 方向出發」用現在的車位與車頭（Drive.poseNow，1108f），不沿用開查詢當下的。
 function Drive.detourAttempt(s, playerNum, stuck)
     local w = s.detourWait
     if w and w.via ~= "attempt" then w = nil end
@@ -3803,28 +3866,46 @@ function Drive.detourAttempt(s, playerNum, stuck)
         vh = s.lastVehicleHeading
         if fin(vh) then bfx, bfy = cos(vh), sin(vh) end
     end
-    s.detourAvoidN = more and #more / 3 or nil
-    s.detourAx, s.detourAy = ax, ay
+    local alt = w and w.alt or nil -- 直角彎第二問（Drive.cornerAvoid）：第一問的圈心 x0／y0、折點 kx／ky
     local function park(rej) -- 分幀還在算：記下本次的輸入（s.detourWait 已由 requestDetourRoute 建好）
         local pw = s.detourWait
         pw.via, pw.dvh, pw.dax, pw.day, pw.dmore, pw.drem, pw.rej = "attempt", vh, ax, ay, more, remaining, rej
+        pw.alt = alt
         return false, "pending"
     end
     local route, why, rejected
     if w and w.site == "towback" then
         route, why, rejected = nil, "back", w.rej -- 主查詢已拒收 back，等的是接上的拖車調頭那一問
     else
-        route, why, rejected = requestDetourRoute(api, playerNum, s.lastTx, s.lastTy, ax, ay, remaining, nil,
-            stuck and fin(remaining) and remaining * TUNE.STUCK_DETOUR_LEN_RATIO + TUNE.STUCK_DETOUR_LEN_SLACK or nil,
-            s.route, more, nil, s, "detour")
-        if why == "pending" then return park(nil) end
-        -- 拖車只收從車頭方向出發的線（0929p E2E semi-long-mp block：改道線先往車後 4m 再 90° 轉進支路，
-        -- Follower 誤差 111° 未達調頭門檻、13 km/h 硬轉，掛車折 85° 脫開）；要調頭另走 Drive.towTurnaround。
-        if route and s.tow and fin(vh) and not Drive.routeLeavesForward(route, vx, vy, bfx, bfy) then
-            route, why, rejected = nil, "back", route
+        for _ = 1, 2 do
+            route, why, rejected = requestDetourRoute(api, playerNum, s.lastTx, s.lastTy, ax, ay, remaining, nil,
+                stuck and fin(remaining) and remaining * TUNE.STUCK_DETOUR_LEN_RATIO + TUNE.STUCK_DETOUR_LEN_SLACK or nil,
+                s.route, more, nil, s, "detour")
+            if why == "pending" then return park(nil) end
+            -- 拖車只收從車頭方向出發的線（0929p E2E semi-long-mp block：改道線先往車後 4m 再 90° 轉進支路，
+            -- Follower 誤差 111° 未達調頭門檻、13 km/h 硬轉，掛車折 85° 脫開）；要調頭另走 Drive.towTurnaround。
+            if route and s.tow and fin(vh) and not Drive.routeLeavesForward(route, vx, vy, bfx, bfy) then
+                route, why, rejected = nil, "back", route
+            end
+            -- 第二問只收真的穿過這個路口、從別的出口離開的線（出彎那段在圈內，不會是原路）；往回走的不收
+            if route and alt and Drive.routeDist(route, alt.kx, alt.ky) > TUNE.DETOUR_END_M then
+                route, why, rejected = nil, "corner-miss", route
+            end
+            route, why, rejected = Drive.detourSettle(s, api, playerNum, route, why, rejected)
+            if route or alt or not stuck or why ~= "through" then break end
+            -- 交還前的最後一問被拒：車卡在直角彎就把圈移到轉彎後那段路，再問一次（issue #15）
+            local cx, cy, kx, ky = Drive.cornerAvoid(s, playerNum, vx, vy, vh)
+            if not cx then
+                s.detourAlt = cy
+                break
+            end
+            alt = { x0 = ax, y0 = ay, kx = kx, ky = ky }
+            ax, ay, more = cx, cy, Drive.avoidMore(s, vx, vy, s.lastTx, s.lastTy, cx, cy, true)
         end
-        route, why, rejected = Drive.detourSettle(s, api, playerNum, route, why, rejected)
     end
+    s.detourAvoidN = more and #more / 3 or nil
+    s.detourAx, s.detourAy = ax, ay
+    if alt then s.detourAlt, s.detourAx0, s.detourAy0 = "asked", alt.x0, alt.y0 end
     -- 1026d NB1：拖車的替代線往車後（密集街廓被堵時最短替代線幾乎都先往回走）＝接拖車調頭繞路：車尾正後方圈＋
     -- 本堵點圈（同一個 ax,ay、DETOUR_AVOID_R）一起避，要一條從車頭方向出發、也不穿堵點的線（長度上限同調頭）。
     -- 舊制拒收 back 就沒有出口、停等到 WAIT_TIMEOUT 交還（正式服 1023b 新圖 14 趟 StopStuck／9 人）。
@@ -3845,9 +3926,10 @@ function Drive.detourAttempt(s, playerNum, stuck)
         end
         why = "back-turn"
     end
-    if getDebug() then -- telemetry: detour 事件（why len ax ay；back 拒收另帶 tt r1x r1y r2x r2y snapDist blen bdeg）
+    if getDebug() then -- telemetry: detour 事件（why len ax ay alt；back 拒收另帶 tt r1x r1y r2x r2y snapDist blen bdeg）
         print(LOG .. "detour pn=" .. playerNum .. " avoid=(" .. tostring(ax) .. "," .. tostring(ay)
             .. ") -> " .. (route and ("ok len=" .. tostring(route.len)) or ("rejected " .. tostring(why)))
+            .. (s.detourAlt and (" alt=" .. s.detourAlt) or "")
             .. (s.detourTT and (" tt=" .. tostring(s.detourTT)) or "")
             .. string.format(" rs=%.1f t=%.0f", s.lastSNow or -1, getTimestampMs()))
     end
