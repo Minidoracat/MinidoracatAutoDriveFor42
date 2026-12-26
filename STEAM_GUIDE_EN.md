@@ -229,7 +229,7 @@ Plus a screwdriver.
 [h3]Recovery and rerouting[/h3]
 [list]
 [*] [b]When stuck[/b]: tries another gap, or reverses after checking behind.
-[*] [b]Blocked corner[/b]: if there is no way past on the inside, it stops, checks the outside of the corner and creeps around at up to 10 km/h when it fits (not while towing).
+[*] [b]Blocked or tight corner[/b]: if there is no way past on the inside, or less than 30 cm to spare, it stops and looks for a wider way. It creeps around the outside at up to 10 km/h when it fits; if nothing is wider, it goes slowly through the same gap (not while towing).
 [*] [b]Whole road blocked, shoulders included[/b]: goes around across grass or open ground, driving straight over bushes.
 [*] [b]Automatic reroute[/b]: if it still can't pass, it takes a route around the blockage ("Reroute automatically when blocked", can be turned off).
 [*] [b]Manual reroute[/b]: when it brakes to a stop for a blockage, a [b]Reroute[/b] button appears on the HUD.
