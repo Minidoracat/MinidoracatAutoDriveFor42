@@ -1751,7 +1751,7 @@ end
 -- from（段索引）：放行、交接傳車所在的段，到折點之間還有弧或沒轉完的彎就不套，否則前一個彎還沒轉就反打（只隔共線點不算）；
 -- 入彎臂夠長也擋不住：調頭中放行距多 1.5 m，kinkArmLen 又是跟末段比、會跨過左右交替的短折。提早壓速不看，傳 j。
 function MDADFollower.longKink(profile, state, j, dth, from)
-    if state.offL == nil and (state.ovN or 0) >= 2
+    if not MDADFollower.longBend(profile, j, dth) or state.offL == nil and (state.ovN or 0) >= 2
             or state.offL ~= nil and (state.offStay or state.offA <= profile.s[j + 1]) then
         return false
     end
@@ -1762,7 +1762,7 @@ function MDADFollower.longKink(profile, state, j, dth, from)
             return false
         end
     end
-    return MDADFollower.longBend(profile, j, dth)
+    return true
 end
 
 local function kinkRelease(profile, state, ji, dth, handover)
@@ -2105,6 +2105,7 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
     end
     if idx < 1 then idx = 1 end
     if idx > n - 1 then idx = n - 1 end
+    state.idx = idx -- 交接（longKink 的 from）在投影寫回前就會讀
 
     local lo = idx - SEARCH_BACK
     if lo < 1 then lo = 1 end

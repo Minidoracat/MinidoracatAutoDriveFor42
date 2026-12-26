@@ -1734,6 +1734,16 @@ do
     local _, _, _, _, e9 = F.control(p8, s8, 59.57, 49.957, math.rad(5.71), 8, DT)
     checkTrue(s8.rotating == true and s8.kinkLongH == nil and math.abs(math.deg(e9)) > 150,
         string.format("(18) 調頭中放行距多 1.5 m：9 m 中臂後的直角不搶（%.0f°，1226k 84° 會被當成調頭完成）", math.deg(e9)))
+    -- 最後確認（gpt-6.3-astra）：索引被寫壞時，交接要先補正再讀（1226l 這裡直接出錯）
+    local function broken(i)
+        local sB = { idx = i } -- 不用 newState：它第一幀先重新定位、不走交接
+        F.setRuntimeLimits(sB, 3, 6, 9, 3)
+        local steerB = F.control(p, sB, 59, 0, math.rad(80), 11, DT)
+        return steerB, sB.idx
+    end
+    local st1, i1 = broken(1)
+    local st0, i0 = broken(0)
+    checkTrue(i1 == i0 and st1 == st0, "(19) 特長車在直角彎交接時索引是 0：結果和 1 一樣")
 end
 
 scenario("adaptive v4 fillet is C1/band-safe with aligned metadata and explicit fallback")
