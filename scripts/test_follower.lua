@@ -1672,10 +1672,13 @@ do
         F.setRuntimeLimits(s1, 3, 6, 9, 3)
         s1.foldTangent = fold
         local _, _, _, _, e = F.control(r, s1, x, y, math.rad(deg), kmh, DT)
-        return math.deg(e), r
+        return math.deg(e), r, s1
     end
     local eS = path({ 0, 0, 60, 0, 60, 6, 120, 6 }, { 8, 5, 5 }, nil, 57.5, 2.3, 40, 11)
     checkTrue(math.abs(eS - 50) < 1, string.format("(8) S 彎：第一個彎轉完前不被第二個折點蓋掉（%.1f°，初版反打 −3°）", eS))
+    local eH, _, sH = path({ 0, 0, 60, 0, 60, 3, 120, 3 }, { 8, 5, 5 }, nil, 57.5, 1.4, 40, 11)
+    checkTrue(math.abs(eH - 50) < 1 and sH.kinkExitS == 60 and sH.kinkTurnR == p.longTurnR,
+        string.format("(8) 中間只有 3 m：方向與轉彎半徑都還是第一個彎的（%.1f°、折點 %s）", eH, tostring(sH.kinkExitS)))
     local eC = path({ 0, 0, 58, 0, 60, 0, 60, 60 }, { 8, 8, 5 }, nil, 55.7, 2.5, 18, 11)
     checkTrue(math.abs(eC - 72) < 1, string.format("(9) 折點前 2 m 有共線點，照樣打滿（%.1f°，初版 26°）", eC))
     local hx, hy = math.cos(math.atan(-10, 40)), math.sin(math.atan(-10, 40))
@@ -1685,8 +1688,28 @@ do
     checkFalse(F.longKink(pU, F.newState(), 0, math.rad(91)), "(10) 真的超過 90° 不套")
     local e0 = path({ 0, 0, 60, 0, 60, 60 }, { 8, 5 }, false, 52, 0, 0, 0)
     checkTrue(math.abs(e0) < 30, string.format("(11) 起步先原地轉的階段不瞄出彎方向（%.1f°，初版 90° 會原地調頭）", e0))
-    checkTrue(F.longKink(p, { ovN = 5, offL = 2, offA = 75 }, 60, math.pi / 2), "(12) 側移還沒開始的承諾線：照套")
-    checkFalse(F.longKink(p, { ovN = 5, offL = 2, offA = 50 }, 60, math.pi / 2), "(12) 折點在側移裡：照承諾線、不套")
+    checkTrue(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 75 }, 60, math.pi / 2), "(12) 側移還沒開始的承諾線：照套")
+    checkFalse(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 50 }, 60, math.pi / 2), "(12) 折點在側移裡：照承諾線、不套")
+    -- 第二輪審查（gpt-6.3-astra、gemini-4-neon）的反例，1226h 都錯：
+    local eM, pM, sM = path({ 24, 98, 60, 50, 65, 50, 65, 0 }, { 5, 5, 5 }, nil, 58.8, 51.6, -53.13, 11)
+    checkTrue(pM.filletFallbackN == 2 and eM > 0 and sM.kinkLongH == nil,
+        string.format("(13) 53° 彎後 5 m 接反向直角：還沒進第一個彎就不瞄第二個（%.1f°，1226h 反打 −37°）", eM))
+    F.control(pM, sM, 62.5, 50.2, math.rad(-5), 11, DT)
+    checkTrue(sM.idx == 2 and sM.kinkLongH ~= nil, "(13) 進到中間那段才輪到第二個彎")
+    local e1, pS, s2 = path({ 0, 0, 60, 0, 60, 6, 120, 6 }, { 8, 5, 5 }, nil, 57.6, 2.3, 40, 11)
+    local steer, _, _, _, e2 = F.control(pS, s2, 57.68, 2.365, math.rad(40), 11, DT)
+    checkTrue(e1 > 49 and math.deg(e2) < -39 and s2.dFilt == 0 and math.abs(steer) < 3,
+        string.format("(14) S 彎交接換瞄下一臂（%.0f°→%.0f°）：清 D，方向盤不暴衝（%.2f，1226h −5）", e1, math.deg(e2), steer))
+    -- 停留線：Driver 的 sweepStay 從車位起就換道、setOffset 只要求蓋到 d
+    local ox, oy = {}, {}
+    local n, s0, okL, s9 = F.buildOffsetLine(p, 52, 60.5, 70.5, 76, 79, -0.5, 0, ox, oy, 0, -0.5, 70.5, nil, 0)
+    local sT = F.newState()
+    checkTrue(okL == "ok" and F.setOffset(sT, 60.5, 70.5, 76, 80, -0.5, ox, oy, n, s0, s9, 80), "(15) 停留線掛入")
+    F.setRuntimeLimits(sT, 3, 6, 9, 3)
+    sT.trackTangent = true
+    local _, _, _, _, eT = F.control(p, sT, 52, 0, 0, 11, DT)
+    checkTrue(sT.kinkLongH == nil and math.abs(math.deg(eT)) < 30,
+        string.format("(15) 名義起點在折點後、其實已在換道的停留線：照線走（%.1f°，1226h 瞄 90°）", math.deg(eT)))
 end
 
 scenario("adaptive v4 fillet is C1/band-safe with aligned metadata and explicit fallback")

@@ -1737,14 +1737,28 @@ end
 
 -- 弧長 sV 的折點套不套特長車急折（profile.longTurnR）：原放行距 rMin·tan(θ/2)−支點 超過 6 m（＝左式大於 longTurnR）、不超過 90°。
 -- 斜向的直角兩次 atan2 相減會比 π/2 大一個末位，留 1e-6 容差。
--- 繞行側移已開始、折點在承諾線裡時照線走，不套（同 control 反折切線的條件）：只提早起彎、不瞄出彎臂更糟。
-function MDADFollower.longKink(profile, state, sV, dth)
-    return profile.longTurnR ~= nil and dth <= HAIRPIN_RAD + 1e-6 and profile.rMin * tan(dth * 0.5) > profile.longTurnR
-        and ((state.ovN or 0) < 2 and state.offL == nil or state.offL ~= nil and state.offA > sV)
+-- 繞行側移已開始、折點在承諾線裡時照線走，不套（同 control 反折切線的條件）：只提早起彎、不瞄出彎臂更糟。停留線從車位就開始
+-- 換道（offA 是候選的名義起點，setOffset 的 offStay），一律照線走。
+-- j（放行、交接時傳，折點＝段 j 的尾端）：車所在的段到這個折點之間還有弧或沒轉完的彎就不套，否則還沒進前一個彎就反打；
+-- 只隔共線點不算。
+function MDADFollower.longKink(profile, state, sV, dth, j)
+    if profile.longTurnR == nil or dth > HAIRPIN_RAD + 1e-6 or profile.rMin * tan(dth * 0.5) <= profile.longTurnR
+            or state.offL == nil and (state.ovN or 0) >= 2
+            or state.offL ~= nil and (state.offStay or state.offA <= sV) then
+        return false
+    end
+    for k = state.idx, (j or 0) - 1 do
+        local t = wrapPi(profile.segH[k + 1] - profile.segH[k])
+        if profile.segKind[k] == MDADDynamics.SEG_ARC or t >= MDADDynamics.FILLET_MIN_RAD
+                or t <= -MDADDynamics.FILLET_MIN_RAD then
+            return false
+        end
+    end
+    return true
 end
 
 local function kinkRelease(profile, state, ji, dth, handover)
-    local long = MDADFollower.longKink(profile, state, profile.s[ji + 1], dth)
+    local long = MDADFollower.longKink(profile, state, profile.s[ji + 1], dth, handover and ji)
     if long and dth > HAIRPIN_RAD then dth = HAIRPIN_RAD end
     local rel = profile.rMin * tan(dth * 0.5)
     if not long then
@@ -2028,7 +2042,7 @@ local function arcLookaheadMs(profile, state, from, sNow, target, coast, skipRun
                     end
                     local cap = sqrt(look * rMin)
                     local crawl = profile.oversize and dth >= profile.turnHard
-                        or MDADFollower.longKink(profile, state, s[j], dth)
+                        or MDADFollower.longKink(profile, state, s[j], dth, nil)
                     if dth > HAIRPIN_RAD or cap < MIN_SPEED_MS or crawl then cap = MIN_SPEED_MS end
                     local d = dist + shift - rel - (crawl and hold or 0)
                     if d < 0 then d = 0 end
@@ -2258,7 +2272,7 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
                 end
             elseif dth > HAIRPIN_RAD or fallbackW then
                 local rel, shift, cornerOut = kinkRelease(profile, state, j, dth, true)
-                local long = MDADFollower.longKink(profile, state, sV, dth)
+                local long = MDADFollower.longKink(profile, state, sV, dth, j)
                 cornerS = sV + (dth > HAIRPIN_RAD and not long and shift or 0)
                 if cornerS < sTarget then
                     if (dth > HAIRPIN_RAD and state.kinkExitS ~= nil and state.kinkExitS > sNow and sV > state.kinkExitS)
@@ -2550,8 +2564,9 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
         if state.trackTangent == true and tangentOn and arcK ~= nil then err = wrapPi(err - state.slip) end
     end
     -- 切線↔前視點切換那一幀誤差定義不同：清 D 項歷史，不讓切換本身抽一記
-    if tangentOn ~= (state.tangentOn == true) then
-        state.tangentOn = tangentOn
+    -- （特長車連續兩個直角：兩幀都是切線，但瞄的臂換了，同樣要清）
+    if tangentOn ~= (state.tangentOn == true) or state.kinkLongH ~= state.kinkLongPrev then
+        state.tangentOn, state.kinkLongPrev = tangentOn, state.kinkLongH
         state.errPrev = nil
         state.dFilt = 0
     end
@@ -2972,6 +2987,7 @@ function MDADFollower.setOffset(state, a, b, c, d, l,
     if want > d + 1 then want = d + 1 end
     if not srcN or srcS1 < want - 1e-6 then return false end
     state.offA, state.offB, state.offC, state.offD, state.offL = a, b, c, d, l
+    state.offStay = want <= d -- 停留線：呼叫端只要求蓋到 d（沒有回線段）
     state.ovX, state.ovY = srcX, srcY
     state.ovN, state.ovS0, state.ovEndS = srcN, srcS0, srcS1
     state.exactLine = false
