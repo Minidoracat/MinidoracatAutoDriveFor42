@@ -1601,7 +1601,7 @@ do
     -- issue #16：ANCHOR 10×3 m（軸距 7.55、rMin 8.61）8 m 路轉進 5 m 路，9950X3D 改前每趟撞彎外側。(4) 的車位取自
     -- 只做「慢＋提早起彎」那版的遙測（t1/session-001，撞前 1.0 秒），當時誤差只有 26°、方向盤鬆回去。
     -- 違規證明：不壓速＝(2) 紅；放行距照舊夾 6 m＝(3) 紅；拿掉打滿＝(4) 紅；門檻改成一律套用＝(5) 紅；拿掉折角上下限＝(6)(7) 紅；
-    -- 後面的折點照看＝(8) 紅；只認緊接的頂點＝(9) 紅；不留容差＝(10) 紅；起步也套＝(11) 紅；不看承諾線＝(12) 紅；不看入彎臂長度＝(13)(17) 紅。
+    -- 後面的折點照看＝(8) 紅；只認緊接的頂點＝(9) 紅；不留容差＝(10) 紅；起步也套＝(11) 紅；不看承諾線＝(12) 紅；不看入彎臂長度＝(13)(17) 紅；不看沒轉完的彎＝(18) 紅。
     local function build(wb, dx, dy, w, cap)
         local route = { pts = { 0, 0, 60, 0, 60 + dx, dy }, segSurface = { "paved", "paved" }, segWidth = { w or 8, 5 } }
         local p = F.begin(route, cap or 70, 4, { valid = true, geometryValid = true, halfW = 1.5, halfL = 5, rMin = wb * 1.1401626,
@@ -1683,13 +1683,13 @@ do
     checkTrue(math.abs(eC - 72) < 1, string.format("(9) 折點前 2 m 有共線點，照樣打滿（%.1f°，初版 26°）", eC))
     local hx, hy = math.cos(math.atan(-10, 40)), math.sin(math.atan(-10, 40))
     local eU, pU = path({ 0, 10, 40, 0, 50, 40 }, { 8, 5 }, nil, 40 - 8 * hx, -8 * hy, math.deg(math.atan(-10, 40)), 11)
-    checkTrue(F.longKink(pU, F.newState(), 1, math.pi / 2 + 4e-16) and eU > 85,
+    checkTrue(F.longKink(pU, F.newState(), 1, math.pi / 2 + 4e-16, 1) and eU > 85,
         string.format("(10) 斜向的直角（atan2 相減多一個末位）照樣套（%.1f°）", eU))
-    checkFalse(F.longKink(pU, F.newState(), 1, math.rad(91)), "(10) 真的超過 90° 不套")
+    checkFalse(F.longKink(pU, F.newState(), 1, math.rad(91), 1), "(10) 真的超過 90° 不套")
     local e0 = path({ 0, 0, 60, 0, 60, 60 }, { 8, 5 }, false, 52, 0, 0, 0)
     checkTrue(math.abs(e0) < 30, string.format("(11) 起步先原地轉的階段不瞄出彎方向（%.1f°，初版 90° 會原地調頭）", e0))
-    checkTrue(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 75 }, 1, math.pi / 2), "(12) 側移還沒開始的承諾線：照套")
-    checkFalse(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 50 }, 1, math.pi / 2), "(12) 折點在側移裡：照承諾線、不套")
+    checkTrue(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 75 }, 1, math.pi / 2, 1), "(12) 側移還沒開始的承諾線：照套")
+    checkFalse(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 50 }, 1, math.pi / 2, 1), "(12) 折點在側移裡：照承諾線、不套")
     -- 第二輪審查（gpt-6.3-astra、gemini-4-neon）的反例，1226h 都錯：
     local eM, pM, sM = path({ 24, 98, 60, 50, 65, 50, 65, 0 }, { 5, 5, 5 }, nil, 58.8, 51.6, -53.13, 11)
     checkTrue(pM.filletFallbackN == 2 and eM > 0 and sM.kinkLongH == nil,
@@ -1726,6 +1726,14 @@ do
         string.format("(17) 4.2 m 接線段的 90°：往左回路中央（%.1f°，1226j 是 +40° 貼著邊直走、頂到圍籬 3/3）", eA))
     eA, pA, sA = path({ 55.22, 48.52, 51, 48.52, 51, 37, 14.5, 37 }, { 8, 8, 8 }, nil, 51, 45.2, -90, 11)
     checkTrue(sA.kinkLongH ~= nil and math.abs(eA) > 85, string.format("(17) 接著的 11.5 m 段夠長：下一個彎照套（%.1f°）", eA))
+    -- 第四輪審查（gpt-6.3-astra）的反例：入彎臂夠長，但前一個彎還沒轉完，1226k 都錯
+    local eJ, _, sJ = path({ 0, 70, 60, 50, 62, 50.5, 66, 50.5, 66, 0.5 }, { 5, 5, 5, 5 }, nil, 59.25, 50.25, math.deg(math.atan(-20, 60)), 11)
+    checkTrue(sJ.kinkLongH == nil and eJ > 0, string.format("(18) 左右交替的短折（跟末段比都不到 20°）沒轉完：不瞄後面的直角（%.1f°，1226k −72°）", eJ))
+    local e8, p8, s8 = path({ 0, 44, 60, 50, 51, 50, 51, 110 }, { 5, 5, 5 }, true, 59.5, 49.95, 5.71, 8)
+    checkTrue(s8.rotating == true and math.abs(e8) > 150, string.format("(18) 反折前先調頭（%.0f°）", e8))
+    local _, _, _, _, e9 = F.control(p8, s8, 59.57, 49.957, math.rad(5.71), 8, DT)
+    checkTrue(s8.rotating == true and s8.kinkLongH == nil and math.abs(math.deg(e9)) > 150,
+        string.format("(18) 調頭中放行距多 1.5 m：9 m 中臂後的直角不搶（%.0f°，1226k 84° 會被當成調頭完成）", math.deg(e9)))
 end
 
 scenario("adaptive v4 fillet is C1/band-safe with aligned metadata and explicit fallback")

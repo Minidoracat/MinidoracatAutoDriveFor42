@@ -1738,7 +1738,7 @@ end
 -- 段 j 尾端的折點是不是特長車急折（profile.longTurnR）：原放行距 rMin·tan(θ/2)−支點 超過 6 m（＝左式大於 longTurnR）、不超過 90°，
 -- 而且入彎臂至少有整個起彎距離 rMin·tan(θ/2) 長。斜向的直角兩次 atan2 相減會比 π/2 大一個末位，留 1e-6 容差。
 -- 入彎臂太短＝車不可能已沿它開：重新接線的 4 m 橫向短段接 90° 時，直接瞄路的方向車不回路中央，貼著邊直走頂到圍籬（1226j 實機
--- 3/3）；緩彎或弧後緊接直角時，還沒進前一個彎就反打。
+-- 3/3）。
 function MDADFollower.longBend(profile, j, dth)
     if profile.longTurnR == nil or dth > HAIRPIN_RAD + 1e-6 then return false end
     local rel = profile.rMin * tan(dth * 0.5)
@@ -1748,16 +1748,25 @@ end
 -- 段 j 尾端的折點這一刻套不套特長車急折：longBend 之外還看承諾線。
 -- 繞行側移已開始、折點在承諾線裡時照線走，不套（同 control 反折切線的條件）：只提早起彎、不瞄出彎臂更糟。停留線從車位就開始
 -- 換道（offA 是候選的名義起點，setOffset 的 offStay），一律照線走。
-function MDADFollower.longKink(profile, state, j, dth)
+-- from（段索引）：放行、交接傳車所在的段，到折點之間還有弧或沒轉完的彎就不套，否則前一個彎還沒轉就反打（只隔共線點不算）；
+-- 入彎臂夠長也擋不住：調頭中放行距多 1.5 m，kinkArmLen 又是跟末段比、會跨過左右交替的短折。提早壓速不看，傳 j。
+function MDADFollower.longKink(profile, state, j, dth, from)
     if state.offL == nil and (state.ovN or 0) >= 2
             or state.offL ~= nil and (state.offStay or state.offA <= profile.s[j + 1]) then
         return false
+    end
+    for k = from, j - 1 do
+        local t = wrapPi(profile.segH[k + 1] - profile.segH[k])
+        if profile.segKind[k] == MDADDynamics.SEG_ARC or t >= MDADDynamics.FILLET_MIN_RAD
+                or t <= -MDADDynamics.FILLET_MIN_RAD then
+            return false
+        end
     end
     return MDADFollower.longBend(profile, j, dth)
 end
 
 local function kinkRelease(profile, state, ji, dth, handover)
-    local long = MDADFollower.longKink(profile, state, ji, dth)
+    local long = MDADFollower.longKink(profile, state, ji, dth, handover and state.idx or ji)
     if long and dth > HAIRPIN_RAD then dth = HAIRPIN_RAD end
     local rel = profile.rMin * tan(dth * 0.5)
     if not long then
@@ -2041,7 +2050,7 @@ local function arcLookaheadMs(profile, state, from, sNow, target, coast, skipRun
                     end
                     local cap = sqrt(look * rMin)
                     local crawl = profile.oversize and dth >= profile.turnHard
-                        or MDADFollower.longKink(profile, state, j - 1, dth)
+                        or MDADFollower.longKink(profile, state, j - 1, dth, j - 1)
                     if dth > HAIRPIN_RAD or cap < MIN_SPEED_MS or crawl then cap = MIN_SPEED_MS end
                     local d = dist + shift - rel - (crawl and hold or 0)
                     if d < 0 then d = 0 end
@@ -2271,7 +2280,7 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
                 end
             elseif dth > HAIRPIN_RAD or fallbackW then
                 local rel, shift, cornerOut = kinkRelease(profile, state, j, dth, true)
-                local long = MDADFollower.longKink(profile, state, j, dth)
+                local long = MDADFollower.longKink(profile, state, j, dth, state.idx)
                 cornerS = sV + (dth > HAIRPIN_RAD and not long and shift or 0)
                 if cornerS < sTarget then
                     if (dth > HAIRPIN_RAD and state.kinkExitS ~= nil and state.kinkExitS > sNow and sV > state.kinkExitS)
