@@ -1764,6 +1764,12 @@ do
     F.setRuntimeLimits(sR, 3, 6, 9, 3)
     _, _, _, _, eC = F.control(pR, sR, 50.1, 41, math.rad(-137.8), 1, DT)
     checkTrue(math.abs(math.deg(eC)) < 15, string.format("(20) 倒車重設後重新判斷（%.1f°）", math.deg(eC)))
+    -- 第六輪審查（gpt-6.3-astra）的反例：還差 5.8 m、索引留著 1，交接不能當成已在 3 m 內而跳過第一個彎
+    local _, pU = path({ 0, 0, 60, 0, 60, 9, 0, 9 }, { 8, 5, 5 }, true, 20, 0, 0, 11)
+    local sU = { idx = 1 }
+    F.setRuntimeLimits(sU, 3, 6, 9, 3)
+    local _, _, _, _, eU = F.control(pU, sU, 54.25, 2, math.rad(75), 1, DT)
+    checkTrue(sU.idx == 1 and eU < 0, string.format("(20) 迴轉的第一個彎還沒過就起步：不先瞄第二個彎（%.0f°，1226q +105°）", math.deg(eU)))
 end
 
 scenario("adaptive v4 fillet is C1/band-safe with aligned metadata and explicit fallback")

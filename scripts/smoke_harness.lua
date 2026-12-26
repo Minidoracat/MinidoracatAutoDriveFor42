@@ -29120,7 +29120,7 @@ drive.scenarioStuckDetour()
 -- 那段路再問一次。假主 MOD 照真的軟封鎖：每條候選線算穿不穿圈，挑第一條不穿的，都穿就回第一條帶 avoidPenalty。
 -- 違規證明（鏡像）：拿掉第二問＝(ca-ok)／(ca-pend) 紅；第一問就用新圈＝(ca-first) 紅；拿掉 tow／uturn／summon 閘＝(ca-skip) 紅；
 -- 拿掉折角閘＝(ca-straight)／(ca-bend) 紅；拿掉 approach＝(ca-approach) 紅；拿掉 target＝(ca-target) 紅；拿掉折點驗收＝(ca-miss) 紅；
--- 第二問重入時當成第一問＝(ca-pend) 紅；舊圈不作廢／全部作廢＝(ca-old) 紅；detourWaitTick 不認 alt＝(ca-pend-hold) 紅。
+-- 第二問重入時當成第一問＝(ca-pend) 紅；第二問照帶沒幫上忙的圈／一律不帶舊圈／只比轉折點＝(ca-old) 紅；detourWaitTick 不認 alt＝(ca-pend-hold) 紅。
 function drive.scenarioCornerDetour()
     scenario("交還前改道卡在直角彎：第一問被拒才把避讓圈移到轉彎後那段路再問一次，其他情況照舊")
     local nav, Dr = drive.nav, MDAD.Drive
@@ -29229,18 +29229,26 @@ function drive.scenarioCornerDetour()
             and e.alt == "asked",
         "(ca-fail) 兩問都被拒：照舊受困交還（calls=" .. #calls .. " why=" .. tostring(e.why) .. "）")
 
-    -- (ca-old) 先前在同一個彎問過一次、改到的還是這個彎：那圈貼著路口、蓋住直走的路，第二問不帶它。別處的舊圈照帶
-    roads = { ax, north }
-    s = arm()
-    s.avoidX, s.avoidY = 28, -28
-    e = giveUp(s)
-    checkTrue(Dr.isActive(0) and #calls == 2 and commits == 1 and nav.route == north,
-        "(ca-old) 貼著這個路口的舊圈作廢：照樣直走離開（why=" .. tostring(e.why) .. "）")
-    s = arm()
-    s.avoidX, s.avoidY = 120, 50
-    e = giveUp(s)
-    checkTrue(not Dr.isActive(0) and commits == 0 and e.why == "again",
-        "(ca-old) 別處判死的舊圈照樣避開（why=" .. tostring(e.why) .. "）")
+    -- (ca-old) 先前自動改道過一次、再卡在這個彎。堵點在路口外側時改到的還是同一個彎：那圈蓋住直走的路，第二問不帶它、收下後也不記；
+    -- 真的改走別條路（直走 10 m 處堵住，改成轉彎）的圈照帶，不然會折回堵點
+    local function again(base, hx, hy)
+        roads = { ax, north }
+        s = arm(base)
+        s.blocked, s.blockHitX, s.blockHitY = true, hx, hy
+        checkTrue(Dr.requestDetour(0) == true and nav.route == ax and commits == 1, "(ca-old) 前提：自動改道收下轉彎那條")
+        for _ = 1, 4 do driveTick(dp, dveh) end
+        checkTrue(s.route == ax and s.avoidX ~= nil, "(ca-old) 前提：已換線、記著那圈")
+        s.blockHitX, s.blockHitY = nil, nil
+        clearList(ev)
+        clearList(calls)
+        return giveUp(s)
+    end
+    e = again(nil, 1, -5)
+    checkTrue(Dr.isActive(0) and #calls == 2 and nav.route == north and s.avoidHist == nil,
+        "(ca-old) 上次改到的還是同一個彎：第二問照樣直走離開（why=" .. tostring(e.why) .. "）")
+    e = again(road(-60, 0, 120, 0, 120, 100, 0, 100), 10, 0)
+    checkTrue(not Dr.isActive(0) and commits == 1 and e.why == "again",
+        "(ca-old) 上次是從直走改成轉彎：不折回直走的堵點（why=" .. tostring(e.why) .. "）")
 
     -- (ca-first) 第一問就有路：結果與現行相同、不問第二次
     roads = { ax, back }
