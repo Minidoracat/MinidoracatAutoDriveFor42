@@ -29220,6 +29220,27 @@ function drive.scenarioCornerDetour()
     checkTrue(not Dr.isActive(0) and #calls == 2 and commits == 0 and e.why == "corner-miss" and e.alt == "asked",
         "(ca-miss) 第二問的線沒穿過路口：拒收 corner-miss、照舊交還（why=" .. tostring(e.why) .. "）")
 
+    -- (ca-back) 車心剛過折點／離折點 2 m：沿進彎那段往回走的線起點就在折點旁，也不收
+    for _, at in ipairs({ { 0, 1.5, 0.9 }, { -2, 0, 0.5 } }) do
+        roads = { ax, road(at[1], at[2], 0, 0, -120, 0, -120, 100, 0, 100) }
+        s = arm(nil, at[1], at[2], nil, at[3])
+        e = giveUp(s)
+        checkTrue(not Dr.isActive(0) and #calls == 2 and commits == 0 and e.why == "corner-exit",
+            "(ca-back) 車在 (" .. at[1] .. "," .. at[2] .. ")：往車後開的線拒收 corner-exit（calls=" .. #calls .. " why=" .. tostring(e.why) .. "）")
+    end
+    -- 離開方向：直走、對向出口（車頭 29° 時差 119°）收；原出口、進彎方向折返、離車頭 135° 外不收
+    local at = { kx = 0, ky = 0, bx = 1, by = 0, ex = 0, ey = 1 }
+    local function leaves(x, y, h) return Dr.cornerExit(road(-10, 0, 0, 0, x, y), at, math.cos(h), math.sin(h)) end
+    checkTrue(leaves(50, 0, HEAD) == nil and leaves(0, -50, HEAD) == nil and leaves(0, 50, HEAD) == "corner-exit"
+            and leaves(-50, 0, HEAD) == "corner-exit" and leaves(0, -50, 1) == "corner-exit" and leaves(2, 0, HEAD) == "corner-exit",
+        "(ca-exit) 第二問只收從別的出口離開、不必調頭的線")
+
+    -- (ca-split) 折點前後的直線上有分割點（路寬變化、300 格邊界）：照樣認得這個彎
+    roads = { ax, north }
+    s = arm(road(-60, 0, -5, 0, 0, 0, 0, 1, 0, 100))
+    giveUp(s)
+    checkTrue(Dr.isActive(0) and #calls == 2 and commits == 1, "(ca-split) 直線上有分割點：照樣換圈（calls=" .. #calls .. "）")
+
     -- 不換圈的情況：只問一次、照舊交還，事件 alt 寫原因
     local function once(tag, want, base, x, y, ty, prep)
         roads = { base or road(-10, 0, 0, 0, 0, ty or 100), ty and road(-10, 0, 120, 0, 120, ty, 0, ty) or north }
@@ -29239,11 +29260,14 @@ function drive.scenarioCornerDetour()
     once("(ca-skip) 調頭中", "uturn", nil, nil, nil, nil, function(st) st.uturn = {} end)
     s.uturn = nil
     Dr.summons[0] = {}
-    local sx, swhy = Dr.cornerAvoid(s, 0, -10, 0, HEAD)
+    local sx, swhy = Dr.cornerAvoid(s, 0)
     Dr.summons[0] = nil
     checkTrue(sx == nil and swhy == "summon", "(ca-skip) 召喚：不換圈（" .. tostring(swhy) .. "）")
     once("(ca-target) 目標就在轉彎後 60 m（新圈內）", "target", nil, nil, nil, 60)
     once("(ca-approach) 進彎前路面上有堵點", "approach", nil, nil, nil, nil, function(st) st.blockHitX, st.blockHitY = -5, 1 end)
+    once("(ca-approach) 堵點在路口正中、直走也過不去", "approach", nil, nil, nil, nil, function(st) st.blockHitX, st.blockHitY = -2, 0 end)
+    once("(ca-short) 目標在轉彎後 6 m：圈蓋不到原路", "short", road(-60, 0, 0, 0, 0, 6))
+    once("(ca-short) 直路上錯位 4 m 的小轉折", "aligned", road(-60, 0, 0, 0, 0, 4, 200, 4), nil, nil, nil, function() setHeading(dveh, 0) end)
     -- 同一段旁邊、路面外的物件（實機：轉角路邊物在車側）不算堵住進彎段
     roads = { ax, north }
     s = arm()
@@ -29252,7 +29276,8 @@ function drive.scenarioCornerDetour()
     -- 車頭已轉進出彎方向：那是出彎後的直路堵住
     roads = { ax, north }
     s = arm(nil, 0, 1.5, nil, 0.9)
-    s.lastVehicleHeading, s.blockHitX, s.blockHitY = math.pi / 2 - 0.3, 1, 3.5
+    s.blockHitX, s.blockHitY = 1, 3.5
+    setHeading(dveh, math.pi / 2 - 0.3)
     checkTrue(Dr.requestDetour(0, true) == false and #calls == 1 and (ev[1] or {}).alt == "aligned",
         "(ca-aligned) 車頭離出彎方向 17°：不換圈（alt=" .. tostring((ev[1] or {}).alt) .. "）")
     -- 一般改道（HUD 鈕、停等自動改道）被拒：不走這段
@@ -29277,12 +29302,17 @@ function drive.scenarioCornerDetour()
         return realReq(...)
     end
     nowMs = realNow + 100
+    setHeading(dveh, 0.7) -- 等待中車頭又轉了一點：第二問的圈用現在的車頭
     driveTick(dp, dveh)
     local w = s.detourWait
+    cx = -10 + hl * math.cos(0.7)
     checkTrue(Dr.isActive(0) and #calls == 3 and w ~= nil and w.alt ~= nil and w.stuck == true and near(w.ax, cx) and #ev == 0,
         "(ca-pend) 第一問被拒、第二問還在算：仍不交還（calls=" .. #calls .. "）")
     checkTrue(s.commandControlState == "HOLD", "(ca-pend-hold) 換到第二問那幀也停住等，不跑控制（" .. tostring(s.commandControlState) .. "）")
     nowMs = realNow + 200
+    local hok, hwhy = Dr.requestDetour(0) -- 等待中按 HUD 改道
+    checkTrue(hok == false and hwhy == "pending" and #calls == 3 and s.detourWait == w and w.stuck == true,
+        "(ca-pend-hud) 等待中按 HUD 改道：不接手這次等待（calls=" .. #calls .. " " .. tostring(hwhy) .. "）")
     driveTick(dp, dveh)
     e = ev[1] or {}
     checkTrue(Dr.isActive(0) and #calls == 4 and calls[3][4] == calls[4][4] and calls[3][5] == calls[4][5] and nav.route == north

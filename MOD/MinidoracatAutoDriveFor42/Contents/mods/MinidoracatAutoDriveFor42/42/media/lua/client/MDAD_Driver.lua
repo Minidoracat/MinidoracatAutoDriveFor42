@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1226b"
+Drive.REV = "1226c"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -584,6 +584,8 @@ TUNE.STUCK_DETOUR_LEN_SLACK = 10000
 TUNE.CORNER_AVOID_PAD_M = 5
 TUNE.CORNER_AVOID_BACK_M = 12
 TUNE.CORNER_AVOID_ALIGN_COS = math.cos(20 * math.pi / 180)
+TUNE.CORNER_ARM_BEND_RAD = 20 * math.pi / 180 -- 出彎那段的折角小於此算同一段路（路網彎弧的頂點、直線上的分割點）
+TUNE.CORNER_EXIT_COS = 0.7 -- 第二問的線離開折點的方向（Drive.cornerExit）：45° 內＝同一個出口；離車頭 135° 外＝要調頭
 -- 拖車需要調頭時的繞行（Drive.towTurnaround）：避讓圈放車尾正後方、近緣離車心 GAP，往回走的路都得穿圈；
 -- 繞一圈本來就長，長度上限放寬到剩餘×RATIO+SLACK；新路線沿起點走 LOOK 公尺的點要在車頭前半平面。
 TUNE.TOW_TURN_AVOID_R = 12
@@ -3714,6 +3716,8 @@ function Drive.requestDetour(playerNum, stuck, src)
     local s = sessions[playerNum]
     if not s then return false, "inactive" end
     if s.driveway then return false, "driveway" end
+    -- 交還前那次改道還在等主 MOD 分幀：HUD 再按一次不接手（接手就記成一般改道，成功也不清停等預算）
+    if s.detourWait and s.detourWait.stuck and not stuck then return false, "pending" end
     s.detourAvoidN, s.detourAx, s.detourAy = nil, nil, nil -- 本次附給主 MOD 的舊避讓圈數／避讓圈圓心（detourAttempt 寫；早退＝nil）
     s.detourRej, s.detourTT = nil, nil -- 本次 back 拒收的線與接調頭繞路的結果（detourAttempt 寫；只活到本函式記完事件）
     s.detourAlt, s.detourAx0, s.detourAy0 = nil, nil, nil -- 直角彎第二問：結果名與第一問的圈心（同上）
@@ -3763,51 +3767,80 @@ end
 -- 直角彎的第二個避讓圈（issue #15）：車卡在約 90° 的彎，交還前那次改道的圈沿「車→堵點」或路段切線推，常蓋到直走穿過
 -- 路口的路，主 MOD 回的線一律穿圈＝拒收 through、12 次交還全是這樣（卡 #641，10 m 長車）。這裡給「轉彎後那段路」的圈：
 -- 圓心＝車頭＋(R＋PAD)×出彎方向，封住出彎那段、放開路口其他出口。只在第一問被拒（through）後才用，第一問問得到路的
--- 結果不變。回 圈心 x, y, 折點 x, y；不適用回 nil, 原因（detour 事件的 alt）：
+-- 結果不變。回 { cx, cy 圈心、kx, ky 折點、bx, by 進彎方向、ex, ey 出彎方向 }；不適用回 nil, 原因（detour 事件的 alt）：
 --   tow／uturn／summon 拖車、調頭中、召喚（各有自己的繞路規則）；no-corner 車旁沒有約 90° 的折點（直路堵車）；
---   aligned 已轉進出彎方向；target 目標在圈內（問了也必穿圈）；approach 路面上的堵點在進彎前那段（直走也過不去）。
+--   aligned 已轉進出彎方向；short 出彎那段太短、圈蓋不到（路網錯位的小轉折：原路整條在圈外，會原封不動問回來）；
+--   target 目標在圈內（問了也必穿圈）；approach 路面上的堵點在進彎前那段或路口裡（直走也過不去）。
 -- 「約 90°」＝直走的路離圈心夠遠：sin(折角)×(R＋PAD) > R，約 63°–117°。
-function Drive.cornerAvoid(s, playerNum, vx, vy, vh)
+function Drive.cornerAvoid(s, playerNum)
     if s.tow or s.rehitch then return nil, "tow" end
     if s.uturn or s.fstate.rotating then return nil, "uturn" end
     if Drive.summons[playerNum] then return nil, "summon" end
+    local vx, vy, fx, fy = Drive.poseNow(s.vehicle) -- 倒車後 s.lastVehicleHeading 還是倒車前的，不能用
     local _, k = Drive.routeDist(s.route, vx, vy)
-    if not k or not MDADDynamics.finite(vh) then return nil, "no-corner" end
+    if not k then return nil, "no-corner" end
     local pts, sw, halfL = s.route.pts, s.route.segWidth, s.vehicleProfile.halfL
-    local r, out = TUNE.DETOUR_AVOID_R, TUNE.DETOUR_AVOID_R + TUNE.CORNER_AVOID_PAD_M
-    local fx, fy, why = cos(vh), sin(vh), "no-corner"
-    for i = k, k + 1 do -- 最近段的起點（車心剛過折點、車身還跨在彎上），其次終點（還沒到折點）
-        local a = i >= 2 and i < #pts / 2 and Drive.routeTurnAt(pts, i) or nil
+    local r, out, n = TUNE.DETOUR_AVOID_R, TUNE.DETOUR_AVOID_R + TUNE.CORNER_AVOID_PAD_M, #pts / 2
+    local why = "no-corner"
+    -- 最近段的起點往回（車心剛過折點、車身還跨在彎上），再往前（還沒到折點）；多看 3 個頂點跨過直線上的分割點
+    for i = math.max(2, k - 3), math.min(n - 1, k + 4) do
         local kx, ky = pts[2 * i - 1], pts[2 * i]
         local reach = i > k and halfL + TUNE.CORNER_AVOID_BACK_M or halfL
-        local ex, ey, along = 0, 0, 1
-        if a and math.abs(sin(a)) * out > r
-                and (kx - vx) * (kx - vx) + (ky - vy) * (ky - vy) <= reach * reach then
-            ex, ey = pts[2 * i + 1] - kx, pts[2 * i + 2] - ky
-            local el = sqrt(ex * ex + ey * ey)
-            ex, ey = ex / el, ey / el
-            along = fx * ex + fy * ey
-            if along > TUNE.CORNER_AVOID_ALIGN_COS then why = "aligned" end
-        end
-        if along <= TUNE.CORNER_AVOID_ALIGN_COS then
-            local cx, cy = vx + fx * halfL + ex * out, vy + fy * halfL + ey * out
-            if (s.lastTx - cx) * (s.lastTx - cx) + (s.lastTy - cy) * (s.lastTy - cy) <= r * r then return nil, "target" end
-            local hx, hy = s.blockHitX, s.blockHitY
-            if MDADDynamics.finite(hx) and MDADDynamics.finite(hy) then
-                local bx, by = kx - pts[2 * i - 3], ky - pts[2 * i - 2]
-                local bl = sqrt(bx * bx + by * by)
-                bx, by = bx / bl, by / bl
-                local halfIn = (type(sw) == "table" and sw[i - 1] or 8) * 0.5
-                local halfOut = (type(sw) == "table" and sw[i] or 8) * 0.5
-                if (hx - vx) * bx + (hy - vy) * by > 0 and (kx - hx) * bx + (ky - hy) * by > halfOut
-                        and math.abs((hx - kx) * by - (hy - ky) * bx) <= halfIn then
-                    return nil, "approach"
-                end
+        local a = (kx - vx) * (kx - vx) + (ky - vy) * (ky - vy) <= reach * reach and Drive.routeTurnAt(pts, i) or 0
+        if math.abs(sin(a)) * out > r then
+            local bx, by = kx - pts[2 * i - 3], ky - pts[2 * i - 2]
+            local ex, ey = pts[2 * i + 1] - kx, pts[2 * i + 2] - ky
+            local bl, el = sqrt(bx * bx + by * by), sqrt(ex * ex + ey * ey)
+            bx, by, ex, ey = bx / bl, by / bl, ex / el, ey / el
+            local j = i + 1 -- 出彎那段一直算到下一個真的轉彎
+            while j < n and math.abs(Drive.routeTurnAt(pts, j) or 0) < TUNE.CORNER_ARM_BEND_RAD do
+                local lx, ly = pts[2 * j + 1] - pts[2 * j - 1], pts[2 * j + 2] - pts[2 * j]
+                el = el + sqrt(lx * lx + ly * ly)
+                j = j + 1
             end
-            return cx, cy, kx, ky
+            local cx, cy = vx + fx * halfL + ex * out, vy + fy * halfL + ey * out
+            local t = math.min(el, (cx - kx) * ex + (cy - ky) * ey)
+            local qx, qy = cx - kx - t * ex, cy - ky - t * ey
+            if fx * ex + fy * ey > TUNE.CORNER_AVOID_ALIGN_COS then
+                why = "aligned"
+            elseif qx * qx + qy * qy > r * r then
+                why = "short"
+            else
+                if (s.lastTx - cx) * (s.lastTx - cx) + (s.lastTy - cy) * (s.lastTy - cy) <= r * r then return nil, "target" end
+                local hx, hy = s.blockHitX, s.blockHitY
+                if MDADDynamics.finite(hx) and MDADDynamics.finite(hy) then
+                    local halfIn = (type(sw) == "table" and sw[i - 1] or 8) * 0.5
+                    local halfOut = (type(sw) == "table" and sw[i] or 8) * 0.5
+                    local along = (hx - kx) * bx + (hy - ky) * by
+                    -- 進了路口就只看直走那條掃掠寬：偏出彎側的堵點擋的是轉彎，不擋直走
+                    if along > -halfOut then halfIn = math.min(halfIn, s.sweepBase) end
+                    if (hx - vx) * bx + (hy - vy) * by > 0 and along < halfOut
+                            and math.abs((hx - kx) * by - (hy - ky) * bx) <= halfIn then
+                        return nil, "approach"
+                    end
+                end
+                return { cx = cx, cy = cy, kx = kx, ky = ky, bx = bx, by = by, ex = ex, ey = ey }
+            end
         end
     end
     return nil, why
+end
+
+-- 第二問的線要真的經過這個折點（corner-miss）、從別的出口離開（corner-exit：不走原出彎方向、不沿進彎那段折返、也不必
+-- 調頭）。alt＝cornerAvoid 的表；fx, fy＝現在的車頭。離開方向＝折點到線上第一個 5 m 外的頂點。收下回 nil。
+function Drive.cornerExit(route, alt, fx, fy)
+    local d, k = Drive.routeDist(route, alt.kx, alt.ky)
+    if d > TUNE.DETOUR_END_M then return "corner-miss" end
+    local pts = route.pts
+    for i = (k or 0) + 1, #pts / 2 do
+        local ux, uy = pts[2 * i - 1] - alt.kx, pts[2 * i] - alt.ky
+        local l = sqrt(ux * ux + uy * uy)
+        if l >= 5 then
+            local c = TUNE.CORNER_EXIT_COS * l
+            return (ux * alt.ex + uy * alt.ey > c or ux * alt.bx + uy * alt.by < -c or ux * fx + uy * fy < -c) and "corner-exit" or nil
+        end
+    end
+    return "corner-exit"
 end
 
 -- 主 MOD 分幀還在算（requestDetourRoute 回 pending，或接的拖車調頭回 pending）＝回 (false, "pending")，本次的輸入記在
@@ -3866,7 +3899,7 @@ function Drive.detourAttempt(s, playerNum, stuck)
         vh = s.lastVehicleHeading
         if fin(vh) then bfx, bfy = cos(vh), sin(vh) end
     end
-    local alt = w and w.alt or nil -- 直角彎第二問（Drive.cornerAvoid）：第一問的圈心 x0／y0、折點 kx／ky
+    local alt = w and w.alt or nil -- 直角彎第二問（Drive.cornerAvoid 的表，另記第一問的圈心 x0／y0）
     local function park(rej) -- 分幀還在算：記下本次的輸入（s.detourWait 已由 requestDetourRoute 建好）
         local pw = s.detourWait
         pw.via, pw.dvh, pw.dax, pw.day, pw.dmore, pw.drem, pw.rej = "attempt", vh, ax, ay, more, remaining, rej
@@ -3887,20 +3920,22 @@ function Drive.detourAttempt(s, playerNum, stuck)
             if route and s.tow and fin(vh) and not Drive.routeLeavesForward(route, vx, vy, bfx, bfy) then
                 route, why, rejected = nil, "back", route
             end
-            -- 第二問只收真的穿過這個路口、從別的出口離開的線（出彎那段在圈內，不會是原路）；往回走的不收
-            if route and alt and Drive.routeDist(route, alt.kx, alt.ky) > TUNE.DETOUR_END_M then
-                route, why, rejected = nil, "corner-miss", route
-            end
+            local miss = route and alt and Drive.cornerExit(route, alt, bfx, bfy) or nil
+            if miss then route, why, rejected = nil, miss, route end
             route, why, rejected = Drive.detourSettle(s, api, playerNum, route, why, rejected)
             if route or alt or not stuck or why ~= "through" then break end
             -- 交還前的最後一問被拒：車卡在直角彎就把圈移到轉彎後那段路，再問一次（issue #15）
-            local cx, cy, kx, ky = Drive.cornerAvoid(s, playerNum, vx, vy, vh)
-            if not cx then
-                s.detourAlt = cy
+            local skip
+            alt, skip = Drive.cornerAvoid(s, playerNum)
+            if not alt then
+                s.detourAlt = skip
                 break
             end
-            alt = { x0 = ax, y0 = ay, kx = kx, ky = ky }
-            ax, ay, more = cx, cy, Drive.avoidMore(s, vx, vy, s.lastTx, s.lastTy, cx, cy, true)
+            alt.x0, alt.y0 = ax, ay
+            ax, ay = alt.cx, alt.cy
+            more = Drive.avoidMore(s, vx, vy, s.lastTx, s.lastTy, ax, ay, true)
+            local _, _, nfx, nfy = Drive.poseNow(s.vehicle)
+            bfx, bfy = nfx, nfy
         end
     end
     s.detourAvoidN = more and #more / 3 or nil
