@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1226g"
+Drive.REV = "1226h"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -2850,7 +2850,7 @@ local function startSession(playerObj, playerNum, stage, summon)
     local profileRoute, approachM = Drive.profileRouteOf(route, tow, vehicleProfile,
         vehicle:getX(), vehicle:getY(), true, Drive.headingOf(vehicle), nil, nil, nil)
     local profile = Drive.beginAt(profileRoute, maxSpeed, api.navApiVersion, vehicleProfile,
-        MDADFollower.STYLES[Drive.getStyle(playerNum)], tow or summon, vehicle:getX(), vehicle:getY())
+        MDADFollower.STYLES[Drive.getStyle(playerNum)], tow, summon, vehicle:getX(), vehicle:getY())
     if not profile then return KEY_ROUTE end
     local runtimeMass = vehicleProfile.mass
     if type(runtimeMass) ~= "number" or runtimeMass * 0 ~= 0
@@ -5059,9 +5059,10 @@ function Drive.windowAt(route, x, y)
 end
 
 -- 起步與 cutover 建剖面：照車位開圓角窗（Drive.windowAt）；拖車改寫線不開窗（MDADTrailer.shape 自己排圓弧，同 Drive.filletSlide），
--- 開窗建不出來（非 adaptive 剖面不收 window 等）退回整條建（同 1108g 前）。拖車不套特長車急折（longTurnR，begin 後、建表前清）。
-function Drive.beginAt(route, maxSpeed, navVersion, vp, style, tow, x, y)
-    local win = not tow and Drive.windowAt(route, x, y) or nil
+-- 開窗建不出來（非 adaptive 剖面不收 window 等）退回整條建（同 1108g 前）。召喚也不開窗；拖車另外不套特長車急折（longTurnR，
+-- begin 後、建表前清），召喚的車沒有掛車、照套。
+function Drive.beginAt(route, maxSpeed, navVersion, vp, style, tow, summon, x, y)
+    local win = not (tow or summon) and Drive.windowAt(route, x, y) or nil
     local profile = win and MDADFollower.begin(route, maxSpeed, navVersion, vp, style, win) or nil
     profile = profile or MDADFollower.begin(route, maxSpeed, navVersion, vp, style)
     if tow and profile then profile.longTurnR = nil end
@@ -22406,7 +22407,7 @@ local function onPlayerUpdate(player, viaTick)
             s.reapproach = nil
             local profile = pre or Drive.beginAt(profileRoute, s.driveway and math.min(12, s.maxSpeed) or s.maxSpeed,
                 api.navApiVersion, s.vehicleProfile,
-                MDADFollower.STYLES[Drive.getStyle(playerNum)], s.tow or s.rehitch and s.rehitch.tow or s.summon,
+                MDADFollower.STYLES[Drive.getStyle(playerNum)], s.tow or s.rehitch and s.rehitch.tow, s.summon,
                 vehicle:getX(), vehicle:getY())
             if not profile then
                 if exitRoute then diagEvent(s, playerNum, "cut", { phase = "drop", kind = s.towExitGuard and "tow-exit" or "tow-bend", why = "profile" }) end
@@ -22717,7 +22718,7 @@ local function onPlayerUpdate(player, viaTick)
                 filletBandValid = s.profile.filletBandValid,
                 filletReason = s.profile.filletReason,
                 oversize = s.profile.oversize, -- 1209d：超寬車，fallback 頂點壓到最低速（MDADFollower.OVERSIZE_W_M）
-                longTurnR = s.profile.longTurnR, -- 1226g：特長車，急折提早起彎、一路打滿（同檔 longTurnR 註解）
+                longTurnR = s.profile.longTurnR, -- 1226g：特長車，直角彎提早起彎、一路打滿（MDADFollower 的 longTurnR 註解）
                 approach = s.approachM > 0 and s.approachM or nil, -- 越野接線長（Drive.approachRoute）
                 -- 1013a：沒接越野接線的原因碼／車頭與最近段夾角 rad／車到最近點 m（Drive.approachRoute 註解）
                 apw = s.approachWhy, aph = s.approachHd, apd = s.approachD,
