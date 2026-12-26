@@ -269,9 +269,9 @@ function MDADSensor.playerNow(mo)
     if isClient() and mo:isRemote() then
         local inf = getPlayerInfo(mo)
         -- 表裡是 Java Float 物件，不是 Lua 數字：直接算會丟錯
-        local rx = tonumber(tostring(inf.RealX))
-        if rx ~= 0 then
-            return tonumber(tostring(inf.TargetX)), tonumber(tostring(inf.TargetY)), rx, tonumber(tostring(inf.RealY)), true
+        local rx, ry = tonumber(tostring(inf.RealX)), tonumber(tostring(inf.RealY))
+        if rx ~= 0 or ry ~= 0 then
+            return tonumber(tostring(inf.TargetX)), tonumber(tostring(inf.TargetY)), rx, ry, true
         end
     end
     local x, y = mo:getX(), mo:getY()

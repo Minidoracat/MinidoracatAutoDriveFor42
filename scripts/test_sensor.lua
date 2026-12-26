@@ -1236,6 +1236,9 @@ local function scenarioPlayerWalk()
     getPlayerInfo = function() return { X = float(0), Y = float(0), RealX = float(0), RealY = float(0), TargetX = float(0), TargetY = float(0) } end
     x, y = MDADSensor.playerNow(ped(30, -4.5))
     checkTrue(x == X0 + 30 and y == Y0 - 4.5, "(npc) 從沒收過封包：用畫面上的位置")
+    getPlayerInfo = function() return { X = float(0), Y = float(7), RealX = float(0), RealY = float(7), TargetX = float(0), TargetY = float(9) } end
+    x, y = MDADSensor.playerNow(ped(30, -4.5))
+    checkTrue(x == 0 and y == 9, "(npc) 站在世界座標 X＝0 的人照樣讀封包")
     getPlayerInfo = info
 
     -- 整輪掃描：車道偏右 1.1 公尺，左側路肩的人離路線 5.2 公尺

@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1226zb"
+Drive.REV = "1226zc"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -7479,6 +7479,12 @@ function Drive.atHood(v, vp, x, y)
     return along > 0 and along < vp.halfL + TUNE.SOFT_STOP_GAP_M and off > -R and off < R
 end
 
+-- 停在弧長 zs 的目標前 SOFT_STOP_GAP_M，現在最多能開多快；低於 MIN_EXEC_KMH＝該停住等。
+function Drive.softApproachKmh(s, zs)
+    local brake = (finite(s.safeBrake) and s.safeBrake > 0) and s.safeBrake * TUNE.APPROACH_BRAKE_FRAC or 0.6
+    return MDADDynamics.approachCapKmh(zs - s.lastSNow - s.vehicleProfile.halfL - TUNE.SOFT_STOP_GAP_M, 0, 0.5, brake)
+end
+
 -- 停在他前面的玩家從掃描消失（車身已到他旁邊、或被車頭蓋住）不等於他走開了：看得到他在線外就照舊放行；看不到就先煞住，最多再等
 -- WALKIN_HOLD_MS；最新封包（原位置或外推位置）說他還在車頭前就一直等（共用停等預算到期照舊交還）。不算行人了（Drive.walkinValid）＝放行。
 -- 每個人各記各的（s.walkinHeld：玩家→最後看到他擋著的時間）：兩個人先後被車頭蓋住，走開一個還要等另一個；前方遠處另有人或動物擋線，
@@ -7487,8 +7493,8 @@ function Drive.walkinHold(s, now, zs, kind)
     s.walkinUnseen = nil
     local held, v, vp = s.walkinHeld, s.vehicle, s.vehicleProfile
     local cur = kind == "player" and s.softStopMo or nil
-    -- 多留 1 公尺：停住時的間距會抖
-    if cur ~= nil then held[cur] = zs - s.lastSNow - vp.halfL < TUNE.SOFT_STOP_GAP_M + 1 and now or nil end
+    -- 近到該停住等他才記（多留 1 公尺：停住時的間距會抖）；遠的人在路上走掉不必煞
+    if cur ~= nil then held[cur] = Drive.softApproachKmh(s, zs - 1) < MDADDynamics.MIN_EXEC_KMH and now or nil end
     for mo, at in pairs(held) do
         if mo ~= cur then
             local wait = false
@@ -7555,8 +7561,7 @@ function Drive.softStopCap(s, now, speedKmh, playerNum, capIn, whyIn)
     if s.softCrawl then
         cap, reason = TUNE.ANIMAL_CRAWL_KMH, "animal-crawl"
     else
-        local brake = (finite(s.safeBrake) and s.safeBrake > 0) and s.safeBrake * TUNE.APPROACH_BRAKE_FRAC or 0.6
-        cap = MDADDynamics.approachCapKmh(zs - s.lastSNow - s.vehicleProfile.halfL - TUNE.SOFT_STOP_GAP_M, 0, 0.5, brake)
+        cap = Drive.softApproachKmh(s, zs)
         if cap < MDADDynamics.MIN_EXEC_KMH then cap, hold = 0, true end
     end
     if hold then

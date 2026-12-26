@@ -9852,10 +9852,10 @@ function drive.scenarioWalkin()
     MDADSensor.step = step
 
     -- 停在人前面，然後人從掃描消失
-    local function parked()
+    local function parked(more)
         s = arm(22.5, 0.1)
         drive.putSolid(22, 3, "soft_wall_r"); drive.putSolid(22, -4, "soft_wall_l")
-        dveh._x, dveh._speed = 22.5 - s.vehicleProfile.halfL - T.SOFT_STOP_GAP_M + 0.2, 0
+        dveh._x, dveh._speed = 22.5 - s.vehicleProfile.halfL - T.SOFT_STOP_GAP_M + 0.2 - (more or 0), 0
         drive.scanRound(true)
         tick()
         assert(s.softHoldKind == "player" and s.softHoldStarted and s.followHold, "停等前置")
@@ -9874,6 +9874,10 @@ function drive.scenarioWalkin()
     rounds(1500)
     checkTrue(s.softHoldKind == nil and not s.followHold and s.walkinUnseen == nil and MDAD.Drive.isActive(0),
         "(walkin-gone) 最多再等 2 秒就走（kind " .. tostring(s.softHoldKind) .. "）")
+    parked(1.25)
+    W.x, W.l = 22.5, 7.5
+    rounds(300)
+    checkTrue(s.softHoldKind == "player" and s.followHold, "(walkin-gone) 停在 4.05 公尺外（車速帽已是 0）也先別走")
     for name, key in pairs({ ["上車"] = "veh", ["離線"] = "off", ["死亡"] = "dead" }) do
         parked()
         W[key] = true
