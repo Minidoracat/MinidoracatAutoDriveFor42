@@ -1687,8 +1687,9 @@ do
     checkTrue(F.longKink(pU, F.newState(), 1, math.pi / 2 + 4e-16, 8) and eU > 85,
         string.format("(10) 斜向的直角（atan2 相減多一個末位）照樣套（%.1f°）", eU))
     checkFalse(F.longKink(pU, F.newState(), 1, math.rad(91), 8), "(10) 真的超過 90° 不套")
-    local e0 = path({ 0, 0, 60, 0, 60, 60 }, { 8, 5 }, false, 52, 0, 0, 0)
+    local e0, _, s0 = path({ 0, 0, 60, 0, 60, 60 }, { 8, 5 }, false, 52, 0, 0, 0)
     checkTrue(math.abs(e0) < 30, string.format("(11) 起步先原地轉的階段不瞄出彎方向（%.1f°，初版 90° 會原地調頭）", e0))
+    checkTrue(s0.kinkExitS == nil and s0.kinkTurnR == nil, "(11) 也不提早放行：只提早轉、不打滿就是實機 0/5 到站的那種半套")
     checkTrue(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 75 }, 1, math.pi / 2, 8), "(12) 側移還沒開始的承諾線：照套")
     checkFalse(F.longKink(p, { idx = 1, ovN = 5, offL = 2, offA = 50 }, 1, math.pi / 2, 8), "(12) 折點在側移裡：照承諾線、不套")
     -- 第二輪審查（gpt-6.3-astra、gemini-4-neon）的反例，1226h 都錯：
@@ -1702,6 +1703,10 @@ do
     local steer, _, _, _, e2 = F.control(pS, s2, 57.68, 2.365, math.rad(40), 11, DT)
     checkTrue(e1 > 49 and math.deg(e2) < -39 and s2.dFilt == 0 and math.abs(steer) < 3,
         string.format("(14) S 彎交接換瞄下一臂（%.0f°→%.0f°）：清 D，方向盤不暴衝（%.2f，1226h −5）", e1, math.deg(e2), steer))
+    local e3, pD, s3 = path({ 0, 0, 60, 0, 60, 9, 120, 9 }, { 8, 5, 5 }, nil, 56.85, 3.1, 30, 11, math.pi / 2)
+    local _, _, _, _, e4 = F.control(pD, s3, 56.94, 3.15, math.rad(30), 11, DT)
+    checkTrue(e3 > 59 and math.deg(e4) < -29,
+        string.format("(14) 換臂那一幀第二個折點直接跳進 6 m 內，照樣瞄（%.0f°→%.0f°，1226n +6°）", e3, math.deg(e4)))
     -- 停留線：Driver 的 sweepStay 從車位起就換道、setOffset 只要求蓋到 d
     local ox, oy = {}, {}
     local n, s0, okL, s9 = F.buildOffsetLine(p, 52, 60.5, 70.5, 76, 79, -0.5, 0, ox, oy, 0, -0.5, 70.5, nil, 0)
@@ -1748,7 +1753,7 @@ do
     -- 倒車後在折點前 4 m、車頭已轉 48° 起步（9950X3D l1/session-006 12.8 秒的車位；同位置改前 1225q 誤差 −2～−6°）
     local bend = { 57, 71, 51, 59, 51, 37, 14.5, 37 }
     local eR = path(bend, { 8, 8, 8 }, nil, 50.1, 41, -137.8, 1)
-    checkTrue(math.abs(eR) < 15, string.format("(20) 彎口裡才起步：先往前、不打滿（%.1f°，1226m −42° 切到彎內側的路牌 7/7）", eR))
+    checkTrue(math.abs(eR) < 15, string.format("(20) 彎口裡才起步：先往前、不打滿（%.1f°，1226m −42° 切到彎內側的路牌 6/6）", eR))
     local eT2, pR, sR = path(bend, { 8, 8, 8 }, nil, 51, 44.5, -90, 11)
     checkTrue(math.abs(eT2) > 85 and sR.kinkLongPrev ~= nil, "(20) 從 8.6 m 開進來的照樣打滿")
     local _, _, _, _, eC = F.control(pR, sR, 50.1, 41, math.rad(-137.8), 11, DT)

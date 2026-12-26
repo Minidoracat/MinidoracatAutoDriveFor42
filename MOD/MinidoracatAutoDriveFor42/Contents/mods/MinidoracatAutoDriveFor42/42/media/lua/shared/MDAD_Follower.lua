@@ -1748,17 +1748,19 @@ end
 -- 段 j 尾端的折點這一刻套不套特長車急折：longBend 之外還看承諾線。
 -- 繞行側移已開始、折點在承諾線裡時照線走，不套（同 control 反折切線的條件）：只提早起彎、不瞄出彎臂更糟。停留線從車位就開始
 -- 換道（offA 是候選的名義起點，setOffset 的 offStay），一律照線走。
--- gap：放行傳車到折點的沿線距離，交接傳 0；提早壓速傳 nil，下面兩項都不看。
+-- gap：放行傳車到折點的沿線距離，交接傳 0；提早壓速傳 nil，下面三項都不看。
 -- 1 距離不到 6 m（原放行距）才要開始瞄的不套，上一幀已在瞄（kinkLongPrev）才繼續：倒車後常停在折點前 4 m、車頭已轉 48°，
---   這時打滿會切到彎內側的路牌（1226j–m 實機 7/7；照舊規則先往前再轉，改前 4/4 過彎）。
+--   這時打滿會切到彎內側的路牌（1226j–m 實機 6/6；照舊規則先往前再轉，改前 4/4 過彎）。上一幀瞄的是前一個彎也算：
+--   S 彎換臂時，下一個折點會從 12 m 一幀跳到 5.9 m。
 -- 2 車到折點之間還有弧或沒轉完的彎不套，否則前一個彎還沒轉就反打（只隔共線點不算）。入彎臂夠長也擋不住：調頭中放行距
 --   多 1.5 m，kinkArmLen 又是跟末段比、會跨過左右交替的短折。
+-- 3 起步先原地轉的階段（foldTangent=false）不套：車頭沿路、離折點 8 m 起步時，出彎方向的 90° 誤差會被當成要原地調頭。
 function MDADFollower.longKink(profile, state, j, dth, gap)
     if not MDADFollower.longBend(profile, j, dth) or state.offL == nil and (state.ovN or 0) >= 2
             or state.offL ~= nil and (state.offStay or state.offA <= profile.s[j + 1]) then
         return false
     end
-    if gap and gap < HAIRPIN_APEX_MAX and state.kinkLongPrev ~= profile.segH[j + 1] then return false end
+    if gap and (state.foldTangent == false or gap < HAIRPIN_APEX_MAX and state.kinkLongPrev == nil) then return false end
     for k = gap and state.idx or j, j - 1 do
         local t = wrapPi(profile.segH[k + 1] - profile.segH[k])
         if profile.segKind[k] == MDADDynamics.SEG_ARC or t >= MDADDynamics.FILLET_MIN_RAD
@@ -2259,8 +2261,7 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
     -- 鉗回身後頂點，四次調頭＝迴圈防護交還（正式服 1002y 起步片段）。shift＝0 與舊制逐位元相同。
     local laneCornerS, laneExtra = nil, 0
     -- 特長車急折：本幀已放行、還沒交接的那個折點的出彎方向（每幀重算）。它轉完之前不看後面的折點：前視已伸到下一個折點時，
-    -- 後者的鉗制／放行會蓋掉這個彎，連續兩個直角（S 彎）轉到一半就反打。起步先原地轉的階段（foldTangent=false）不套：
-    -- 車頭沿路、離折點 8 m 起步時，出彎方向的 90° 誤差會被當成要原地調頭。
+    -- 後者的鉗制／放行會蓋掉這個彎，連續兩個直角（S 彎）轉到一半就反打。
     state.kinkLongH = nil
     while j < n - 1 and walked < LOOKAHEAD_WALK_MAX do
         local sV = s[j + 1]
@@ -2293,7 +2294,7 @@ function MDADFollower.control(profile, state, x, y, heading, speed, dt)
                         kinkS = cornerS; break
                     end
                     state.kinkExitS, state.kinkFold = sV, false
-                    if long and state.foldTangent ~= false then state.kinkLongH = profile.segH[j + 1] end
+                    if long then state.kinkLongH = profile.segH[j + 1] end
                     -- 放行點＝無側滑點走的圓角切點，半徑（Driver ESC 的 yaw 上限，MDADDynamics.escScale）
                     state.kinkTurnR = long and profile.longTurnR or dth <= HAIRPIN_RAD
                         and (rel + KINK_PIVOT_WB * profile.wheelbase) / tan(dth * 0.5) or nil
