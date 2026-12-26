@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "自动驾驶 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "显示在原版车辆仪表上方。主题与布局更改会立即生效。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat 自动驾驶",
-    "UI_MinidoracatAutoDrive_WhatsNew": "长挂车转弯时，有空间就多往外绕。车子回正后，不再因路旁的斜坡持续减速。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "转角内侧被堵住时，会改走外侧慢慢绕过。零件特别多的车（如 ANCHOR）也装得上 GPS 和自动驾驶了。",
     "UI_MinidoracatAutoDrive_Section": "自动驾驶",
     "UI_MinidoracatAutoDrive_SectionDrive": "自驾：驾驶",
     "UI_MinidoracatAutoDrive_SectionVoice": "自驾：语音与暂停",
