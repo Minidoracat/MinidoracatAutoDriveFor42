@@ -39964,6 +39964,187 @@ function drive.scenarioCornerCut()
 end
 drive.scenarioCornerCut()
 
+-- 轉角改線連斜回原路線一起驗（1227rd，卡 #567 斯皮福堡門北院子；Drive.cutTail、Drive.cutSide）：東行 y=0 到 K=(60,0) 左轉北上，
+--   K 前被擋、y=−6 一排障礙從 只留 x 46–51 一個缺口（出臂往內平移 ≥10 m 的線才過得去）；出臂直線尾端（uB≈20）旁邊再放一塊標誌
+--   （u 24、離那條線 2 m），斜回原路線那段正好壓上去。
+--   (ct-plain)  沒有標誌：直線不拉長、走到併回點才算過完（outU）、速度帽 ≤10。
+--   (ct-extend) 有標誌：同一條線拉長過標誌再斜回，照樣承諾；換上的剖面離標誌 ≥ 車半寬＋物理餘裕。
+--   (ct-all)    拉長也過不了（一整排）＝照舊承諾（不多拒收）、記撞點、不壓偏航重算。
+--   (ct-near)   出臂平移 <10 m 的改線不看斜回段：崗亭擋在後面也選同一條線（1114j 換挑大平移的線實機 1/6 到）。
+--   (ct-hold)   走到底之前偏航重算不換線（只記一筆 cut hold）；換目標、玩家接手、承諾後倒過車、過了併回點，各自照常收新線；
+--               倒過車就回到一般「過完」判定。
+--   違規證明：不拉長、撞到就拒收、近的也驗、hold 不看併回點／倒車／接手、outU 不設，各自紅。
+function drive.scenarioCutTail()
+    scenario("1227rd：轉角改線連斜回原路線一起驗——路邊標誌擋住就拉長再斜回，走完才收偏航重算")
+    local Dr = MDAD.Drive
+    local T = Dr.debugTune()
+    local oldSandbox, oldVeh, oldApi = SandboxVars, dveh, MinidoracatMiniMapAPI
+    installNavApi(4)
+    local oldRoute, oldTx, oldTy, oldState = drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 30, RightLaneBias = 0 })
+    local oldEvent, oldSample, oldShould, events = MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.shouldSample, {}
+    MDADDiagnostics.event = function(_, name, a) events[#events + 1] = { name = name, a = a } end
+    MDADDiagnostics.sample = function() return true end
+    MDADDiagnostics.shouldSample = function() return false end
+    dveh = newVehicle({ battery = newItem("Base.CarBattery", { uses = 0.8 }), scriptName = "Base.CarNormal",
+        engineRunning = true, mass = 1200, speed = 0, maxSpeed = 80, bodyW = 1.62, bodyL = 4.74, wheelZ = 1.33,
+        comX = 0, comZ = 0, profileFull = true, enginePower = 3000, brakingForce = 80, wheelFriction = 1.7, tireFriction = 1.5 })
+    drive.fillWorld(-10, 100, -170, 20)
+    local function route(x0, y0)
+        local pts = { x0 or 0, y0 or 0 }
+        if not x0 then pts[3], pts[4] = 60, 0 end
+        pts[#pts + 1], pts[#pts + 2] = 60, x0 and -90 or -150
+        if x0 then pts[#pts + 1], pts[#pts + 2] = 60, -150 end
+        local r = { pts = pts, segSurface = {}, segWidth = {}, snapDist = x0 and 12.9 or nil }
+        for i = 1, #pts / 2 - 1 do r.segSurface[i], r.segWidth[i] = "paved", 8 end
+        return r
+    end
+    local function cutEv(phase)
+        local out = {}
+        for _, e in ipairs(events) do
+            if e.name == "cut" and e.a and e.a.phase == phase then out[#out + 1] = e.a end
+        end
+        return out
+    end
+    local function arm()
+        Dr.stop(0, nil)
+        drive.nav.route = route()
+        drive.nav.tx, drive.nav.ty, drive.nav.state = 60, -150, "ok"
+        dveh._x, dveh._y, dveh._speed, dveh._steering, dveh._stopped = 34, 0, 0, 0, true
+        dveh._engine, dveh._driver = true, dp
+        dp._vehicle, dp._dead, dp._local = dveh, false, true
+        setHeading(dveh, 0)
+        assert(Dr.start(dp), "cut tail fixture start failed")
+        local st = Dr.debugSession(0)
+        for _ = 1, 20 do
+            if st.profile and st.profile.ready then break end
+            driveTick(dp, dveh)
+        end
+        st.diag = true
+        return st
+    end
+    local GATE = {}
+    for y = -3, 6 do GATE[#GATE + 1] = { 56, y, 0.5 } end
+    local function row(xa, xb) -- 入臂內側 y=−6 一排，只留 xa..xb 一個缺口
+        local out = {}
+        for i = 1, #GATE do out[i] = GATE[i] end
+        for x = 28, 74 do if x <= xa or x >= xb then out[#out + 1] = { x, x <= xa and -3 or -6, 0.5 } end end
+        for y = -8, -4 do out[#out + 1], out[#out + 2] = { xa, y, 0.5 }, { xb, y - 2, 0.5 } end
+        return out
+    end
+    local SIGN = { 51.7, -24, 0.5 }
+    local function plan(list, extra)
+        local st = arm()
+        local sen = st.sensor
+        for _, k in ipairs({ "hardX", "hardY", "hardR", "hardB", "hardS", "hardL", "hardLc", "hardW" }) do sen[k] = sen[k] or {} end
+        local n = 0
+        for _, set in ipairs({ list, extra or {} }) do
+            for _, q in ipairs(set) do
+                n = n + 1
+                sen.hardX[n], sen.hardY[n], sen.hardR[n], sen.hardB[n] = q[1], q[2], q[3], 0
+                sen.hardS[n], sen.hardL[n], sen.hardLc[n], sen.hardW[n] = q[1], q[2], q[2], q[3]
+            end
+        end
+        sen.hardN = n
+        sen.ready, sen.wideDone, sen.wideDoneLevel, sen.hardOverflow = true, true, 1, false
+        sen.corridorHalf, sen.completedBandBias = 14, 0
+        sen.scanS, sen.scanEndS, sen.unloaded = st.lastSNow - 5, st.lastSNow + 100, false
+        st.blocked, st.wideArmed, st.wideArmedS, st.wideArmedX, st.wideArmedY = true, true, st.lastSNow, nil, nil
+        st.blockHitX, st.blockHitY, st.blockS = 56, 0, st.lastSNow + 22
+        st.pendingRouteWhy, st.pendingDetour, st.reapproach = nil, false, nil
+        dveh._speed = 0
+        for i = #events, 1, -1 do events[i] = nil end
+        Dr.cornerCutPlan(st, dveh, 0)
+        return st, st.cornerCut, cutEv("commit")[1], cutEv("none")[1]
+    end
+    local function say(c, n)
+        return c and string.format("lin %.2f lout %.2f uB %.1f uM %.1f outU %s cap %.1f m %.2f hit %s", c.lin, c.lout, c.uB, c.uM,
+            tostring(c.outU), c.cap, c.m, tostring(c.tailHit)) or ("none " .. tostring(n and n.why) .. " " .. tostring(n and n.c1))
+    end
+    local halfL = 2.37
+
+    local _, c0, e0, n0 = plan(row(45.5, 51.5))
+    checkTrue(c0 ~= nil and c0.lout <= -T.CUT_FAR_M and not c0.tailHit and c0.outU ~= nil and c0.outU >= c0.uM + halfL - 0.05
+            and c0.cap <= T.CORNER_CUT_OUT_KMH and e0.detail == "tail" and e0.b == c0.uB,
+        "(ct-plain) 沒有標誌：出臂平移 ≥10 m 的改線走到併回點才算過完、帽 ≤10（" .. say(c0, n0) .. "）")
+    local st, c1, e1, n1 = plan(row(45.5, 51.5), { SIGN })
+    checkTrue(c0 ~= nil and c1 ~= nil and c1.lout == c0.lout and not c1.tailHit and c1.uB >= c0.uB + 4 and c1.outU ~= nil and e1.detail == "tail",
+        "(ct-extend) 標誌擋在斜回段上：同一條線把直線拉長過標誌再斜回（" .. say(c1, n1) .. "）")
+
+    local wall = {}
+    for x = 44, 74 do wall[#wall + 1] = { x, -40, 0.5 } end
+    local _, c2, e2, n2 = plan(row(45.5, 51.5), wall)
+    checkTrue(c0 ~= nil and c2 ~= nil and c2.lout == c0.lout and c2.uB == c0.uB and c2.tailHit == true and c2.outU == nil
+            and e2.detail == "tail-hit" and e2.hitY == -40,
+        "(ct-all) 斜回段整排擋死、拉長也過不了：照舊承諾、記下撞點、過完判定照舊（" .. say(c2, n2) .. "）")
+    local _, a3, _, na3 = plan(row(50.5, 56.5))
+    local _, c3, e3, n3 = plan(row(50.5, 56.5), { { 57, -30, 0.5 }, { 58, -30, 0.5 }, { 59, -30, 0.5 }, { 60, -30, 0.5 } })
+    checkTrue(a3 ~= nil and c3 ~= nil and a3.lout > -T.CUT_FAR_M and c3.lin == a3.lin and c3.lout == a3.lout and c3.uB == a3.uB
+            and c3.outU == nil and e3.detail == nil,
+        "(ct-near) 出臂平移 <10 m：後面擋著崗亭也選同一條線（" .. say(a3, na3) .. " → " .. say(c3, n3) .. "）")
+
+    -- 換上改線、把車擺到出臂直線末端之後（斜回段上），再讓主 MOD 給一條從車位出發、不經過 K 的偏航新線
+    local function onTail(u)
+        local s1, c = plan(row(45.5, 51.5), { SIGN })
+        nowMs = nowMs + 50
+        driveTick(dp, dveh)
+        for _ = 1, 40 do
+            if s1.profile and s1.profile.ready and s1.mode ~= "build" then break end
+            nowMs = nowMs + 50
+            driveTick(dp, dveh)
+        end
+        s1.sensor.hardN, s1.blocked = 0, false
+        local k = u <= c.uB and 1 or u >= c.uM and 0 or 1 - (u - c.uB) / (c.uM - c.uB)
+        dveh._x, dveh._y, dveh._speed, dveh._stopped = 60 + c.lout * k, -u, 0, true
+        setHeading(dveh, -math.pi / 2)
+        nowMs = nowMs + 50
+        driveTick(dp, dveh)
+        for i = #events, 1, -1 do events[i] = nil end
+        return s1, c
+    end
+    local function reroute(s1)
+        local r = route(dveh._x, dveh._y)
+        drive.nav.route = r
+        nowMs = nowMs + 400
+        driveTick(dp, dveh)
+        return s1.route == r
+    end
+    local s4, c4 = onTail(32)
+    local took1, took2 = reroute(s4), reroute(s4)
+    local h = cutEv("hold")
+    checkTrue(not took1 and not took2 and s4.cornerCut == c4 and #h == 1 and h[1].snapDist == 12.9 and #cutEv("drop") == 0,
+        "(ct-hold) 斜回途中偏航重算兩次：都不換線、改線還在、只記一筆 cut hold（換線 " .. tostring(took1) .. "/" .. tostring(took2)
+            .. "、hold " .. #h .. "、drop " .. tostring((cutEv("drop")[1] or {}).why) .. "）")
+    local mode, why = s4.mode, s4.pendingRouteWhy
+    local base = Dr.holdWideReroute(s4, true, true)
+    local tgt, ver = Dr.holdWideReroute(s4, false, true), Dr.holdWideReroute(s4, true, false)
+    s4.mode = "yield"
+    local yld = Dr.holdWideReroute(s4, true, true)
+    s4.mode, s4.pendingRouteWhy = mode, "detour"
+    local det = Dr.holdWideReroute(s4, true, true)
+    s4.pendingRouteWhy = why
+    checkTrue(base and not tgt and not ver and not yld and not det,
+        "(ct-hold) 換目標、主 MOD 版本變、玩家接手、改道請求都照常收新線（" .. table.concat({ tostring(base), tostring(tgt),
+            tostring(ver), tostring(yld), tostring(det) }, "/") .. "）")
+    s4.episodeAttempts = c4.att + 1
+    local rev = Dr.holdWideReroute(s4, true, true) -- 外圈沒有 c.far（下一幀不清 outU），也不再壓
+    nowMs = nowMs + 50
+    driveTick(dp, dveh)
+    local took3 = reroute(s4)
+    checkTrue(not rev and took3 and s4.cornerCut == nil and c4.outU == nil and Dr.cutPassed(c4, dveh._x, dveh._y),
+        "(ct-hold) 承諾後倒過車：偏航新線照收、回到一般「過完」判定（換線 " .. tostring(took3) .. " outU " .. tostring(c4.outU) .. "）")
+    local s5, c5 = onTail(62)
+    local took5 = reroute(s5)
+    checkTrue(c5.outDone == true and took5 and s5.cornerCut == nil,
+        "(ct-hold) 過了併回點：照常收新線、丟改線（outDone " .. tostring(c5.outDone) .. " 換線 " .. tostring(took5) .. "）")
+
+    Dr.stop(0, nil)
+    MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.shouldSample = oldEvent, oldSample, oldShould
+    MinidoracatMiniMapAPI, SandboxVars, dveh = oldApi, oldSandbox, oldVeh
+    drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
+end
+drive.scenarioCutTail()
+
 -- 1225s（卡 #567 斯皮福堡窄檢查哨）：轉完彎擦到護欄倒回來，車頭已朝出彎方向，投影卻還在圓弧上——每退 1 m 橫偏多算將近 1 m，
 --   普通候選全滅。Drive.exitArmTry 換成從車後延長的出彎路段量位置。座標＝實際世界 −(14390,5830)：東向出臂 y≈0、轉角
 --   K=(4.93,0)、五道護欄 x 10–26、直縫 y −1..1；護欄與圍籬取自 46 輪實機的點雲；停點、車頭、車身尺寸取自那幾輪。
