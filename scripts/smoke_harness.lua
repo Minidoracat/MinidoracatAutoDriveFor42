@@ -14846,6 +14846,108 @@ end
 scenarioStayExit()
 end
 
+-- (stay-stop) 1227rc（卡 #567 SmallCar 過窄檢查哨）：停留線對 stayNextB 煞停的停點落在保持段終點 c 之前——停點不准再往前、
+--       放行要過 c，兩邊互等到 15 秒交還（實機 7 輪停在 c 前 0.07–0.21 m）。這片幾何自然落在 c 前 0.05 m。契約：停在停點就交出
+--       舊線，之後兩條路都要走得下去：①下一群有縫＝同一輪承諾新線、進入段不早於 c；②沒縫＝維持零帽、進判堵階梯，不從
+--       stay-hold 拿到正帽往前爬。還在動、車道還沒寫入、拖車、附近有會動的車＝照舊不交接。
+--   違規證明：nextStopHandoff 對停留一律要過 c＝①②紅；呼叫端不設 stayHoldEndS＝①「不早於 c」紅；stay-hold 不看
+--   dodgeHandoffHold＝②紅；拿掉 stayLanePending／tow／movingVeh 各自的條件＝反例紅。
+function drive.scenarioStayStop()
+    scenario("停留線的停點落在保持段終點前：停穩就換下一段，不互等到交還")
+    local events, realEvent, oldFrame = {}, MDADDiagnostics.event, drive.frameMs(8)
+    local realSample, realShould = MDADDiagnostics.sample, MDADDiagnostics.shouldSample
+    MDADDiagnostics.event = function(_, name, a) events[#events + 1] = { name = name, a = a } end
+    MDADDiagnostics.sample = function() return true end -- 回 false＝紀錄關閉、事件不發
+    MDADDiagnostics.shouldSample = function() return true end
+    -- 回 session（已停在停點，舊線還在）。wall＝前面是一道牆（沒縫）；否則是一台車，左邊差一點就過得去
+    local function arrive(wall)
+        drive.fillWorld(-10, 120, -8, 8)
+        checkTrue(armDrive(0), "(stay-stop) 啟動")
+        local _, cB = drive.putVehicleGeom(wall and 20.75 or 20.6, 1.6, 0, 1.8, 4.4, true)
+        local cN = nil
+        if wall then
+            for y = -8, 1 do drive.putSolid(30, y, "harness_staystop_" .. y) end
+        else
+            _, cN = drive.putVehicleGeom(32.2, 0.35, 0, 1.8, 4.4, true)
+        end
+        driveReset(dveh)
+        drive.scanRound()
+        local st = MDAD.Drive.debugSession(0)
+        local fs = st.fstate
+        if not wall then st.stayNextB = fs.offC + st.bodyReach - 0.05 end -- 承諾當時判塞不進；到了跟前塞得進
+        local stop = (st.stayNextB or 0) - st.bodyReach
+        checkTrue(st.dodgeStay and st.laneChained and stop < fs.offC and stop > fs.offC - 0.3,
+            "(stay-stop) 前置：停留承諾、停點在 c 前（停點 " .. tostring(stop) .. "、c " .. tostring(fs.offC) .. "）")
+        for _, x in ipairs({ 6, 12, fs.offB + 0.5, 22 }) do
+            dveh._x, dveh._y = x, fs.offL * math.min(1, x / fs.offB)
+            driveReset(dveh)
+            driveTick(dp, dveh)
+        end
+        dveh._x, dveh._y, dveh._speed = stop, fs.offL, 0
+        driveReset(dveh)
+        driveTick(dp, dveh)
+        checkTrue(st.dodging and st.dodgeStay and st.stayLanePending == nil and st.dodgeNextDist < 0.01,
+            "(stay-stop) 前置：停在停點、舊線還沒放（離停點 " .. tostring(st.dodgeNextDist) .. "）")
+        st.diag = true
+        for k = #events, 1, -1 do events[k] = nil end
+        return st, fs.offC, cB, cN
+    end
+    local function released()
+        for _, e in ipairs(events) do
+            if e.name == "dodge" and e.a.phase == "release" then return e.a.why end
+        end
+        return nil
+    end
+    local Dr = MDAD.Drive
+    -- 反例與正例：同一個停住的狀態
+    local st, c, cB = arrive(true)
+    checkTrue(Dr.nextStopHandoff(st, 0), "(stay-stop) 停穩在 c 前的停點：交接")
+    checkFalse(Dr.nextStopHandoff(st, 2.7), "(stay-stop) 還在往前：不交接")
+    st.stayLanePending = st.fstate.offL
+    checkFalse(Dr.nextStopHandoff(st, 0), "(stay-stop) 停留 lane 還沒寫入：照舊要過 c")
+    st.stayLanePending, st.tow = nil, {}
+    checkFalse(Dr.nextStopHandoff(st, 0), "(stay-stop) 拖車：照舊要過 c")
+    st.tow, st.sensor.movingVeh = nil, true
+    checkFalse(Dr.nextStopHandoff(st, 0), "(stay-stop) 附近有會動的車：照舊要過 c")
+    st.sensor.movingVeh = false
+    -- 車速表被交通錐歸零、實際還在滑：等真的停下
+    local realVel = dveh.getLinearVelocity
+    dveh.getLinearVelocity = function(self, out) return out:set(self._fwdX * 2.7 / 3.6, 0, self._fwdY * 2.7 / 3.6) end
+    drive.scanRound(true)
+    dveh.getLinearVelocity = realVel
+    checkTrue(released() == nil and st.dodging, "(stay-stop) 車速表 0、實際 2.7 km/h：不交接（實得 " .. tostring(released()) .. "）")
+    -- ② 沒有縫：零帽、不往前爬、進判堵
+    local maxCmd, stayHold = 0, false
+    for _ = 1, 4 do
+        drive.scanRound(true)
+        maxCmd = math.max(maxCmd, st.cmdV or 0)
+        stayHold = stayHold or st.planMode == "stay-hold"
+        if st.mode ~= "follow" then break end
+    end
+    checkEq(released(), "next-stop-hold", "(stay-stop) 沒縫：舊線交出（實得 " .. tostring(released()) .. "）")
+    checkTrue(maxCmd == 0 and not stayHold, "(stay-stop) 沒縫：維持零帽、不走 stay-hold（cmdV " .. tostring(maxCmd) .. "）")
+    checkTrue(st.blocked == true or st.mode ~= "follow", "(stay-stop) 沒縫：進判堵階梯，不再乾等（plan "
+        .. tostring(st.planMode) .. "、mode " .. tostring(st.mode) .. "）")
+    drive.clearVehicleGeom(cB)
+    for y = -8, 1 do drive.clearCell(30, y) end
+    -- ① 有縫：同一輪換上新線
+    local cN
+    st, c, cB, cN = arrive(false)
+    drive.scanRound(true)
+    local fs = st.fstate
+    checkTrue(released() == "next-stop-hold" and st.dodging and not st.dodgeHandoffHold and (fs.offL or 0) < -1.6,
+        "(stay-stop) 有縫：交出舊線、同一輪承諾下一段（offL " .. tostring(fs.offL) .. "、plan " .. tostring(st.planMode) .. "）")
+    checkTrue(fs.offA ~= nil and fs.offA >= c - 1e-6 and st.stayHoldEndS == c,
+        "(stay-stop) 新線進入段不早於 c（a " .. tostring(fs.offA) .. "、地板 " .. tostring(st.stayHoldEndS) .. "、c " .. tostring(c) .. "）")
+    drive.clearVehicleGeom(cB)
+    drive.clearVehicleGeom(cN)
+    MDAD.Drive.stop(0, nil)
+    MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.shouldSample = realEvent, realSample, realShould
+    drive.frameMs(oldFrame)
+    drive.fillWorld(-2, 70, -7, 7)
+end
+drive.scenarioStayStop()
+
 -- (c9L) 停留 lane 前瞻（2026-09-04 st176,185「為什麼沒有提前預估」：A 北側 −3.25 停留、B 縫在
 --       +1.75、A 尾到 B 頭 6m 塞不進 5m 側移的 10m 跑道 → 每輪 steep → blocked → 倒車 → 斜切撞 B）：
 --       圍籬把路收成 ±4.3；常駐偏置 +2；A 貼北緣（只能從南側 ≤ +1.0 過，普通停留選最靠近 +2 的
@@ -22399,7 +22501,7 @@ function drive.scenarioReviewBoundaries()
     -- (next-deadlock) 下一群的滑行停點是圓盤距離，斜前方物件會把車停在 c+bodyReach 之前（0929k E2E Oshkosh C 段：
     -- 停在門檻前 0.13m，12 秒後受困交還）。進入段已走完且已開到停點就交接；停點還沒到／還在進入段照舊停等。
     -- 1005：原本要車頭過 c，改成過 b（E2E m1004g dixie9050w：出口被截到 1.41m、下一台貼在線尾後，停點在 c 前 1.5m，
-    -- 車永遠到不了 c、停等 15 秒交還）。停留照舊要過 c（stayLanePending 過 b 才寫 laneBias）。
+    -- 車永遠到不了 c、停等 15 秒交還）。停留在車道寫入（laneChained、過 b）之前照舊要過 c；寫入之後見 (stay-stop)。
     -- 違規證明：門檻改回 offC＝「保持段內」紅；改成不看 offB＝「進入段」紅；拿掉停留例外＝「停留」紅。
     do
         local fs, keepS = st.fstate, st.lastSNow
@@ -22414,7 +22516,7 @@ function drive.scenarioReviewBoundaries()
         checkTrue(fs.offB < fs.offC - 1.5 and MDAD.Drive.nextStopHandoff(st, 0),
             "(next-deadlock) 保持段內（過 b、未到 c）就停在下一群停點：交接，不停等到受困交還")
         st.dodgeStay = true
-        checkFalse(MDAD.Drive.nextStopHandoff(st, 0), "(next-deadlock) 停留承諾照舊要過 c 才交接")
+        checkFalse(MDAD.Drive.nextStopHandoff(st, 0), "(next-deadlock) 停留車道還沒寫入：照舊要過 c 才交接")
         st.dodgeStay = false
         st.lastSNow = fs.offB - 0.5
         checkFalse(MDAD.Drive.nextStopHandoff(st, 0), "(next-deadlock) 還在進入段：不交接")

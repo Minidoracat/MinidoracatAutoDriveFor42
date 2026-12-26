@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1227rb"
+Drive.REV = "1227rc"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -14171,11 +14171,16 @@ end
 -- 過 b 而非過 c（E2E m1004g dixie9050w：出口被截到 1.41m、下一台貼在 d 後，停點落在 c 前 1.5m＝車永遠到不了 c，
 -- 停等 15 秒交還）：交接後同一輪重規劃從車實際橫向把舊群尾＋下一台當一群（原地承諾），規劃不出就照判堵階梯；
 -- 交接 hold 維持零帽到新線採納，不會從偏移位置切回常駐線（K5）。
+-- 停留承諾（1227rc，卡 #567 SmallCar 過窄檢查哨）：對 stayNextB 煞停的停點可能落在 c 前（實機 7 輪停在 c 前 0.07–0.21 m），
+-- 停點不准再往前、放行又要過 c，兩邊互等到 15 秒交還。停留 lane 已寫進 laneBias（過 b、stayLanePending 清掉）就同樣過 b 交接，
+-- 呼叫端把進入段地板設在 c（同提早釋放），新線不會從舊群旁邊切出去。拖車、附近有會動的車、感知溢出照舊要過 c。
 function Drive.nextStopHandoff(s, speedKmh)
     local fs = s.fstate
+    local pastC = s.dodgeStay and (finite(s.stayLanePending) or not s.laneChained or s.tow
+        or s.sensor.movingVeh or s.sensor.hardOverflow ~= false)
     if not finite(fs.offB) or not finite(fs.offC) or not finite(fs.offD) then return false end
     local past = s.lastSNow >= fs.offC + s.bodyReach
-        or (s.lastSNow >= (s.dodgeStay and fs.offC or fs.offB) -- 停留照舊過 c（stayLanePending 過 b 才寫 laneBias）
+        or (s.lastSNow >= (pastC and fs.offC or fs.offB)
             and finite(s.dodgeNextDist) and s.dodgeNextDist <= TUNE.NEXT_HANDOFF_M)
     if not past or not finite(s.dodgeNextCap) or s.dodgeNextCap < 0
             or s.dodgeNextCap >= MDADDynamics.MIN_EXEC_KMH
@@ -17645,10 +17650,11 @@ local function replan(s, vehicle, playerNum)
             end
         end
         -- 保留其他承諾型態既有的停穩交接退路（條件見 Drive.nextStopHandoff）。
-        if not exitReady and Drive.nextStopHandoff(s, vehicle:getCurrentSpeedKmHour()) then
+        if not exitReady and Drive.nextStopHandoff(s, s.zeroKmh or vehicle:getCurrentSpeedKmHour()) then
             -- 車身可能還在舊群旁：交接後跨輪維持停止（dodgeHandoffHold），直到新線採納或真正淨空，
             -- 不讓 RETURN／pure pursuit 在沒有新線時從偏移位置切回常駐線。
             exitReady, handoff = true, true
+            if s.dodgeStay and s.lastSNow < fs.offC then s.stayHoldEndS = fs.offC end -- 新線的進入段不早於停留段終點
             pcall(Drive.releaseNext, s) -- 1017 遙測 nxB／nxC
             diagEvent(s, playerNum, "dodge", { phase = "release",
                 why = s.lastSNow < fs.offC and "next-stop-hold" or "next-stop",
@@ -17658,7 +17664,7 @@ local function replan(s, vehicle, playerNum)
         -- 停留承諾沒有回線段：保持段走完（>=c）就釋放，下一輪從停留 lane 規劃下一台（停留 lane 由 stepFollow 過 b 時寫）
         local stayDone = s.dodgeStay and type(fs.offC) == "number" and s.lastSNow >= fs.offC
         -- 提早釋放（理由見 TUNE.STAY_SETTLED_M）
-        if s.dodgeStay and not stayDone and type(fs.offB) == "number"
+        if s.dodgeStay and not stayDone and not handoff and type(fs.offB) == "number"
                 and s.lastSNow >= fs.offB + 1 and finite(s.lastLatDev)
                 and (s.lastLatDev < 0 and -s.lastLatDev or s.lastLatDev) <= TUNE.STAY_SETTLED_M then
             local lane = laneBiasOf(s)
@@ -18743,7 +18749,8 @@ local function replan(s, vehicle, playerNum)
     -- 只在「全滅的群起點在 c 之後」才 stay-hold（2026-09-04 st174,068：群就在車前 rs≈a，
     -- 煞停 envelope 算成 0 → 車停在 c 前 26 秒、不 blocked 不倒車，直到手動停）；群已在
     -- c 之前＝停留 lane 本身被擋，走一般 blocked 流程（停等／倒車）。
-    if s.laneChained and finite(s.stayHoldEndS) and s.lastSNow < s.stayHoldEndS
+    -- 停穩交接中（dodgeHandoffHold，1227rc）不走這裡：車已停在下一群的停點，再給正的帽＝沒有線可走還往前爬。
+    if s.laneChained and finite(s.stayHoldEndS) and s.lastSNow < s.stayHoldEndS and not s.dodgeHandoffHold
             and finite(a) and a > s.stayHoldEndS then
         s.planSig = -1
         s.planMode = "stay-hold"
