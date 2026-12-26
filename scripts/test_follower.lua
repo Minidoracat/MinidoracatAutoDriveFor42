@@ -1596,6 +1596,53 @@ do
     checkTrue(tFar > 20, string.format("超寬車再往前 10 m 照常收油、不提早爬（%.1f km/h）", tFar))
 end
 
+scenario("1226g：特長車（90° 要的起彎距離超過 6 m）急折先慢下來、提早起彎、一路打滿；其他車與其他折角照舊")
+do
+    -- issue #16：ANCHOR 10×3 m（軸距 7.55、rMin 8.61）8 m 路轉進 5 m 路，9950X3D 改前每趟撞彎外側。(4) 的車位取自
+    -- 只做「慢＋提早起彎」那版的遙測（t1/session-001，撞前 1.0 秒），當時誤差只有 26°、方向盤鬆回去。
+    -- 違規證明：不壓速＝(2) 紅；放行距照舊夾 6 m＝(3) 紅；拿掉打滿＝(4) 紅；門檻改成一律套用＝(5) 紅；拿掉折角上下限＝(6)(7) 紅。
+    local function build(wb, dx, dy, w)
+        local route = { pts = { 0, 0, 60, 0, 60 + dx, dy }, segSurface = { "paved", "paved" }, segWidth = { w or 8, 5 } }
+        local p = F.begin(route, 70, 4, { valid = true, geometryValid = true, halfW = 1.5, halfL = 5, rMin = wb * 1.1401626,
+            wheelbase = wb, delta0Safe = 0.72, deltaVSafe = 0.152, maxSpeed = 70 })
+        while not F.stepBuild(p, 4096) do end
+        p.lookScale = 1.5 -- ANCHOR 實車值（VehicleProfile）
+        local v = 99
+        for i = 1, p.n - 1 do v = math.min(v, p.curveV[i]) end
+        return p, v * KMH
+    end
+    local function at(p, x, y, deg, kmh)
+        local st = F.newState()
+        F.setRuntimeLimits(st, 3, 6, 9, 3)
+        local _, tgt, _, _, err = F.control(p, st, x, y, math.rad(deg), kmh, DT)
+        return tgt, math.deg(err), st
+    end
+    local p, v = build(7.55, 0, 60)
+    checkEq(p.filletFallbackN, 1, "ANCHOR 8→5 m 路 90°：fallback 頂點")
+    checkTrue(p.oversize == nil, "3 m 寬不是超寬車，走的是特長車那條")
+    checkNear(p.longTurnR, 7.8875, 1e-9, "(1) ESC 的轉彎半徑＝6 m＋支點")
+    checkNear(v, 12, 1e-9, "(2) 頂點 12 km/h")
+    checkNear((at(p, 60 - p.rMin - 2, 0, 0, 25)), 12, 1e-6, "(2) 放行點前 2 m 就到 12 km/h")
+    local _, before = at(p, 60 - p.rMin - 0.2, 0, 0, 12)
+    local _, after = at(p, 60 - p.rMin + 0.2, 0, 0, 12)
+    checkTrue(math.abs(before) < 1 and after > 85, string.format("(3) 離折點 8.6 m 起彎（前 %.1f°、後 %.1f°）", before, after))
+    local _, mid, st = at(p, 55.7, 2.5, 18, 11)
+    checkTrue(math.abs(mid - 72) < 1 and st.kinkTurnR == p.longTurnR,
+        string.format("(4) 轉到一半仍瞄出彎方向、方向盤打滿（誤差 %.1f°）", mid))
+    local q, vq = build(6.7, 0, 60)
+    local _, eq = at(q, 60 - 6.2, 0, 0, 12)
+    checkTrue(q.longTurnR == nil and vq > 25 and math.abs(eq) < 1,
+        string.format("(5) 軸距 6.7 m（要 5.96 m）照舊：%.1f km/h、離折點 6.2 m 還沒起彎（%.1f°）", vq, eq))
+    -- 5→5 m 路：圓角塞不進去才是 fallback 折點；照舊規則 50° 離折點 2.1 m 才起彎
+    local soft, vs = build(7.55, 60 * math.cos(math.rad(50)), 60 * math.sin(math.rad(50)), 5)
+    local _, es = at(soft, 60 - 3, 0, 0, 12)
+    checkTrue(soft.filletFallbackN == 1 and vs > 25 and math.abs(es) < 1,
+        string.format("(6) 50° 折點照舊：%.1f km/h、離折點 3 m 還沒起彎（%.1f°）", vs, es))
+    local hair = build(7.55, 60 * math.cos(math.rad(100)), 60 * math.sin(math.rad(100)))
+    local _, eh = at(hair, 60 - 7, 0, 0, 12)
+    checkTrue(math.abs(eh) < 1, string.format("(7) 100° 照舊夾 6 m：離折點 7 m 還沒起彎（%.1f°）", eh))
+end
+
 scenario("adaptive v4 fillet is C1/band-safe with aligned metadata and explicit fallback")
 do
     local vp = {

@@ -95,6 +95,7 @@ local EK = {
     -- route cutover：原始路線快照 src／srcW／srcS（離線重跑 fillet／band 用）。
     "filletN", "filletFallbackN", "filletBandValid", "filletReason",
     "oversize", -- route ready（1209d）：車寬 > MDADFollower.OVERSIZE_W_M，fallback 頂點壓到最低速
+    "longTurnR", -- route ready（1226g）：特長車（ANCHOR）急折提早起彎、一路打滿時的 ESC 轉彎半徑 m；其他車省略
     "src", "srcW", "srcS", "approach",
     -- route slide（1108c 長路線圓角滑動窗，Drive.filletSlide）：新窗起點的 route source 索引、新窗尾弧長、剖面索引平移量
     "fitFrom", "fitEnd", "shift",

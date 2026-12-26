@@ -46164,6 +46164,27 @@ function drive.scenarioSwingHairpinSlip()
 end
 drive.scenarioSwingHairpinSlip()
 
+-- 特長車急折（1226g，issue #16）不套拖車：提早起彎會讓掛車更切內。Drive.beginAt 在建表前清掉 longTurnR，頂點速度與放行距才會照舊。
+-- 違規證明（鏡像）：拿掉 beginAt 那行＝(lt-tow) 紅。幾何行為在 test_follower「1226g」。
+function drive.scenarioLongTurnTow()
+    scenario("特長車急折：單獨開才提早起彎，拖車照舊")
+    local route = { pts = { 0, 0, 60, 0, 60, 60 }, segSurface = { "paved", "paved" }, segWidth = { 8, 5 }, len = 120 }
+    local vp = { valid = true, geometryValid = true, halfW = 1.5, halfL = 5, rMin = 8.61, wheelbase = 7.55, delta0Safe = 0.72,
+        deltaVSafe = 0.152, maxSpeed = 70 }
+    local function low(tow)
+        local p = MDAD.Drive.beginAt(route, 70, 14, vp, nil, tow, 0, 0)
+        while not MDADFollower.stepBuild(p, 4096) do end
+        local v = 99
+        for i = 1, p.n - 1 do v = math.min(v, p.curveV[i] * 3.6) end
+        return v, p.longTurnR
+    end
+    local v0, r0 = low(false)
+    checkTrue(r0 ~= nil and math.abs(v0 - 12) < 1e-6, string.format("(lt-solo) 單獨開：頂點 %.1f km/h", v0))
+    local v1, r1 = low(true)
+    checkTrue(r1 == nil and v1 > 25, string.format("(lt-tow) 拖車：頂點照舊 %.1f km/h", v1))
+end
+drive.scenarioLongTurnTow()
+
 -- =====================================================================
 -- 總結
 
