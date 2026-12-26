@@ -39823,7 +39823,10 @@ drive.scenarioCornerCut()
 --   (ea-again)   換過之後再倒 4 m：量位置仍在直線上（橫偏不變）、不再換第二次。
 --   (ea-once)    同一個轉角同一次嘗試只換一次；下一次嘗試才再試。
 --   (ea-not)     沒倒過車、拖車、車在動、承諾中、車頭還差 30°、離太遠、還在直路、髮夾、入臂上車頭沒轉：都不換。
---   違規證明：拿掉 cornerCutPlan 的呼叫、episodeAttempts 門檻、拖車閘、車頭門檻、延長量、額度歸零，各自紅。
+--   (ea-owner)   1227ra：先前繞行留下的停留鏈、已讓位的 RETURN 不擋換線（1226z 從遠處開來 16/19 次被 laneChained 擋掉）；真的有主人
+--                （回線中、繞行中、交接停住）照舊作廢，交接停住時連排都不排；拖車出彎照舊看停留鏈。
+--   違規證明：拿掉 cornerCutPlan 的呼叫、episodeAttempts 門檻、拖車閘、車頭門檻、延長量、額度歸零，各自紅；takeTowExit 對 exit-arm 照舊
+--   看 laneChained／returnActive＝(ea-owner) 紅，拿掉 profileOwner 或 dodgeHandoffHold＝(ea-owner) 紅，拖車也放行＝(ea-owner) 紅。
 function drive.scenarioExitArm()
     scenario("倒車後重新量位置：車頭已朝出彎方向，改照出彎路段量橫偏，窄門找得到縫")
     local Dr = MDAD.Drive
@@ -39990,6 +39993,42 @@ function drive.scenarioExitArm()
     driveTick(dp, dveh)
     checkTrue(yes and cutEv("apply", "exit-arm") ~= nil and cutEv("drop") == nil and s1.route == drive.nav.route,
         "(ea-swap) 同一條線換新 table：不作廢")
+    -- (ea-owner) 排好到換線之間的主人條件
+    for _, k in ipairs({ "laneChained", "returnHold", "returnCrawlExact" }) do
+        yes, s1 = ask(CAR, 4.8, -1.2, 6, 1, nil, function(q)
+            if k == "laneChained" then
+                q.laneChained, q.stayHoldEndS = true, q.lastSNow + 9
+                MDADFollower.setLaneBias(q.fstate, 1.75)
+            else
+                q.returnActive, q.returnEndS, q[k] = true, q.lastSNow + 10, true
+            end
+        end)
+        driveTick(dp, dveh)
+        checkTrue(yes and cutEv("apply", "exit-arm") ~= nil and cutEv("drop") == nil,
+            "(ea-owner) " .. k .. "：不擋，下一幀換線（drop " .. tostring((cutEv("drop") or {}).why) .. "）")
+        checkTrue(not s1.laneChained and s1.stayHoldEndS == nil and not s1.returnActive and s1.fstate.laneBias ~= 1.75,
+            "(ea-owner) " .. k .. "：舊剖面的停留鏈、停留地板、回線都沒帶進新剖面")
+        checkTrue(not s1.sensor.ready and s1.cmdV == 0, "(ea-owner) " .. k .. "：新剖面第一張快照完成前不起步")
+    end
+    checkTrue(rounds(6, found(s1)), "(ea-owner) 換完照樣找得到縫（plan=" .. tostring(s1.planMode) .. "）")
+    for _, k in ipairs({ "return", "dodge", "handoff" }) do
+        yes, s1 = ask(CAR, 4.8, -1.2, 6, 1)
+        if k == "return" then
+            s1.returnActive, s1.returnHold, s1.returnCrawlExact, s1.returnEndS = true, false, false, s1.lastSNow + 10
+        elseif k == "dodge" then s1.dodging = true else s1.dodgeHandoffHold = true end
+        local got = Dr.takeTowExit(s1, 0, s1.route, false, false)
+        local d = cutEv("drop", "exit-arm")
+        checkTrue(yes and got == nil and d and d.why == "owner" and s1.pendingRouteWhy == nil,
+            "(ea-owner) 排好之後才有主人（" .. k .. "）：作廢、不吃掉它")
+    end
+    yes, s1 = ask(CAR, 4.8, -1.2, 6, 1, nil, function(q) q.dodgeHandoffHold, q.recoverWhy = true, "blocked-retry" end)
+    checkTrue(not yes and s1.exitArmTried == nil and s1.recoverWhy == "blocked-retry",
+        "(ea-owner) 交接停住中：不排、不花這次嘗試、不作廢倒車")
+    _, s1 = ask(CAR, 4.8, -1.2, 6, 1)
+    s1.towExit = { shaped = s1.profileRoute, route = s1.route, tow = s1.tow, nx = 0, ny = 0 }
+    s1.pendingRouteWhy, s1.laneChained = "cut", true
+    checkTrue(Dr.takeTowExit(s1, 0, s1.route, false, false) == nil and (cutEv("drop", "tow-exit") or {}).why == "owner",
+        "(ea-owner) 拖車出彎：停留鏈照舊擋")
     -- (ea-target) 換目標：試過的轉角不算
     yes, s1 = ask(CAR, 4.8, -1.2, 6, 1)
     driveTick(dp, dveh)

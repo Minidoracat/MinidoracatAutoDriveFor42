@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1226z"
+Drive.REV = "1227ra"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -17109,12 +17109,15 @@ function Drive.takeTowExit(s, playerNum, route, targetChanged, versionChanged)
     local exit = s.towExit
     if not exit then return nil end
     s.towExit = nil
+    -- exit-arm 的主人條件跟排定時同一套（Drive.cutFreeWhy＋交接停止鎖）：先前繞行留下的停留鏈（laneChained）、已經讓位的 RETURN
+    -- 不擋——換剖面本來就會把它們清掉。1226z 前照拖車那套多擋一次：從遠處開來 19 次排定有 16 次下一幀就被丟（卡 #567）
     -- 比 s.route 不比 exit.route：主 MOD 對同一條線換一個新 table 時，呼叫端已把 s.route 換過去，幾何沒變
     local why = targetChanged and "target" or versionChanged and "version" or route ~= s.route and "route"
         or s.rehitch and "rehitch" or s.tow ~= exit.tow and "tow" or s.driveway and "driveway"
         or (s.pendingRouteWhy ~= "cut" or s.pendingDetour or s.detourWait or s.reapproach) and "pending"
         or (s.mode == "unstick" or s.mode == "settle") and "recover"
-        or (s.returnActive or s.laneChained or s.dodgeHandoffHold or profileOwner(s) ~= "free") and "owner"
+        or (s.dodgeHandoffHold or profileOwner(s) ~= "free"
+            or exit.kind ~= "exit-arm" and (s.returnActive or s.laneChained)) and "owner"
         or MDAD.sandbox("ObstaclePolicy", POLICY_DODGE) ~= POLICY_DODGE and "policy" or nil
     if why then
         if s.pendingRouteWhy == "cut" and not s.cornerCut then s.pendingRouteWhy = nil end
@@ -17312,7 +17315,7 @@ end
 -- （下一次再判堵照原本的階梯倒車、改道、交還）。回 true＝已排好，下一幀換線（takeTowExit 再驗一次）。
 function Drive.exitArmTry(s, vehicle, playerNum)
     local vx, vy, att = vehicle:getX(), vehicle:getY(), s.episodeAttempts
-    if att < 1 or s.cornerCut or Drive.cutStopWhy(s, vehicle, vx, vy) then return false end
+    if att < 1 or s.cornerCut or s.dodgeHandoffHold or Drive.cutStopWhy(s, vehicle, vx, vy) then return false end
     local shaped, why, kx, ky, u, l, ae = Drive.exitArmRoute(s, vx, vy, Drive.headingOf(vehicle))
     if not kx then return false end
     local tr = s.exitArmTried
@@ -22687,7 +22690,7 @@ local function onPlayerUpdate(player, viaTick)
                 MDADFollower.resetState(s.fstate)
             end
             s.roadBias = 0
-            s.laneChained, s.chainKeptLogged = false, nil
+            s.laneChained, s.chainKeptLogged, s.stayHoldEndS = false, nil, nil -- 停留地板是舊剖面的弧長
             s.trafficLane, s.trafficPlan = nil, nil -- 換弧長座標系：錯車側移從新路線常駐線重來
             s.trfLeadGap, s.trfOnGap, s.trfOnWant, s.trfOnYield = nil, nil, nil, false
             if s.trfSideId then Drive.endLeadSide(s, now, "cutover") end
