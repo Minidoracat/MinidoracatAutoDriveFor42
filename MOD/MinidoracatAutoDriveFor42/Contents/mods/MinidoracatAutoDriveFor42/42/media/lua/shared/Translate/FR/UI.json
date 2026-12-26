@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD de conduite auto",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Affiché au-dessus du tableau de bord d'origine du véhicule. Les changements de thème et de disposition s'appliquent immédiatement.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Virage bloqué à l'intérieur ? Il passe lentement par l'extérieur. GPS et pilote se montent aussi sur les gros véhicules comme l'ANCHOR.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Virage serré ? Il s'arrête et cherche plus large.",
     "UI_MinidoracatAutoDrive_Section": "Conduite auto",
     "UI_MinidoracatAutoDrive_SectionDrive": "Conduite auto : conduite",
     "UI_MinidoracatAutoDrive_SectionVoice": "Conduite auto : voix et pauses",

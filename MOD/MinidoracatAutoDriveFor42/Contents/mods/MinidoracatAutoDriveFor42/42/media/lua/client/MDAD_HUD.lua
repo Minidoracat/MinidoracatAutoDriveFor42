@@ -438,7 +438,7 @@ do
             and ui.CAPABILITIES and ui.CAPABILITIES.whatsNew and ui.WhatsNew then
         ui.WhatsNew.register({
             modId = "MinidoracatAutoDriveFor42",
-            since = "0.44.2",
+            since = "0.44.4",
             name = "UI_MinidoracatAutoDrive_Options",
             text = "UI_MinidoracatAutoDrive_WhatsNew",
         })

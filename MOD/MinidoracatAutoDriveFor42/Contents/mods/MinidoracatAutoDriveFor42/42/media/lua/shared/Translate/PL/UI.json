@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD autopilota",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Wyświetlany nad oryginalną deską rozdzielczą pojazdu. Zmiany motywu i układu działają od razu.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Gdy zakręt jest zablokowany od środka, powoli objeżdża go od zewnątrz. GPS i autopilot pasują też do aut takich jak ANCHOR.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Ciasna luka na zakręcie? Najpierw staje i szuka szerszej drogi.",
     "UI_MinidoracatAutoDrive_Section": "Autopilot",
     "UI_MinidoracatAutoDrive_SectionDrive": "Autopilot: jazda",
     "UI_MinidoracatAutoDrive_SectionVoice": "Autopilot: głos i pauzy",
