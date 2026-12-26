@@ -29252,6 +29252,8 @@ function drive.scenarioCornerDetour()
             "(ca-old) 上次是從直走改成轉彎：不折回直走的堵點（why=" .. tostring(e.why) .. "）")
     end
 
+    checkTrue(not Dr.sameRoad(road(-10, 0, 0, 0, 0, 120, 120, 0, 180, 180), road(-60, 0, 120, 0, 0, 120, 180, 180), -10, 0),
+        "(ca-old) 經過同樣的路口、順序不同＝不是同一條路，那圈照帶")
     checkTrue(not Dr.sameRoad(road(-10, 0, 0, 0, 0, 10, -40, 10, -40, 90, 0, 90, 0, 100), road(-60, 0, 0, 0, 0, 100), -10, 0),
         "(ca-old) 過彎後繞一個街廓再接回來＝有幫上忙，那圈照帶")
 

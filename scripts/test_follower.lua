@@ -1765,16 +1765,17 @@ do
     _, _, _, _, eC = F.control(pR, sR, 50.1, 41, math.rad(-137.8), 1, DT)
     checkTrue(math.abs(math.deg(eC)) < 15, string.format("(20) 倒車重設後重新判斷（%.1f°）", math.deg(eC)))
     -- 第六輪審查（gpt-6.3-astra）的反例：還差 5.8 m、索引留著 1，交接不能當成已在 3 m 內而跳過第一個彎
-    -- 第二組＝折點前還有一段轉 5° 的 3 m 短樁：要沿線量（5.91 m），只看短樁的方向會量成 6.10 m、照樣跳過
+    -- 後兩組＝折點前還有 3 m 短樁（轉 5°；或共線、車已退到短樁後面而索引還在短樁上）
     for _, c in ipairs({
-        { pts = { 0, 0, 60, 0, 60, 9, 0, 9 }, w = { 8, 5, 5 }, x = 54.25, y = 2 },
-        { pts = { 0, 0, 57, 5, 60, 5, 60, 14, 0, 14 }, w = { 8, 8, 5, 5 }, x = 53.9, y = 7 },
+        { pts = { 0, 0, 60, 0, 60, 9, 0, 9 }, w = { 8, 5, 5 }, x = 54.25, y = 2, h = 75, i = 1 },
+        { pts = { 0, 0, 57, 5, 60, 5, 60, 14, 0, 14 }, w = { 8, 8, 5, 5 }, x = 53.9, y = 7, h = 75, i = 1 },
+        { pts = { 0, 0, 57, 0, 60, 0, 60, 9, 0, 9 }, w = { 8, 8, 5, 5 }, x = 54.25, y = 2, h = 95, i = 2 },
     }) do
         local _, pU = path(c.pts, c.w, true, 20, 0, 0, 11)
-        local sU = { idx = 1 }
+        local sU = { idx = c.i }
         F.setRuntimeLimits(sU, 3, 6, 9, 3)
-        local _, _, _, _, eU = F.control(pU, sU, c.x, c.y, math.rad(75), 1, DT)
-        checkTrue(sU.idx == 1 and eU < 0, string.format("(20) 迴轉的第一個彎還沒過就起步：不先瞄第二個彎（%.0f°，1226q +105°）", math.deg(eU)))
+        local _, _, _, _, eU = F.control(pU, sU, c.x, c.y, math.rad(c.h), 1, DT)
+        checkTrue(sU.idx <= c.i and eU < 0, string.format("(20) 迴轉的第一個彎還沒過就起步：不先瞄第二個彎（%.0f°，1226q +105°）", math.deg(eU)))
     end
 end
 

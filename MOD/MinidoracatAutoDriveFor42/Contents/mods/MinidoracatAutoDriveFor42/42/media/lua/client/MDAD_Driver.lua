@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1226s"
+Drive.REV = "1226v"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -3842,7 +3842,7 @@ function Drive.cornerExit(s, route, alt, fx, fy)
     return (ux * alt.ex + uy * alt.ey > c or ux * alt.bx + uy * alt.by < -c or ux * fx + uy * fy < -c) and "corner-exit" or nil
 end
 
--- 收下的改道其實還是原來那條路（兩條線在車前的轉折點都落在對方線上）？堵點在路口外側時，主 MOD 繞開那圈後給的常是同一個彎；圈卻蓋住
+-- 收下的改道其實還是原來那條路（原路線在車前的轉折點都在新線上，新線每段的中點都在原路線上）？堵點在路口外側時，主 MOD 繞開那圈後給的常是同一個彎；圈卻蓋住
 -- 直走穿過路口的路。車再卡在這個彎時，第二問帶著它就只剩不經過路口的線＝corner-miss 交還（9950X3D 1226n–p 三次都是這樣）。
 -- 所以第二問不帶這種圈（s.avoidSameX＝它的圓心 x，換圈自動失效），收下後也不進歷史；真的改走別條路的圈照帶。
 function Drive.sameRoad(route, old, x, y)
@@ -3852,7 +3852,7 @@ function Drive.sameRoad(route, old, x, y)
         if Drive.routeDist(route, q[i], q[i + 1]) > TUNE.DETOUR_END_M then return false end
     end
     for i = 1, #p - 3, 2 do
-        if Drive.routeDist(old, p[i], p[i + 1]) > TUNE.DETOUR_END_M then return false end
+        if Drive.routeDist(old, (p[i] + p[i + 2]) / 2, (p[i + 1] + p[i + 3]) / 2) > TUNE.DETOUR_END_M then return false end
     end
     return true
 end
