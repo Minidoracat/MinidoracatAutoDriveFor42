@@ -1877,7 +1877,8 @@ do
     instanceof = function(o, cls) return cls == "IsoZombie" and o._kind == "zombie" end
     local probes = {}
     MDADSensor = {
-        softKindOf = function(mo) return mo._kind end,
+        -- issue #14：帶自己這台車，車廂裡走動的隊友才不會被記成撞擊時貼車的人
+        softKindOf = function(mo, veh) return veh == own and mo._kind or nil end,
         hardSpriteNear = function(state, cell, wx, wy, z, r)
             probes[#probes + 1] = { wx = wx, wy = wy, r = r, state = state }
             return "fencing_01_37", "thin", 0.4249

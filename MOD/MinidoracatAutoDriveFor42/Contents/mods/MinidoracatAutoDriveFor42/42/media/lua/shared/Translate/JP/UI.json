@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "オートドライブ HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "標準の車両ダッシュボード上部に表示します。テーマとレイアウトの変更はすぐに反映されます。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat オートドライブ",
-    "UI_MinidoracatAutoDrive_WhatsNew": "長いトレーラーは余裕があれば大回りします。直進に戻ると道脇の坂による減速が解除されます。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "曲がり角の内側が塞がれていると、外側をゆっくり回ります。部品の多い車（ANCHORなど）にもGPSと自動運転を付けられます。",
     "UI_MinidoracatAutoDrive_Section": "オートドライブ",
     "UI_MinidoracatAutoDrive_SectionDrive": "オートドライブ：運転",
     "UI_MinidoracatAutoDrive_SectionVoice": "オートドライブ：音声と一時停止",

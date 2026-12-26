@@ -5975,6 +5975,85 @@ do
     MDAD.Drive.stop(0, nil)
 end
 
+-- 1225r（卡 #567 斯皮福堡窄檢查哨）：單人壓到交通錐，引擎每幀把車速表設成 0、車照常往前。改前側推照 0 縮成零、
+-- cross-track 的 3 km/h 門檻也擋掉，窄門裡歪了修不回來。改後兩處都認實際前進速度；真的停著、正在後退、讀不到線速度＝照舊。
+--   違規證明：applyGovernedSteer 照傳車速表＝(zero-steer) 紅；cross-track 門檻不認 zeroKmh＝(zero-lat) 紅；門檻沿用 3＝
+--   (zero-lat) 紅；zeroedKmh 不分前後＝(zero-back) 紅。
+function drive.scenarioZeroedSpeedo()
+    scenario("單人壓到交通錐：車速表歸零、車還在動時照樣修正方向與橫偏")
+    -- 回 本幀側推大小, session。speed＝車速表；fwdKmh＝實際前進速度（nil＝讀取失敗）；off＝橫偏 m
+    local function frame(heading, off, speed, fwdKmh)
+        MDAD.Drive.stop(0, nil)
+        dveh._x, dveh._y, dveh._speed = 20, off, 5
+        setHeading(dveh, heading)
+        drive.nav.route = newRoute(40, 0, 0, 4, 0)
+        if not checkTrue(MDAD.Drive.start(dp), "啟動") then return 0, {} end
+        for _ = 1, 2 do driveTick(dp, dveh) end
+        local s = MDAD.Drive.debugSession(0)
+        local realVel = dveh.getLinearVelocity
+        dveh._speed = speed
+        dveh.getLinearVelocity = function(self, out)
+            if fwdKmh == nil then error("velocity-read-fail") end
+            return out:set(self._fwdX * fwdKmh / 3.6, 0, self._fwdY * fwdKmh / 3.6)
+        end
+        nowMs = nowMs + 16
+        driveReset(dveh)
+        driveTick(dp, dveh)
+        dveh.getLinearVelocity = realVel
+        return dveh._imp.total > 0 and impulseMag(dveh) or 0, s
+    end
+    local full = frame(0.52, 0, 2, 2)
+    local cone, s = frame(0.52, 0, 0, 2)
+    checkTrue(full > 0, "(zero-steer) 對照：車速表 2、實際 2 km/h 有側推")
+    checkNear(cone, full, full * 0.01, "(zero-steer) 車速表 0、實際 2 km/h：側推同車速表正常時（"
+        .. tostring(cone) .. " / " .. tostring(full) .. "）")
+    checkNear(s.zeroKmh, 2, 1e-9, "(zero-steer) 記下改用的實際速度（telemetry zkm）")
+    local still = frame(0.52, 0, 0, 0)
+    checkEq(still, 0, "(zero-still) 真的停著：不橫推")
+    local slow, sSlow = frame(0.52, 0, 0, 0.9)
+    checkEq(slow, 0, "(zero-still) 只動 0.9 km/h（低於門檻 1）：照舊不推")
+    checkEq(sSlow.zeroKmh, nil, "(zero-still) 沒到門檻不記 zkm")
+    checkEq((frame(0.52, 0, 0, -2)), 0, "(zero-back) 車速表 0、其實在後退：不推")
+    checkEq((frame(0.52, 0, 0, nil)), 0, "(zero-fail) 讀不到線速度：照車速表，不推、不中斷")
+    checkTrue(MDAD.Drive.isActive(0), "(zero-fail) 仍在自駕")
+    -- 橫偏：車頭對正、只差橫向 0.6 m；修橫偏那段跑過才會留下 prevCrossLat
+    local _, sL = frame(0, 0.6, 0, 2)
+    checkTrue(sL.prevCrossLat ~= nil, "(zero-lat) 車速表 0、實際 2 km/h：橫向修正有跑")
+    local _, sOff = frame(0, 0.6, 0, 0)
+    checkEq(sOff.prevCrossLat, nil, "(zero-lat) 真的停著：橫向修正不跑")
+    local _, sTwo = frame(0, 0.6, 2, 2)
+    checkEq(sTwo.prevCrossLat, nil, "(zero-lat) 車速表正常讀 2 km/h（起步）：照舊 3 km/h 才修橫偏")
+    -- 真的套進轉向、而且往路線那邊推：和拿掉修正的那一幀比
+    local realXt, got = MDAD.Drive.crossTrackCorrection, nil
+    MDAD.Drive.crossTrackCorrection = function(a, b, speedKmh, d) got = speedKmh; return realXt(a, b, speedKmh, d) end
+    local function applied(off) local _, q = frame(0, off, 0, 2); return q.towSt end
+    local right, left = applied(0.6), applied(-0.6)
+    checkNear(got, 2, 1e-9, "(zero-lat) 橫向修正的增益也用實際速度")
+    MDAD.Drive.crossTrackCorrection = function() return 0 end
+    local right0, left0 = applied(0.6), applied(-0.6)
+    MDAD.Drive.crossTrackCorrection = realXt
+    checkTrue(right < right0 and left > left0, "(zero-lat) 橫向修正往路線那邊推（右偏 " .. tostring(right0) .. "→" .. tostring(right)
+        .. "、左偏 " .. tostring(left0) .. "→" .. tostring(left) .. "）")
+    -- 下一幀沒有施轉向（倒車後停穩）：遙測不留上一幀的值
+    local oldSample, oldShould, phys = MDADDiagnostics.sample, MDADDiagnostics.shouldSample, nil
+    local _, sR = frame(0.52, 0, 0, 2)
+    checkNear(sR.zeroKmh, 2, 1e-9, "(zero-tele) 前置：上一幀有值")
+    MDADDiagnostics.shouldSample = function() return true end
+    MDADDiagnostics.sample = function(...)
+        for i = 1, select("#", ...) do
+            local a = select(i, ...)
+            if type(a) == "table" and a.dodgeEntryPassed ~= nil then phys = a end
+        end
+        return true
+    end
+    sR.diag, sR.mode, sR.settleUntil = true, "settle", nowMs + 5000
+    driveTick(dp, dveh)
+    MDADDiagnostics.sample, MDADDiagnostics.shouldSample = oldSample, oldShould
+    checkTrue(phys ~= nil and phys.zeroKmh == nil, "(zero-tele) 停穩中的樣本不帶上一幀的 zkm")
+    MDAD.Drive.stop(0, nil)
+end
+drive.scenarioZeroedSpeedo()
+
 -- =====================================================================
 -- 情境二十一：玩家讓位與恢復
 -- =====================================================================
@@ -12114,6 +12193,28 @@ function drive.scenarioFsdPassive()
             and w.vStill[3] == false and near(w.vHL[1], 2.3),
         "(fsd-passive-veh) 車輛近→遠、排除自己／拖車／後方、停著看車速（" .. tostring(w.vN) .. "）")
     checkEq(w.vStill[2], false, "(fsd-passive-remote) 車速讀 0 但線速度 8 m/s（42.22 遠端沒駕駛的行進車）：不算停著")
+    -- (fsd-passive-cabin) issue #14：隊友在自己這台 ANCHOR 車廂裡走，不畫成路上的行人；車外的人照畫。違規證明：不傳車＝紅
+    local function person(x, y)
+        return mo(x, y, 0, { _class = "IsoPlayer", isDead = function() return false end, getVehicle = function() return nil end })
+    end
+    local mate, stranger = person(102, 100), person(104, 102)
+    AnchorRuntime = { active = function(p) return p == mate and ego or nil end }
+    ego.getWorldPos = function(_, lx, _, lz, o) return o:set(100 + lz, 100 - lx, 0) end
+    ego.getId, mate.getOnlineID = function() return 7 end, function() return 3 end
+    local savedClient, savedOnline = clientFlag, drive.online
+    clientFlag, drive.online, Anchor = true, { mate, stranger }, { MOD_ID = "KK HeavyIndustryMobileBase", session = "S" }
+    local savedGameTime, serverMs = GameTime, 100000
+    GameTime = { getServerTimeMills = function() return serverMs end }
+    for i = 1, 3 do -- 名單要連續收滿 1.5 秒才採信
+        MDADSensor.onServerCommand(Anchor.MOD_ID, "snapshot", { session = "S", sync = i, riders = { { player = 3, vehicle = 7 } } })
+        serverMs = serverMs + 1000
+    end
+    for t = 2000, 4000, 100 do MDADOverlay.scanPassive(0, ego, t) end
+    _, _, _, _, w = MDADOverlay.trail(0)
+    local people, px = 0, nil
+    for i = 1, w.zN do if w.zK[i] == "player" then people, px = people + 1, w.zX[i] end end
+    checkTrue(people == 1 and near(px, 104), "(fsd-passive-cabin) 只畫車外那個人（" .. people .. " 人、x " .. tostring(px) .. "）")
+    clientFlag, drive.online, AnchorRuntime, Anchor, GameTime = savedClient, savedOnline, nil, nil, savedGameTime
     broken = true
     MDADOverlay.scanPassive(0, ego, 5000)
     _, _, _, _, w = MDADOverlay.trail(0)
@@ -39712,6 +39813,252 @@ function drive.scenarioCornerCut()
 end
 drive.scenarioCornerCut()
 
+-- 1225s（卡 #567 斯皮福堡窄檢查哨）：轉完彎擦到護欄倒回來，車頭已朝出彎方向，投影卻還在圓弧上——每退 1 m 橫偏多算將近 1 m，
+--   普通候選全滅。Drive.exitArmTry 換成從車後延長的出彎路段量位置。座標＝實際世界 −(14390,5830)：東向出臂 y≈0、轉角
+--   K=(4.93,0)、五道護欄 x 10–26、直縫 y −1..1；護欄與圍籬取自 46 輪實機的點雲；停點、車頭、車身尺寸取自那幾輪。
+--   (ea-commit)  CarNormal a-north1 第 1 次倒車後 (4.8,−1.2,6°)：普通候選判堵 → cut commit kind=exit-arm → 下一幀換線，橫偏＝離出彎路
+--                中線的實際距離、找得到縫；倒車額度與停等累積都沒歸零，同一輪要求的倒車作廢。
+--   (ea-need)    同一個停點拿掉這一步：照舊判堵（證明是這一步解的，不是夾具本來就過得去）。
+--   (ea-small)   SmallCar a-nsmall1 第 2 次倒車後 (1.9,0.7,0°)。
+--   (ea-again)   換過之後再倒 4 m：量位置仍在直線上（橫偏不變）、不再換第二次。
+--   (ea-once)    同一個轉角同一次嘗試只換一次；下一次嘗試才再試。
+--   (ea-not)     沒倒過車、拖車、車在動、承諾中、車頭還差 30°、離太遠、還在直路、髮夾、入臂上車頭沒轉：都不換。
+--   違規證明：拿掉 cornerCutPlan 的呼叫、episodeAttempts 門檻、拖車閘、車頭門檻、延長量、額度歸零，各自紅。
+function drive.scenarioExitArm()
+    scenario("倒車後重新量位置：車頭已朝出彎方向，改照出彎路段量橫偏，窄門找得到縫")
+    local Dr = MDAD.Drive
+    local oldSandbox, oldVeh, oldApi = SandboxVars, dveh, MinidoracatMiniMapAPI
+    installNavApi(4)
+    local oldRoute, oldTx, oldTy, oldState = drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 120, RightLaneBias = 0 })
+    local oldEvent, oldSample, events = MDADDiagnostics.event, MDADDiagnostics.sample, {}
+    MDADDiagnostics.event = function(_, name, a) events[#events + 1] = { name = name, a = a } end
+    MDADDiagnostics.sample = function() return true end
+    local function cutEv(phase, kind)
+        for _, e in ipairs(events) do
+            if e.name == "cut" and e.a.phase == phase and (kind == nil or e.a.kind == kind) then return e.a end
+        end
+        return nil
+    end
+    local function world()
+        drive.fillWorld(-30, 60, -60, 25)
+        drive.putRoad(2, 7, -60, 2)
+        drive.putRoad(2, 60, -3, 2)
+        for _, x in ipairs({ 10, 18, 26 }) do for y = 1, 2 do drive.putSolid(x, y, "ea_barrier") end end
+        for _, x in ipairs({ 14, 22 }) do for y = -3, -2 do drive.putSolid(x, y, "ea_barrier") end end
+        for x = 10, 26, 2 do for _, y in ipairs({ -4, 3 }) do drive.putSolid(x, y, "ea_rail") end end
+        for _, y in ipairs({ -10, -9, -7, -5, 5, 7, 9, 10, 12, 13, 14 }) do drive.putSolid(10, y, "ea_fence") end
+    end
+    local function route(pts)
+        local r = { pts = pts, segSurface = {}, segWidth = {} }
+        for i = 1, #pts / 2 - 1 do r.segSurface[i], r.segWidth[i] = "unknown", 5 end
+        return r
+    end
+    local function gate() return route({ 4.8, -180, 4.83, -130, 4.93, 0, 94.98, 0.28, 110, 0.33 }) end
+    local CAR = { "Base.CarNormal", 1.62, 4.74, 1.33 }
+    local SMALL = { "Base.SmallCar", 1.38, 3.36, 0.95 }
+    -- 從入臂出發（起步接線不介入），再把車擺到停點 (x,y)、車頭 deg（PZ 角度，0＝東、90＝南），已倒過 att 次車
+    local function arm(car, x, y, deg, att, r)
+        Dr.stop(0, nil)
+        dveh = newVehicle({ battery = newItem("Base.CarBattery", { uses = 0.8 }), scriptName = car[1],
+            engineRunning = true, mass = 1200, speed = 0, maxSpeed = 80, bodyW = car[2], bodyL = car[3], wheelZ = car[4],
+            comX = 0, comZ = 0, profileFull = true, enginePower = 3000, brakingForce = 80,
+            wheelFriction = 1.7, tireFriction = 1.5 })
+        dveh._x, dveh._y, dveh._speed, dveh._stopped, dveh._driver = 4.86, -90, 0, true, dp
+        dp._vehicle, dp._dead, dp._local = dveh, false, true
+        setHeading(dveh, math.pi / 2)
+        drive.nav.route = r or gate()
+        local p = drive.nav.route.pts
+        drive.nav.tx, drive.nav.ty, drive.nav.state = p[#p - 1], p[#p], "ok"
+        if not checkTrue(Dr.start(dp), "(ea) 前置：啟動") then error("exit arm fixture start failed") end
+        local st = Dr.debugSession(0)
+        for _ = 1, 20 do
+            if st.profile and st.profile.ready then break end
+            driveTick(dp, dveh)
+        end
+        dveh._x, dveh._y = x, y
+        setHeading(dveh, math.rad(deg))
+        MDADFollower.resetState(st.fstate)
+        for _ = 1, 3 do driveTick(dp, dveh) end
+        st.diag, st.episodeAttempts = true, att
+        for i = #events, 1, -1 do events[i] = nil end
+        return st
+    end
+    -- 掃到 want() 成立（最多 n 輪）
+    local function rounds(n, want)
+        for _ = 1, n do
+            if want() then return true end
+            drive.scanRound(true)
+        end
+        return want()
+    end
+    local function found(st) return function() return st.sensor.ready and not st.blocked and st.dodging == true end end
+
+    world()
+    local wasMs = drive.frameMs(10)
+    -- (ea-commit)
+    local st = arm(CAR, 4.8, -1.2, 6, 1)
+    local lat0 = st.lastLatSigned
+    checkTrue(lat0 > 0.9, "(ea-commit) 前置：車在出彎路中線左邊 1.2 m，照圓弧量卻是右偏（lat " .. tostring(lat0) .. "，實機 1.13）")
+    local ok = rounds(6, function() return cutEv("commit", "exit-arm") ~= nil end)
+    local c = cutEv("commit", "exit-arm")
+    checkTrue(ok, "(ea-commit) 普通候選判堵後換成照出彎路段量（blocked=" .. tostring(st.blocked) .. " why=" .. tostring(st.blockReason) .. "）")
+    if c then
+        checkNear(c.l, -1.2, 0.05, "(ea-commit) 記下離出彎路中線的實際距離（l）")
+        checkNear(c.lat, lat0, 0.05, "(ea-commit) 記下換之前照圓弧量的橫偏（lat " .. tostring(lat0) .. "）")
+        if cutEv("apply", "exit-arm") == nil then driveTick(dp, dveh) end
+        checkTrue(cutEv("apply", "exit-arm") ~= nil and st.pendingRouteWhy == nil, "(ea-commit) 下一幀換線")
+        checkEq(st.towExitGuard, nil, "(ea-commit) 不套拖車出彎的爬行限速")
+        for _ = 1, 6 do driveTick(dp, dveh) end
+        checkNear(st.lastLatSigned, -1.2, 0.05, "(ea-commit) 換線後橫偏＝離出彎路中線的實際距離")
+        checkEq(st.episodeAttempts, 1, "(ea-commit) 倒車次數沒歸零")
+        checkTrue(st.mode ~= "unstick" and st.recoverWhy == nil, "(ea-commit) 同一輪要求的倒車作廢（mode=" .. tostring(st.mode) .. "）")
+        checkTrue(rounds(6, found(st)), "(ea-commit) 照新的量法找得到縫（dodging=" .. tostring(st.dodging) .. " plan="
+            .. tostring(st.planMode) .. " blocked=" .. tostring(st.blocked) .. "）")
+    end
+    -- (ea-need) 同一個停點、同一套世界，只拿掉這一步
+    local realTry = Dr.exitArmTry
+    Dr.exitArmTry = function() return false end
+    st = arm(CAR, 4.8, -1.2, 6, 1)
+    drive.scanRound(true)
+    rounds(5, function() return found(st)() or st.mode == "unstick" end)
+    checkTrue(not found(st)() and (st.mode == "unstick" or st.blocked),
+        "(ea-need) 不換量法：照舊找不到縫、判堵或再倒車（mode=" .. tostring(st.mode) .. " plan=" .. tostring(st.planMode) .. "）")
+    Dr.exitArmTry = realTry
+    -- (ea-small)
+    st = arm(SMALL, 1.9, 0.7, 0, 2)
+    checkTrue(st.lastLatSigned > 4, "(ea-small) 前置：離出彎路中線 0.7 m，照圓弧量是 " .. tostring(st.lastLatSigned) .. "（實機 4.69）")
+    checkTrue(rounds(6, function() return cutEv("commit", "exit-arm") ~= nil end), "(ea-small) 小車第 2 次倒車後也換")
+    checkTrue(rounds(6, found(st)), "(ea-small) 換完找得到縫（dodging=" .. tostring(st.dodging) .. " plan=" .. tostring(st.planMode) .. "）")
+
+    -- 以下直接問 Drive.exitArmTry：停點寬帶判堵的狀態直接擺好（其餘照真的 session）
+    local function ask(car, x, y, deg, att, r, tweak)
+        local s1 = arm(car, x, y, deg, att, r)
+        local sen = s1.sensor
+        sen.ready, sen.wideDone, sen.wideDoneLevel, sen.hardOverflow, sen.hardN = true, true, 1, false, 1
+        s1.blocked, s1.wideArmed, s1.wideArmedS, s1.wideArmedX, s1.wideArmedY = true, true, s1.lastSNow, nil, nil
+        s1.blockHitX, s1.blockHitY = 10.5, 1.5
+        s1.pendingRouteWhy, s1.pendingDetour, s1.reapproach = nil, false, nil
+        if tweak then tweak(s1) end
+        for i = #events, 1, -1 do events[i] = nil end
+        return Dr.exitArmTry(s1, dveh, 0), s1
+    end
+    local function lat() for _ = 1, 6 do driveTick(dp, dveh) end return Dr.debugSession(0).lastLatSigned end
+    -- (ea-again)
+    local yes, s1 = ask(CAR, 4.8, -1.2, 0, 1, nil, function(q) q.waitAccumMs, q.recoverWhy = 3000, "blocked-retry" end)
+    checkTrue(yes and s1.recoverWhy == nil and s1.episodeAttempts == 1 and s1.waitAccumMs == 3000,
+        "(ea-again) 換了：作廢同一輪要求的倒車，倒車次數與停等累積照舊（" .. tostring(s1.waitAccumMs) .. "）")
+    driveTick(dp, dveh)
+    local before = lat()
+    dveh._x = dveh._x - 4
+    s1.episodeAttempts = 2
+    checkNear(lat(), before, 0.05, "(ea-again) 再倒 4 m：橫偏不變（換之前每退 1 m 多算將近 1 m）")
+    checkTrue(s1.lastSNow > 10, "(ea-again) 車後的直線還有得退（s=" .. tostring(s1.lastSNow) .. "）")
+    s1.blocked, s1.wideArmed, s1.wideArmedS, s1.sensor.wideDone, s1.sensor.hardN = true, true, s1.lastSNow, true, 1
+    checkFalse(Dr.exitArmTry(s1, dveh, 0), "(ea-again) 已經照出彎路段在量：不再換")
+    -- (ea-budget) 換完原地不動：兩輪看清楚也不還倒車、停等、改道額度；真的往前開 10 m 才還
+    local function rearmed()
+        for _, e in ipairs(events) do if e.name == "progress" and e.a.phase == "rearmed" then return true end end
+        return false
+    end
+    yes, s1 = ask(SMALL, 1.9, 0.7, 0, 2, nil, function(q)
+        q.episodeActive, q.episodeId, q.episodeSeq, q.episodeRouteGen, q.episodeStartS = true, 1, 1, q.routeGen, q.lastSNow
+        q.episodeHitX, q.episodeHitY, q.detourTried, q.waitAccumMs = 14.5, -1.5, true, 3000
+        q.waitAnchorLat, q.waitAnchorErr = math.abs(q.lastLatSigned), 1
+    end)
+    checkTrue(yes and s1.waitAnchorLat > 4, "(ea-budget) 前置：排好換線，停等錨點的橫偏還是照圓弧量的 " .. tostring(s1.waitAnchorLat))
+    for _ = 1, 4 do driveTick(dp, dveh) end
+    checkNear(s1.waitAnchorLat, math.abs(s1.lastLatSigned), 0.05, "(ea-budget) 停等錨點的橫偏跟著換算（不當成車回正了）")
+    checkTrue(s1.waitAnchorErr < 0.1, "(ea-budget) 停等錨點的偏頭跟著換算（" .. tostring(s1.waitAnchorErr) .. "）")
+    s1.episodeClearRounds = 5
+    for _ = 1, 3 do drive.scanRound(true) end
+    checkTrue(s1.episodeActive and not rearmed() and s1.episodeAttempts >= 2 and s1.detourTried and s1.waitAccumMs >= 3000,
+        "(ea-budget) 離接觸點 12.8 m、原地不動：倒車次數 " .. tostring(s1.episodeAttempts) .. "、停等 "
+        .. tostring(s1.waitAccumMs) .. " ms、改道額度都沒還")
+    yes, s1 = ask(SMALL, 1.9, 0.7, 0, 2, nil, function(q)
+        q.episodeActive, q.episodeId, q.episodeSeq, q.episodeRouteGen, q.episodeStartS = true, 1, 1, q.routeGen, q.lastSNow
+        q.episodeHitX, q.episodeHitY = 14.5, -1.5
+    end)
+    for _ = 1, 4 do driveTick(dp, dveh) end
+    dveh._x, dveh._y = 40, 0.1
+    for _ = 1, 4 do drive.scanRound(true) end
+    checkTrue(yes and rearmed(), "(ea-budget) 往前開過門（38 m）：額度照常還")
+    -- (ea-swap) 主 MOD 對同一條線換一個新 table：照樣換
+    local g1 = gate(); g1.len, g1.cost = 290, 290
+    yes, s1 = ask(CAR, 4.8, -1.2, 6, 1, g1)
+    drive.nav.route = gate(); drive.nav.route.len, drive.nav.route.cost = 290, 290
+    driveTick(dp, dveh)
+    checkTrue(yes and cutEv("apply", "exit-arm") ~= nil and cutEv("drop") == nil and s1.route == drive.nav.route,
+        "(ea-swap) 同一條線換新 table：不作廢")
+    -- (ea-target) 換目標：試過的轉角不算
+    yes, s1 = ask(CAR, 4.8, -1.2, 6, 1)
+    driveTick(dp, dveh)
+    checkTrue(yes and s1.exitArmTried ~= nil, "(ea-target) 前置：記下試過")
+    drive.nav.tx = drive.nav.tx + 1
+    nowMs = nowMs + 300
+    driveTick(dp, dveh)
+    checkEq(s1.exitArmTried, nil, "(ea-target) 換目標：試過的紀錄清掉")
+    -- (ea-once)
+    yes, s1 = ask(CAR, 4.8, -1.2, 6, 1)
+    s1.towExit, s1.pendingRouteWhy = nil, nil
+    checkFalse(Dr.exitArmTry(s1, dveh, 0), "(ea-once) 同一次嘗試不再試")
+    local sk = cutEv("skip", "exit-arm")
+    checkEq(sk and sk.why, "tried", "(ea-once) 記 cut skip kind=exit-arm why=tried")
+    s1.episodeAttempts = 2
+    checkTrue(yes and Dr.exitArmTry(s1, dveh, 0), "(ea-once) 下一次倒車後才再試")
+    -- (ea-thin) 轉角窄線先停下找更寬的（Drive.thinFirst）擋著時也叫判堵，但那條線開得過去：不換量法；放行後真的堵住才換。
+    -- 違規證明：cornerCutPlan 不看 th 就叫 exitArmTry＝紅
+    yes, s1 = ask(CAR, 4.8, -1.2, 6, 1, nil, function(q)
+        q.thinHold = { kx = 4.93, ky = 0, att = 1, x = 8, y = 0, w = 0.2, lvl = 1, stamp = q.sensor.stamp }
+        q.sensor.hardX[1], q.sensor.hardY[1], q.sensor.hardR[1] = 10.5, 1.5, 0.5
+    end)
+    checkTrue(yes, "(ea-thin) 前置：這個停點本來會換量法")
+    s1.towExit, s1.pendingRouteWhy, s1.exitArmTried = nil, nil, nil
+    for i = #events, 1, -1 do events[i] = nil end
+    Dr.cornerCutPlan(s1, dveh, 0)
+    checkTrue(cutEv("commit", "exit-arm") == nil and s1.towExit == nil and s1.exitArmTried == nil,
+        "(ea-thin) 擋著窄線：不換量位置的基準")
+    checkTrue(cutEv("thin") ~= nil or s1.thinHold.done ~= true, "(ea-thin) 窄線照自己的出口結束")
+    s1.thinHold.done, s1.thinHold.retry, s1.cornerCut, s1.pendingRouteWhy = true, false, nil, nil
+    Dr.cornerCutPlan(s1, dveh, 0)
+    checkTrue(cutEv("commit", "exit-arm") ~= nil and s1.towExit ~= nil, "(ea-thin) 放行後真的堵住：照樣換")
+    -- (ea-not)
+    local function no(why, ...)
+        local got, s2 = ask(...)
+        checkFalse(got, "(ea-not) " .. why)
+        checkTrue(s2.towExit == nil and s2.pendingRouteWhy == nil, "(ea-not) " .. why .. "：狀態沒動")
+        return cutEv("skip", "exit-arm")
+    end
+    no("沒倒過車", CAR, 4.8, -1.2, 6, 0)
+    no("拖車", CAR, 4.8, -1.2, 6, 1, nil, function(q) q.tow = {} end)
+    local held = { kx = 4.93, ky = 0, tx = 4.93, ty = 0, ox = 1, oy = 0, uB = 5, uM = 8, passU = 20, cap = 10 }
+    local _, sHeld = ask(CAR, 4.8, -1.2, 6, 1, nil, function(q) q.cornerCut = held end)
+    checkTrue(sHeld.towExit == nil and sHeld.cornerCut == held, "(ea-not) 轉角改線還沒開過：留著改線與它的限速")
+    -- 路線繞一圈回來、離旁邊那條街只有 5 m：車在直路上，不能接到後面那條街（少開 287 m）
+    local loop = route({ 4.8, -180, 4.83, -130, 4.93, 0, 94.98, 0.28, 110, 0.33, 110, 80, 40, 80, 40, 5.5, 90, 18.5 })
+    no("旁邊是路線後段才會到的街", CAR, 40, 0.2, 0, 1, loop)
+    checkEq(select(2, Dr.exitArmRoute(Dr.debugSession(0), 40, 0.2, 0)), "zone", "(ea-not) 後段的轉角不算這裡的轉角")
+    no("繞行承諾中", CAR, 4.8, -1.2, 6, 1, nil, function(q) q.dodging = true end)
+    no("車在動", CAR, 4.8, -1.2, 6, 1, nil, function() dveh._speed = 6 end)
+    sk = no("車頭還差 30°", CAR, 4.8, -1.2, 30, 1)
+    checkEq(sk and sk.why, "heading", "(ea-not) 車頭還差 30°：記 why=heading")
+    sk = no("離出彎路段 8 m", CAR, 1, 8, 0, 1)
+    checkEq(sk and sk.why, "far", "(ea-not) 離太遠：記 why=far")
+    no("還在入彎直路、車頭朝南", CAR, 4.8, -40, 90, 1)
+    no("已經在出彎直路上", CAR, 40, 0.2, 0, 1)
+    no("剛出彎、已經照出彎路段在量", CAR, 13, 0.2, 0, 1)
+    checkEq(select(2, Dr.exitArmRoute(Dr.debugSession(0), 13, 0.2, 0)), "exit", "(ea-not) 剛出彎：回 exit")
+    no("髮夾彎（折角 160°）", CAR, 3, -1, -70, 1, route({ 4.8, -180, 4.8, -130, 4.93, 0, 34, -80, 40, -96 }))
+    checkEq(select(2, Dr.exitArmRoute(Dr.debugSession(0), 3, -1, math.rad(-70))), "zone", "(ea-not) 髮夾不算轉角（交給調頭）")
+    drive.frameMs(wasMs)
+    Dr.stop(0, nil)
+    MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
+    drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
+    SandboxVars, dveh, MinidoracatMiniMapAPI = oldSandbox, oldVeh, oldApi
+    drive.fillWorld(-2, 70, -7, 7)
+end
+drive.scenarioExitArm()
+
 -- 1114c 轉角版 chainAhead（design-raven 第 5 步；obstacles.md〈延後〉cut）：Drive.cutDefer 在承諾前攔「出口落在轉角區、出口後
 --   下一群塞不進、改線格網有解」的候選。L 型路線同 scenarioCornerCut（K=(60,0) 左轉北上、路寬 15／9），點雲用同一組 POSTS（格網有內側解）。
 --   (cd-defer)  車在動：延後 why=cut（dodge defer、cut trap why=defer、停點＝b 前一個判堵停止線）、回 clear、a 不變。
@@ -43427,6 +43774,25 @@ function drive.scenarioSummonDumbWho()
         checkEq(Api.summonState(0) and Api.summonState(0).code, "PLAYER", tag .. "停止碼 PLAYER")
         checkEq(v._imp.total, 0, tag .. "零推力")
     end
+    -- (DW-cabin) issue #14：隊友在這台 ANCHOR 的車廂裡（座標在車身內、車頭帶的同一格）不算前方有人；ANCHOR 還說他在車上、
+    -- 座標已在車廂外（下車訊息未到）照停。夾具車長 4.4，車廂前緣縮到車頭 2.2。違規證明：summonDumbWho 不傳車＝(DW-cabin) 紅
+    local halfL = MDADSensor.CABIN_HALF_L
+    MDADSensor.CABIN_HALF_L = 2.2
+    for _, c in ipairs({ { 2.1, false }, { 2.3, true } }) do
+        local _, v = drive.sumFix({ px = -6, py = 4 })
+        local mate = player()
+        mate.getX, mate.getY = function() return c[1] end, function() return 0.1 end
+        drive.putMoving(2, 0, mate)
+        AnchorRuntime = { active = function() return v end }
+        clientFlag, serverFlag = false, false
+        drive.sumStart({ mode = "dumb", dir = 1 })
+        driveReset(v)
+        drive.sumTick()
+        local state = Api.summonState(0)
+        checkEq(state and state.code == "PLAYER", c[2], "(DW-cabin) 隊友離車心 " .. c[1] .. " m：" .. (c[2] and "停" or "照走"))
+        checkEq(v._imp.total, c[2] and 0 or 1, "(DW-cabin) 推力次數（離車心 " .. c[1] .. " m）")
+    end
+    AnchorRuntime, MDADSensor.CABIN_HALF_L = nil, halfL
 end
 drive.scenarioSummonDumbWho()
 

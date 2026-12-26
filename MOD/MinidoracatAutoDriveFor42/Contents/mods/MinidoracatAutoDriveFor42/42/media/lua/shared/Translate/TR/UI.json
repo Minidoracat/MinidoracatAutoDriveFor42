@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "Otomatik Sürüş HUD'u",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Orijinal araç gösterge panelinin üstünde görünür. Tema ve düzen değişiklikleri hemen uygulanır.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Yer varsa uzun römorklar geniş döner. Araç düzeldiğinde yandaki rampa artık aracı yavaşlatmaz.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Virajın içi kapalıysa dıştan yavaşça dolaşır. GPS ve otopilot artık ANCHOR gibi çok parçalı araçlara da takılır.",
     "UI_MinidoracatAutoDrive_Section": "Otomatik Sürüş",
     "UI_MinidoracatAutoDrive_SectionDrive": "Otomatik Sürüş: Sürüş",
     "UI_MinidoracatAutoDrive_SectionVoice": "Otomatik Sürüş: Ses ve duraklatma",

@@ -1523,6 +1523,7 @@ local function encodePhys(phys)
     -- 0928a：前方區域未載入等待（引擎煞車）／車身 yaw 率與 ESC 收掉比例／起步近物限速與前半車身淨距
     addBool("areaWait", "awt")
     addNum("yawRate", "yr")
+    addNum("zeroKmh", "zkm")       -- 1225r：車速表被引擎歸零（壓到交通錐）、轉向改用的實際前進速度 km/h（平常省略）
     addNum("escScale", "esc")
     addBool("startGuard", "sg")
     addNum("frontClearance", "fcl")
@@ -1695,7 +1696,7 @@ local function nearbyJson(pn, x, y, h, hl, hw)
                     for i = 0, movs:size() - 1 do
                         local mo = movs:get(i)
                         local k = nil
-                        if instanceof(mo, "IsoZombie") then k = "z" elseif soft then k = soft(mo) end
+                        if instanceof(mo, "IsoZombie") then k = "z" elseif soft then k = soft(mo, own) end
                         local dead = false
                         if k == nil and instanceof(mo, "IsoAnimal") and mo:isDead() and mo:getVehicle() == nil then
                             k, dead = "small", true -- 死亡動畫中的動物（nb 用，規劃不收）

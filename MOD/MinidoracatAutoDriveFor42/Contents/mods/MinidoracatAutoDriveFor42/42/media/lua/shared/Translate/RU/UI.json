@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD автопилота",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Отображается над штатной приборной панелью машины. Изменения темы и компоновки применяются сразу.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Если есть место, длинные прицепы поворачивают шире. На прямой пандус сбоку больше не замедляет машину.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Если поворот перекрыт изнутри, медленно объезжает снаружи. GPS и автопилот теперь ставятся и на машины вроде ANCHOR.",
     "UI_MinidoracatAutoDrive_Section": "Автопилот",
     "UI_MinidoracatAutoDrive_SectionDrive": "Автопилот: вождение",
     "UI_MinidoracatAutoDrive_SectionVoice": "Автопилот: голос и паузы",

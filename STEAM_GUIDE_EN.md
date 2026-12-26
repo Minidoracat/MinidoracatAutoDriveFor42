@@ -28,7 +28,8 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3792675881
 [h3]Devices[/h3]
 [list]
 [*] [b]In the vehicle[/b]: the GPS and the Autopilot Module each have a part slot on supported vehicles; install or remove them by right-clicking the vehicle or in Vehicle Mechanics.
-[*] [b]Vehicles without the slots[/b]: those with no battery, no usable installation area or more than 126 parts of their own.
+[*] [b]Vehicles without the slots[/b]: those with no battery, no usable installation area or more than 253 parts of their own.
+[*] [b]Very long vehicles[/b]: for example, the ANCHOR mobile base mod (about 10 m) can be fitted and driven, but it may scrape or get stuck in right-angle turns, so keep an eye on it.
 [*] [b]Removal[/b]: keeps charge and data.
 [*] [b]Handheld GPS[/b]: also works from your inventory with a battery; it drains only its own battery but still adds the GPS fuel cost.
 [*] [b]Sandbox toggles[/b]: separate ones for crafting and loot spawns.
@@ -228,6 +229,7 @@ Plus a screwdriver.
 [h3]Recovery and rerouting[/h3]
 [list]
 [*] [b]When stuck[/b]: tries another gap, or reverses after checking behind.
+[*] [b]Blocked corner[/b]: if there is no way past on the inside, it stops, checks the outside of the corner and creeps around at up to 10 km/h when it fits (not while towing).
 [*] [b]Whole road blocked, shoulders included[/b]: goes around across grass or open ground, driving straight over bushes.
 [*] [b]Automatic reroute[/b]: if it still can't pass, it takes a route around the blockage ("Reroute automatically when blocked", can be turned off).
 [*] [b]Manual reroute[/b]: when it brakes to a stop for a blockage, a [b]Reroute[/b] button appears on the HUD.
