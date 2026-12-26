@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1226i"
+Drive.REV = "1226j"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -13160,7 +13160,7 @@ function Drive.extendDodgeExit(s, sen, playerNum)
             s.exitPadN = xp0 -- 計數是 replan 那一輪的（dodge commit／blocked 的 xpr），不混進加長
         end
         if ok and MDADFollower.setOffset(fs, fs.offA, fs.offB, c, d2, fs.offL,
-                s.tmpOv2X, s.tmpOv2Y, n, s0, covered, coverEnd) then break end
+                s.tmpOv2X, s.tmpOv2Y, n, s0, covered, coverEnd, false) then break end
         ok = false
         if room == mainRoom then break end
         room = mainRoom -- 到站夾的那條掃不過＝照 main 的長度再試
@@ -14966,7 +14966,7 @@ function Drive.exitStay(s, sen, playerNum, floorD, nextB, nextL)
     s.endFitOff = fitOff
     local coverEnd = dStay -- 停留沒有回線段：覆蓋只到線尾（同 commit 的 dodgeStay 分支）
     if not ok or not MDADFollower.setOffset(fs, fs.offA, b, c, dStay, offL,
-            s.tmpOvX, s.tmpOvY, n, s0, s.tmpOvEndS, coverEnd) then
+            s.tmpOvX, s.tmpOvY, n, s0, s.tmpOvEndS, coverEnd, true) then
         s.tmpOvX, s.tmpOv3X = s.tmpOv3X, s.tmpOvX
         s.tmpOvY, s.tmpOv3Y = s.tmpOv3Y, s.tmpOvY
         s.tmpOvEndS = endS
@@ -18367,7 +18367,7 @@ local function replan(s, vehicle, playerNum)
         if coverEnd > s.profile.length then coverEnd = s.profile.length end
         if MDADFollower.setOffset(s.fstate, a, b, c, d, offL,
                 s.tmpOvX, s.tmpOvY, s.lastOvN or 0, s.lastOvS0 or 0,
-                s.lastOvEndS or 0, coverEnd) then
+                s.lastOvEndS or 0, coverEnd, s.dodgeStay) then
             s.dodging = true
             s.dodgeWide = (s.sensor.corridorHalf or MDADSensor.CORRIDOR_HALF) > MDADSensor.CORRIDOR_HALF
             s.dodgeWideLevel = s.dodgeWide and (s.sensor.wideDoneLevel or 1) or nil -- 守護輪沿用承諾那一級的帶寬

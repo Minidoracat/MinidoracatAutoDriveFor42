@@ -1704,12 +1704,21 @@ do
     local ox, oy = {}, {}
     local n, s0, okL, s9 = F.buildOffsetLine(p, 52, 60.5, 70.5, 76, 79, -0.5, 0, ox, oy, 0, -0.5, 70.5, nil, 0)
     local sT = F.newState()
-    checkTrue(okL == "ok" and F.setOffset(sT, 60.5, 70.5, 76, 80, -0.5, ox, oy, n, s0, s9, 80), "(15) 停留線掛入")
+    checkTrue(okL == "ok" and F.setOffset(sT, 60.5, 70.5, 76, 80, -0.5, ox, oy, n, s0, s9, 80, true), "(15) 停留線掛入")
     F.setRuntimeLimits(sT, 3, 6, 9, 3)
     sT.trackTangent = true
     local _, _, _, _, eT = F.control(p, sT, 52, 0, 0, 11, DT)
     checkTrue(sT.kinkLongH == nil and math.abs(math.deg(eT)) < 30,
         string.format("(15) 名義起點在折點後、其實已在換道的停留線：照線走（%.1f°，1226h 瞄 90°）", math.deg(eT)))
+    -- 一般繞行的回線超過路線終點時，覆蓋一樣截在終點：不是停留線，照套
+    local short = build(7.55, 0, 25)
+    n, s0, okL, s9 = F.buildOffsetLine(short, 52, 60.5, 70.5, 76, 86, -0.5, 0, ox, oy, nil, nil, nil, 0)
+    local sN = F.newState()
+    checkTrue(okL == "ok" and F.setOffset(sN, 60.5, 70.5, 76, 86, -0.5, ox, oy, n, s0, s9, short.length, false), "(16) 終點前的一般繞行掛入")
+    F.setRuntimeLimits(sN, 3, 6, 9, 3)
+    sN.trackTangent = true
+    F.control(short, sN, 52, 0, 0, 11, DT)
+    checkNear(sN.kinkLongH, math.pi / 2, 1e-6, "(16) 終點前的一般繞行、折點在側移之前：照樣瞄出彎方向（1226i 退回舊規則）")
 end
 
 scenario("adaptive v4 fillet is C1/band-safe with aligned metadata and explicit fallback")

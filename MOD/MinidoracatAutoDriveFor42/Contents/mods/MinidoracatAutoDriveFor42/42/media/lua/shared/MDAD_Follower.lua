@@ -2975,8 +2975,9 @@ end
 -- d 允許超出 route 終點後，折線只建到終點——覆蓋檢查若仍要求 d+1，commit
 -- 永遠在門口被拒、車每輪「curve dodge ok → setOffset REJECTED」死循環）。
 -- 上鉗 d+1（不得放寬超過原契約）；nil＝原契約 d+1。
+-- stay＝停留線（沒有回線段、從車位就開始換道；longKink 用）。不從 coverEnd 推：一般線的覆蓋也會截在 route 終點。
 function MDADFollower.setOffset(state, a, b, c, d, l,
-        srcX, srcY, srcN, srcS0, srcS1, coverEnd)
+        srcX, srcY, srcN, srcS0, srcS1, coverEnd, stay)
     if type(state) ~= "table" then return false end
     if not (isFinite(a) and isFinite(b) and isFinite(c) and isFinite(d) and isFinite(l)) then
         return false
@@ -2987,7 +2988,7 @@ function MDADFollower.setOffset(state, a, b, c, d, l,
     if want > d + 1 then want = d + 1 end
     if not srcN or srcS1 < want - 1e-6 then return false end
     state.offA, state.offB, state.offC, state.offD, state.offL = a, b, c, d, l
-    state.offStay = want <= d -- 停留線：呼叫端只要求蓋到 d（沒有回線段）
+    state.offStay = stay == true
     state.ovX, state.ovY = srcX, srcY
     state.ovN, state.ovS0, state.ovEndS = srcN, srcS0, srcS1
     state.exactLine = false

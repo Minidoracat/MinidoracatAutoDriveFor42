@@ -14340,6 +14340,7 @@ local function scenarioChain()
     checkEq(haloKey(), DKEY.DODGE, "(c9) 回線段撞 A：停留承諾＝Dodge（實得 " .. tostring(haloKey()) .. "）")
     checkEq(st.dodgeTier, "plan-stay", "(c9) tier 標 stay（實得 " .. tostring(st.dodgeTier) .. "）")
     checkTrue(st.dodgeStay == true and st.laneChained == true, "(c9) dodgeStay＋laneChained 同時立起")
+    checkTrue(st.fstate.offStay == true, "(c9) 停留線的旗標有帶進 Follower（特長車急折照線走）")
     -- 0905g：commit 當下 laneBias 不切（車還在原 lane，切了期望線跳 4m → RETURN 殺承諾）；
     --        記 stayLanePending、過 b 才切
     checkEq(st.stayLanePending, st.fstate.offL, "(c9) commit 記下待切的停留 lane")
@@ -14604,6 +14605,7 @@ local function scenarioChain()
         st = release()
         checkTrue(st.laneChained == true, "(c9d-side) 鏈仍在（−側）")
         checkTrue(st.dodgeStay ~= true, "(c9d-side) 非回家的對側縫不得 stay（實得 dodgeStay=" .. tostring(st.dodgeStay) .. "）")
+        checkTrue(st.fstate.offStay ~= true, "(c9d-side) 一般繞行不帶停留旗標")
         MDAD.Drive.debugTune().STAY_HOME_M = keep
     end
     drive.clearVehicleGeom(cD)
