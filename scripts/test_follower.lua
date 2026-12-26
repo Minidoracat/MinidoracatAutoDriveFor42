@@ -1549,17 +1549,18 @@ do
     checkTrue(vw * KMH > 30, "8m 路弧段 R≈8.9 → 32 km/h，不受 fallback 規則影響")
 end
 
-scenario("1209d：超寬車（> OVERSIZE_W_M）的 fallback 頂點壓到 MIN_SPEED，3.5 m 以內的車不變")
+scenario("1209d／1226b：太寬（> 3.5 m）或太長（> 7.5 m）的車 fallback 頂點壓到 MIN_SPEED，其他車不變")
 do
     -- 卡 #233：RKC Abrams（halfW 1.86、rMin 5.22）8 m 路右轉進 5 m 路，圓角塞不進 band → fallback 頂點；
-    -- 舊規則 sqrt(aLat·rMin) 讓 8 m 長車 22–26 km/h 進角橫滑撞轉角物。
-    local function vp(halfW)
-        return { valid = true, geometryValid = true, halfW = halfW, halfL = 4.0, rMin = 5.22,
+    -- 舊規則 sqrt(aLat·rMin) 讓 8 m 長車 22–26 km/h 進角橫滑撞轉角物。issue #16：10×3 m 的 ANCHOR 同一種撞法。
+    -- 門檻兩側用字面值。違規證明：拿掉車長或車寬條件、門檻改 7.0／8.0 都要紅。
+    local function vp(halfW, halfL)
+        return { valid = true, geometryValid = true, halfW = halfW, halfL = halfL or 3.7, rMin = 5.22,
             wheelbase = 4.575, delta0Safe = 0.72, deltaVSafe = 0.48, maxSpeed = 55 }
     end
-    local function build(halfW)
+    local function build(halfW, halfL)
         local route = { pts = { 0, 0, 60, 0, 60, 60 }, segSurface = { "paved", "paved" }, segWidth = { 8, 5 } }
-        local p = F.begin(route, 70, 4, vp(halfW))
+        local p = F.begin(route, 70, 4, vp(halfW, halfL))
         while not F.stepBuild(p, 4096) do end
         local minV, minI = 99, 0
         for i = 1, p.n - 1 do if p.curveV[i] < minV then minV, minI = p.curveV[i], i end end
@@ -1569,13 +1570,13 @@ do
     checkEq(tank.filletFallbackN, 1, "Abrams 8→5 m 路 90°：fallback 頂點")
     checkEq(tank.segKind[it], MDADDynamics.SEG_FALLBACK, "最低速在 fallback 頂點段")
     checkTrue(tank.oversize == true, "3.72 m 車寬標 oversize")
-    checkNear(vt * KMH, 12, 1e-9, "超寬車 fallback 頂點＝MIN_SPEED 12 km/h")
+    checkNear(vt * KMH, 12, 1e-9, "3.72 m 寬：fallback 頂點＝MIN_SPEED 12 km/h")
     local edge, ve, ie = build(1.75)
     checkEq(edge.filletFallbackN, 1, "3.5 m 車寬同路口也是 fallback 頂點")
-    checkTrue(edge.oversize == nil, "剛好 3.5 m 不算超寬")
+    checkTrue(edge.oversize == nil, "3.5 m 寬、7.4 m 長：兩道門檻都不算")
     checkEq(edge.segKind[ie], MDADDynamics.SEG_FALLBACK, "3.5 m：最低速在 fallback 頂點段")
     checkNear(ve, math.sqrt(9.0 * 5.22), 1e-9, "3.5 m 車寬照舊 sqrt(aLat·rMin)")
-    -- 1209e：實機 1209d 頂點已 12、放行點的前看帽仍 sqrt(look·rMin)≈22 km/h，3/3 輪照撞。超寬車在放行點前
+    -- 1209e：實機 1209d 頂點已 12、放行點的前看帽仍 sqrt(look·rMin)≈22 km/h，3/3 輪照撞。這種車在放行點前
     -- OVERSIZE_HOLD_M 就要到 MIN_SPEED；3.5 m 車同一點照舊（不受影響）。
     local relK = 5.22 - F.KINK_PIVOT_WB * 4.575
     local function targetAt(p, x)
@@ -1589,11 +1590,27 @@ do
     end
     local xHold = 60 - relK - F.OVERSIZE_HOLD_M
     local tTank, why = targetAt(tank, xHold)
-    checkNear(tTank, 12, 1e-6, "超寬車放行點前 OVERSIZE_HOLD_M：目標已是 MIN_SPEED（" .. tostring(why) .. "）")
+    checkNear(tTank, 12, 1e-6, "3.72 m 寬放行點前 OVERSIZE_HOLD_M：目標已是 MIN_SPEED（" .. tostring(why) .. "）")
     local tEdge = targetAt(edge, xHold)
     checkTrue(tEdge > 18, string.format("3.5 m 車同一點照舊 sqrt(look·rMin) 包絡（%.1f km/h）", tEdge))
     local tFar = targetAt(tank, 60 - relK - F.OVERSIZE_HOLD_M - 10)
-    checkTrue(tFar > 20, string.format("超寬車再往前 10 m 照常收油、不提早爬（%.1f km/h）", tFar))
+    checkTrue(tFar > 20, string.format("3.72 m 寬再往前 10 m 照常收油、不提早爬（%.1f km/h）", tFar))
+    -- 1226b（issue #16）：車寬照一般、車長過 7.5 m 就同一套；7.4 m 照舊
+    local long, vl = build(1.5, 3.8)
+    checkTrue(long.oversize == true and math.abs(vl * KMH - 12) < 1e-9,
+        string.format("7.6 m 長、3 m 寬：fallback 頂點 12 km/h（%.1f）", vl * KMH))
+    checkNear(targetAt(long, xHold), 12, 1e-6, "7.6 m 長：放行點前就到 MIN_SPEED")
+    local short, vs = build(1.5, 3.7)
+    checkTrue(short.oversize == nil and math.abs(vs - math.sqrt(9.0 * 5.22)) < 1e-9 and targetAt(short, xHold) > 18,
+        string.format("7.4 m 長、3 m 寬：頂點與進彎速度照舊（%.1f km/h）", vs * KMH))
+    -- 長車在轉得出圓角的路口不降速：同一台 10 m 車，兩邊都是 14 m 寬的路
+    local wide = F.begin({ pts = { 0, 0, 60, 0, 60, 60 }, segSurface = { "paved", "paved" }, segWidth = { 14, 14 } }, 70, 4,
+        vp(1.5, 5.0))
+    while not F.stepBuild(wide, 4096) do end
+    local lo = 99
+    for i = 1, wide.n - 1 do lo = math.min(lo, wide.curveV[i]) end
+    checkTrue(wide.filletFallbackN == 0 and lo * KMH > 20,
+        string.format("10 m 長、圓角建得出來的彎不壓速（fallback=%d 最低 %.1f km/h）", wide.filletFallbackN, lo * KMH))
 end
 
 scenario("adaptive v4 fillet is C1/band-safe with aligned metadata and explicit fallback")
