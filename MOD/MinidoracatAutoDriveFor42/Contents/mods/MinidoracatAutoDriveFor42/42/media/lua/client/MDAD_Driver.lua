@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1227u"
+Drive.REV = "1227v"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -754,6 +754,9 @@ TUNE.CORNER_CUT_DUMP_N = 240         -- cut none 附帶的轉角點雲上限（D
 -- 3＋UNSTICK_STEEP_MAX_M，兩次）
 TUNE.EXIT_ARM_HEAD_RAD = 20 * math.pi / 180
 TUNE.EXIT_ARM_BACK_M = 22
+-- 停留鏈還在時，車心離出彎路段中線這麼近才馬上換（1227v）。CarNormal 過西門 2.0 m 直縫、還有鏈的實機趟次：差 0.31 m 以內馬上換
+-- 2/2 到、不換 0/5 到；差 0.53 m 以上馬上換 0/6 到、不換 6/6 到
+TUNE.EXIT_ARM_CHAIN_L_M = 0.35
 -- 改線圓角的追線落後前饋（1114k；Drive.cornerCutTry／cutCompApply、MDADFollower.setComp）：車在 T 的圓角實際走在期望線彎內側。
 -- rc-prod-1114 R1 cutclr4/5/6 十八場（r 3.3–4.6、5–10 km/h、CarNormal／VanAmbulance）圓角內 ld（lat−el）最小 −0.49～−0.875、
 -- 與 r 無明顯關係；出弧 2 m 仍 −0.3～−0.45、4 m −0.25。兩群：1114g/h el 0.63–0.69（cutover 後靠右 EMA，碰巧）→ lat 最小
@@ -17401,6 +17404,8 @@ end
 
 -- 停點掛點（Drive.cornerCutPlan 開頭）：倒過車（episodeAttempts ≥ 1）、普通候選在停點寬帶仍判堵、不是拖車（Drive.cutFreeWhy），
 -- 也沒有還沒開過的轉角改線（改線有自己的限速，留給它），才試 Drive.exitArmRoute；排在轉角改線前面——改線假設車還沒轉彎，從入彎臂接起，車頭已經朝出彎時不成立。
+-- 停留鏈還在（從遠處開過來擦到才退回來）而且還偏著門（TUNE.EXIT_ARM_CHAIN_L_M）＝先照原路線再倒一次、最後一次倒車後才換（1227v）：換了
+-- 鏈就沒了，斜切保持把行駛線釘在車位，候選只剩貼著第一道護欄邊的，出口又回到車位，撞下一道；原路線的停留候選多半退一次就找得到。
 -- 同一個轉角每次倒車最多換一次；換過之後投影在直線上、回 exit，不會再換。只作廢同一輪要求的倒車，停等預算、倒車額度都不歸零
 -- （下一次再判堵照原本的階梯倒車、改道、交還）。回 true＝已排好，下一幀換線（takeTowExit 再驗一次）。
 function Drive.exitArmTry(s, vehicle, playerNum)
@@ -17414,6 +17419,7 @@ function Drive.exitArmTry(s, vehicle, playerNum)
     if not kx then return false end
     local tr = s.exitArmTried
     if tr and tr.att == att and math.abs(tr.x - kx) < 1 and math.abs(tr.y - ky) < 1 then why = "tried" end
+    if not why and s.laneChained and att < UNSTICK_MAX and math.abs(l) > TUNE.EXIT_ARM_CHAIN_L_M then why = "chain" end
     if why then
         Drive.cutSkip(s, playerNum, "exit-arm", why, kx, ky, sqrt(u * u + l * l), nil)
         return false
@@ -17554,7 +17560,7 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
         math.sin(g.adh * 0.5)))
     -- 平移很大、斜回段沒有已知的障礙（1227rd）：要靠斜回段走回原路線，途中不收偏航重算（Drive.holdWideReroute），內圈也照外圈限速、走到底
     cut.out, cut.far = side ~= nil, math.abs(cut.lout) >= TUNE.CUT_FAR_M and not cut.tailHit or nil
-    if side or cut.far then -- 外圈整段限速：車尾過了併回原路線那一點（uM）與斜回段最窄的硬點才算過完
+    if side or cut.far then -- 外圈整段限速：車尾過了併回原路線那一點（uM）、以及斜回段那個比入彎還窄的硬點（有的話）才算過完
         cut.cap = math.min(cut.cap, TUNE.CORNER_CUT_OUT_KMH)
         cut.outU = math.max(cut.passU, Drive.cutPassU(cut, cut.uM, s.sensor, cut.tailI, vp.halfL, nil))
     end

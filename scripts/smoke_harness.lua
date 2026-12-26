@@ -40277,6 +40277,7 @@ drive.scenarioCutTail()
 --   (ea-again)   換過之後再倒 4 m：量位置仍在直線上（橫偏不變）、不再換第二次。
 --   (ea-once)    同一個轉角同一次嘗試只換一次；下一次嘗試才再試。
 --   (ea-not)     沒倒過車、拖車、車在動、承諾中、車頭還差 30°、離太遠、還在直路、髮夾、入臂上車頭沒轉：都不換。
+--   (ea-chain)   1227v：停留鏈還在而且還偏著門，先不換；對著門、或最後一次倒車後才換。拿掉這一條＝紅，拿掉額度出口＝紅。
 --   (ea-owner)   1227ra：先前繞行留下的停留鏈、已讓位的 RETURN 不擋換線（1226z 從遠處開來 16/19 次被 laneChained 擋掉）；真的有主人
 --                （回線中、繞行中、交接停住）照舊作廢，交接停住時連排都不排；拖車出彎照舊看停留鏈。
 --   違規證明：拿掉 cornerCutPlan 的呼叫、episodeAttempts 門檻、拖車閘、車頭門檻、延長量、額度歸零，各自紅；takeTowExit 對 exit-arm 照舊
@@ -40449,7 +40450,7 @@ function drive.scenarioExitArm()
         "(ea-swap) 同一條線換新 table：不作廢")
     -- (ea-owner) 排好到換線之間的主人條件
     for _, k in ipairs({ "laneChained", "returnHold", "returnCrawlExact" }) do
-        yes, s1 = ask(CAR, 4.8, -1.2, 6, 1, nil, function(q)
+        yes, s1 = ask(CAR, 4.8, -1.2, 6, k == "laneChained" and 3 or 1, nil, function(q)
             if k == "laneChained" then
                 q.laneChained, q.stayHoldEndS = true, q.lastSNow + 9
                 MDADFollower.setLaneBias(q.fstate, 1.75)
@@ -40483,6 +40484,16 @@ function drive.scenarioExitArm()
     s1.pendingRouteWhy, s1.laneChained = "cut", true
     checkTrue(Dr.takeTowExit(s1, 0, s1.route, false, false) == nil and (cutEv("drop", "tow-exit") or {}).why == "owner",
         "(ea-owner) 拖車出彎：停留鏈照舊擋")
+    -- (ea-chain) 停留鏈還在：對著門（離中線 0.35 m 內）馬上換；還偏著就先讓原路線再倒一次，最後一次倒車後才換
+    local function chain(q) q.laneChained, q.recoverWhy = true, "blocked-retry" end
+    yes, s1 = ask(CAR, 4.8, -1.2, 6, 2, nil, chain)
+    local sk2 = cutEv("skip", "exit-arm")
+    checkTrue(not yes and s1.towExit == nil and s1.exitArmTried == nil and s1.recoverWhy == "blocked-retry" and s1.laneChained,
+        "(ea-chain) 差 1.2 m、還倒得了車：不換，停留鏈與排好的倒車照舊")
+    checkEq(sk2 and sk2.why, "chain", "(ea-chain) 記 cut skip kind=exit-arm why=chain")
+    s1.episodeAttempts = 3
+    checkTrue(Dr.exitArmTry(s1, dveh, 0), "(ea-chain) 最後一次倒車後照樣換")
+    checkTrue((ask(CAR, 4.8, -0.2, 0, 1, nil, chain)), "(ea-chain) 差 0.2 m：第一次倒車後就換")
     -- (ea-target) 換目標：試過的轉角不算
     yes, s1 = ask(CAR, 4.8, -1.2, 6, 1)
     driveTick(dp, dveh)
