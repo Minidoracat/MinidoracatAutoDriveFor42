@@ -12123,14 +12123,19 @@ function drive.scenarioFsdPassive()
     ego.getWorldPos = function(_, lx, _, lz, o) return o:set(100 + lz, 100 - lx, 0) end
     ego.getId, mate.getOnlineID = function() return 7 end, function() return 3 end
     local savedClient, savedOnline = clientFlag, drive.online
-    clientFlag, drive.online, Anchor = true, { mate, stranger }, { MOD_ID = "KK HeavyIndustryMobileBase" }
-    MDADSensor.onServerCommand(Anchor.MOD_ID, "snapshot", { sync = 1, riders = { { player = 3, vehicle = 7 } } })
+    clientFlag, drive.online, Anchor = true, { mate, stranger }, { MOD_ID = "KK HeavyIndustryMobileBase", session = "S" }
+    local savedGameTime, serverMs = GameTime, 100000
+    GameTime = { getServerTimeMills = function() return serverMs end }
+    for i = 1, 3 do -- 名單要連續收滿 1.5 秒才採信
+        MDADSensor.onServerCommand(Anchor.MOD_ID, "snapshot", { session = "S", sync = i, riders = { { player = 3, vehicle = 7 } } })
+        serverMs = serverMs + 1000
+    end
     for t = 2000, 4000, 100 do MDADOverlay.scanPassive(0, ego, t) end
     _, _, _, _, w = MDADOverlay.trail(0)
     local people, px = 0, nil
     for i = 1, w.zN do if w.zK[i] == "player" then people, px = people + 1, w.zX[i] end end
     checkTrue(people == 1 and near(px, 104), "(fsd-passive-cabin) 只畫車外那個人（" .. people .. " 人、x " .. tostring(px) .. "）")
-    clientFlag, drive.online, AnchorRuntime, Anchor = savedClient, savedOnline, nil, nil
+    clientFlag, drive.online, AnchorRuntime, Anchor, GameTime = savedClient, savedOnline, nil, nil, savedGameTime
     broken = true
     MDADOverlay.scanPassive(0, ego, 5000)
     _, _, _, _, w = MDADOverlay.trail(0)

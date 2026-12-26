@@ -270,24 +270,27 @@ MDADSensor.ANIMAL_BIG_KG = 20
 --   1 ANCHOR 說他在 vehicle 上（AnchorRuntime.active；別台車不算）。
 --   2 多人時，伺服器最近送來的車廂名單也有他。ANCHOR 每 100 ms 送一份；連線出狀況時，1 會停在舊值、還把他的座標寫回車廂裡。
 --     名單 1.5 秒沒更新就不採信：下車落點離車頭 12 公尺，要每秒跑 8 公尺才趕得到車前。
+--     斷過之後要再連續收 1.5 秒才採信：恢復時先到的可能是斷線期間積壓的舊名單，他其實已經下車。
 --   3 座標在車廂地板上（ANCHOR Cabin.CORE：左右各 1.5、前後各 4 公尺；車頭在 5.8）。下車訊息還沒到時，車外的人照停。
 --     ANCHOR 用 getWorldPos(x, 0, z) 擺人，這裡照同一條反算（上下坡、側傾都準）；getLocalPos 把高度當 0，會差幾十公分，不能用。
 MDADSensor.CABIN_HALF_W, MDADSensor.CABIN_HALF_L, MDADSensor.CABIN_FRESH_MS = 1.5, 4, 1500
-local cabin, cabinAt = nil, 0
+local cabin, cabinAt, cabinSince = nil, 0, 0 -- 最新一份、收到的時間、這一段連續收到的起點
 function MDADSensor.onServerCommand(module, command, args)
     if command ~= "snapshot" or Anchor == nil or module ~= Anchor.MOD_ID then return end
-    local now = getTimestampMs()
-    -- 指令不保證照順序到，晚到的舊名單不蓋新的；手上的已過期就照收（伺服器重開後編號從頭算）
-    if cabin and args.sync <= cabin.sync and now - cabinAt <= MDADSensor.CABIN_FRESH_MS then return end
+    -- 指令不保證照順序到：同一個 session 永遠不退回舊編號，過期了也一樣；伺服器重開會換 session，編號從頭算
+    if cabin and args.session == cabin.session and args.sync <= cabin.sync then return end
+    -- 引擎的 nanoTime（GameTime.java:159-173），改系統時間不受影響；還沒跟伺服器對時是 0，cabinListed 一律不採信
+    local now = GameTime.getServerTimeMills()
+    local gap = now - cabinAt
+    if gap < 0 or gap > MDADSensor.CABIN_FRESH_MS then cabinSince = now end
     cabin, cabinAt = args, now
 end
 if Events and Events.OnServerCommand then Events.OnServerCommand.Add(MDADSensor.onServerCommand) end
 function MDADSensor.cabinListed(mo, vehicle)
-    local age = getTimestampMs() - cabinAt
-    if age < 0 or age > MDADSensor.CABIN_FRESH_MS then -- 負的＝這台電腦的時鐘被往回調過
-        cabinAt = 0 -- 作廢到下一份來為止，時鐘走回來也不能復活
-        return false
-    end
+    local now = GameTime.getServerTimeMills()
+    local age = now - cabinAt
+    if age < 0 or age > MDADSensor.CABIN_FRESH_MS or cabinAt - cabinSince < MDADSensor.CABIN_FRESH_MS
+        or cabin.session ~= Anchor.session then return false end -- ANCHOR 自己斷線時 session 是 nil 或已經換掉
     for _, r in ipairs(cabin.riders) do
         if r.player == mo:getOnlineID() then return r.vehicle == vehicle:getId() end
     end

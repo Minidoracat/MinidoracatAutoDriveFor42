@@ -1123,6 +1123,7 @@ end
 -- 多人時伺服器 1.5 秒內的名單也有他、座標在地板上，缺一不可。
 -- 違規證明（temp/vp_issue14.py）：只看 active＝(stale-*)／(edge-*-out) 紅；只看位置＝(no-rider)(other-anchor) 紅；用世界座標差
 -- 不用車身框＝(turned) 紅；坡度不換算＝(tilt-out) 紅；不看回傳值＝(java-err) 紅；丟錯當成車廂裡＝(err) 紅；多人不看名單＝(mp-*) 紅；名單不過期＝(mp-stale) 紅；
+-- 斷過就馬上採信＝(mp-resume) 紅；過期就退回舊編號＝(mp-rollback) 紅；改用系統時鐘＝(mp-wallclock) 紅；不看 session＝(mp-session) 紅；
 -- scanCell 不傳車＝(scan-cabin) 紅；駛出車道查詢不傳車＝(driveway-cabin) 紅；不還池向量＝(pool) 紅；沒裝也查＝(no-mod) 紅。
 local function scenarioOwnCabin()
     scenario("issue #14 自己車廂裡走動的隊友不停車；車頭前、保險桿、車側、剛下車、別台車、讀不到都照停")
@@ -1233,42 +1234,97 @@ local function scenarioOwnCabin()
     checkEq(live, 0, "(pool) 池向量全部歸還")
 
     -- 多人：這台電腦記的狀態可能是舊的，要伺服器最近的車廂名單也有他
-    local oldClient, oldClock = isClient, getTimestampMs
-    local now = 100000
-    isClient, getTimestampMs = function() return true end, function() return now end
-    Anchor = { MOD_ID = "KK HeavyIndustryMobileBase" }
+    local oldClient, oldClock, oldGameTime = isClient, getTimestampMs, GameTime
+    local now, wall = 100000, 100000 -- now＝引擎的 nanoTime 時鐘；wall＝系統時鐘，會被校時
+    isClient, getTimestampMs = function() return true end, function() return wall end
+    GameTime = { getServerTimeMills = function() return now end }
+    Anchor = { MOD_ID = "KK HeavyIndustryMobileBase", session = "S" }
+    local FRESH = MDADSensor.CABIN_FRESH_MS
     VEH.getId, other.getId, mate.getOnlineID = function() return 7 end, function() return 8 end, function() return 3 end
     local sync = 40
     local function snapshot(riders, module, number)
         sync = number or sync + 1
-        MDADSensor.onServerCommand(module or Anchor.MOD_ID, "snapshot", { sync = sync, riders = riders })
+        MDADSensor.onServerCommand(module or Anchor.MOD_ID, "snapshot", { session = Anchor.session, sync = sync, riders = riders })
+    end
+    local aboard, left = { { player = 2, vehicle = 8 }, { player = 3, vehicle = 7 } }, { { player = 2, vehicle = 7 } }
+    -- 每 100 ms 一份，連續收 ms 毫秒（最後一份剛收到）
+    local function stream(riders, ms)
+        for _ = 100, ms, 100 do now, wall = now + 100, wall + 100 snapshot(riders) end
     end
     checkEq(kind(3, 0), "player", "(mp-none) 還沒收過名單照停")
-    snapshot({ { player = 3, vehicle = 7 } }, "SomeOtherMod")
+    snapshot(aboard, "SomeOtherMod")
+    now = now + FRESH
+    snapshot(aboard, "SomeOtherMod")
     checkEq(kind(3, 0), "player", "(mp-module) 別的 MOD 的同名指令不算")
-    snapshot({ { player = 2, vehicle = 8 }, { player = 3, vehicle = 7 } })
-    checkNil(kind(3, 0), "(mp-listed) 名單上有他、在自己這台")
-    now = now + MDADSensor.CABIN_FRESH_MS
+    snapshot(aboard)
+    checkEq(kind(3, 0), "player", "(mp-first) 第一份剛到，還沒連續收 1.5 秒照停")
+    now = now + FRESH - 1
+    snapshot(aboard)
+    checkEq(kind(3, 0), "player", "(mp-first) 連續收到差 1 毫秒滿 1.5 秒照停")
+    now = now + 1
+    checkEq(kind(3, 0), "player", "(mp-first) 過了 1.5 秒但最後一份還差 1 毫秒，照停")
+    snapshot(aboard)
+    checkNil(kind(3, 0), "(mp-listed) 連續收滿 1.5 秒，名單上有他、在自己這台")
+    now = now + FRESH
     checkNil(kind(3, 0), "(mp-listed) 名單剛好 1.5 秒還算數")
     now = now + 1
     checkEq(kind(3, 0), "player", "(mp-stale) 名單超過 1.5 秒沒更新照停")
-    snapshot({ { player = 3, vehicle = 7 } })
-    now = now - 5000
-    checkEq(kind(3, 0), "player", "(mp-clock) 時鐘被往回調，名單新舊看不出來照停")
-    now = now + 5000
-    checkEq(kind(3, 0), "player", "(mp-clock-back) 時鐘走回原來的時間，作廢的名單不復活")
-    snapshot({ { player = 2, vehicle = 7 } })
+    -- 斷過再恢復：先到的是積壓的舊名單（編號比手上的新，但他已經下車），1.5 秒內真正的名單會到
+    snapshot(aboard)
+    checkEq(kind(3, 0), "player", "(mp-resume) 斷過之後第一份名單還有他，先照停")
+    now = now + 400
+    snapshot(aboard)
+    checkEq(kind(3, 0), "player", "(mp-resume) 恢復 0.4 秒照停")
+    now = now + FRESH - 400
+    checkEq(kind(3, 0), "player", "(mp-lone) 只零星收到兩份舊的、之後沒消息，滿 1.5 秒也照停")
+    now = now + 400
+    checkEq(kind(3, 0), "player", "(mp-lone) 到第二份過期為止都照停")
+    now = now + FRESH
+    snapshot(aboard)
+    now = now + 800
+    snapshot(left)
+    now = now + FRESH - 800
+    checkEq(kind(3, 0), "player", "(mp-resume) 積壓的收完、名單上沒有他照停")
+    stream(aboard, FRESH)
+    checkNil(kind(3, 0), "(mp-resume) 他真的還在車上：連續收滿 1.5 秒就照常行駛")
+    snapshot(left)
     checkEq(kind(3, 0), "player", "(mp-left) 名單上沒有他照停（座標還被寫在車廂裡）")
-    snapshot({ { player = 3, vehicle = 7 } }, nil, 41)
+    local newest = sync
+    snapshot(aboard, nil, newest - 1)
     checkEq(kind(3, 0), "player", "(mp-late) 晚到的舊名單不蓋掉新的")
-    now = now + MDADSensor.CABIN_FRESH_MS + 1
-    snapshot({ { player = 3, vehicle = 7 } }, nil, 1)
+    snapshot(aboard, nil, newest)
+    checkEq(kind(3, 0), "player", "(mp-late) 同編號的也不蓋")
+    -- 過期以後，同一個 session 的舊編號一樣不收：一份份遞增、連續送 3 秒也不算數
+    now = now + FRESH + 1
+    for i = 30, 1, -1 do now = now + 100 snapshot(aboard, nil, newest - i) end
+    checkEq(kind(3, 0), "player", "(mp-rollback) 過期後同一個 session 的舊編號不收")
+    -- ANCHOR 自己斷線（session 清掉）時狀態是舊的；同一個 session 恢復就照常
+    sync = newest
+    stream(aboard, 2 * FRESH)
+    checkNil(kind(3, 0), "(mp-session) 名單恢復連續")
+    Anchor.session = nil
+    checkEq(kind(3, 0), "player", "(mp-session) ANCHOR 斷線中照停")
+    Anchor.session = "T"
+    checkEq(kind(3, 0), "player", "(mp-session) 換了 session，上一個 session 的名單不算")
+    sync = 0
+    stream(aboard, 2 * FRESH)
     checkNil(kind(3, 0), "(mp-restart) 伺服器重開、編號從頭算，照收")
+    -- 名單斷 6 秒，系統時鐘同時往回校 5 秒、中間沒人查詢：看引擎時鐘，照停
+    now, wall = now + 6000, wall + 1000
+    checkEq(kind(3, 0), "player", "(mp-wallclock) 系統時間往回校不延長名單")
+    stream(aboard, 2 * FRESH)
     snapshot({ { player = 3, vehicle = 8 } })
     checkEq(kind(3, 0), "player", "(mp-moved) 名單說他在別台照停")
     snapshot(nil)
     checkEq(kind(3, 0), "player", "(mp-bad) 名單格式不對照停")
-    isClient, getTimestampMs, Anchor = oldClient, oldClock, nil
+    snapshot(aboard)
+    checkNil(kind(3, 0), "(mp-bad) 下一份正常的就恢復")
+    -- 還沒跟伺服器對時：引擎時鐘一直是 0
+    now, Anchor.session = 0, "U"
+    snapshot(aboard)
+    snapshot(aboard)
+    checkEq(kind(3, 0), "player", "(mp-unsynced) 還沒對時照停")
+    isClient, getTimestampMs, GameTime, Anchor = oldClient, oldClock, oldGameTime, nil
     MDADSensor.onServerCommand("KK HeavyIndustryMobileBase", "snapshot", {}) -- 沒裝 ANCHOR 時收到也不出錯
 
     -- 整輪掃描：車廂裡的隊友在路線前方 3.5 公尺，不進停等目標；同一時間車頭前真的有人照收
