@@ -29230,10 +29230,21 @@ function drive.scenarioCornerDetour()
     end
     -- 離開方向：直走、對向出口（車頭 29° 時差 119°）收；原出口、進彎方向折返、離車頭 135° 外不收
     local at = { kx = 0, ky = 0, bx = 1, by = 0, ex = 0, ey = 1 }
-    local function leaves(x, y, h) return Dr.cornerExit(road(-10, 0, 0, 0, x, y), at, math.cos(h), math.sin(h)) end
+    local function exit(h, ...) return Dr.cornerExit(s, road(...), at, math.cos(h), math.sin(h)) end
+    local function leaves(x, y, h) return exit(h, -10, 0, 0, 0, x, y) end
     checkTrue(leaves(50, 0, HEAD) == nil and leaves(0, -50, HEAD) == nil and leaves(0, 50, HEAD) == "corner-exit"
-            and leaves(-50, 0, HEAD) == "corner-exit" and leaves(0, -50, 1) == "corner-exit" and leaves(2, 0, HEAD) == "corner-exit",
+            and leaves(-50, 0, HEAD) == "corner-exit" and leaves(0, -50, 1) == "corner-exit",
         "(ca-exit) 第二問只收從別的出口離開、不必調頭的線")
+    checkTrue(exit(HEAD, 0, 0, -4, 0, -4, -100) == "corner-exit", "(ca-exit) 先往回開 4 m 再轉進旁路：仍算往回走")
+    checkTrue(exit(0.7, -10, 0, -2, 0, -2, -100) == nil and exit(0.7, -10, 0, -2, 0, -2, -5, -2, -100) == nil,
+        "(ca-exit) 出口偏折點 2 m：直線上多一個分割點，結果不變")
+    -- 擋住車的那個堵點：新線壓過去的不收，離得開的照收；離折點 30 m 外的舊堵點不管
+    s.blockHitX, s.blockHitY = -2, -3
+    checkTrue(leaves(-40, -60, HEAD) == "corner-block" and leaves(50, 0, HEAD) == nil,
+        "(ca-block) 堵點在另一側出口：往那邊的線不收，直走照收")
+    s.blockHitX, s.blockHitY = 45, 0
+    checkTrue(leaves(50, 0, HEAD) == nil, "(ca-block) 離折點 45 m 的舊堵點不影響")
+    s.blockHitX, s.blockHitY = nil, nil
 
     -- (ca-split) 折點前後的直線上有分割點（路寬變化、300 格邊界）：照樣認得這個彎
     roads = { ax, north }
@@ -29264,15 +29275,31 @@ function drive.scenarioCornerDetour()
     Dr.summons[0] = nil
     checkTrue(sx == nil and swhy == "summon", "(ca-skip) 召喚：不換圈（" .. tostring(swhy) .. "）")
     once("(ca-target) 目標就在轉彎後 60 m（新圈內）", "target", nil, nil, nil, 60)
-    once("(ca-approach) 進彎前路面上有堵點", "approach", nil, nil, nil, nil, function(st) st.blockHitX, st.blockHitY = -5, 1 end)
-    once("(ca-approach) 堵點在路口正中、直走也過不去", "approach", nil, nil, nil, nil, function(st) st.blockHitX, st.blockHitY = -2, 0 end)
+    once("(ca-short) 出彎 4 m 又轉直、再過 30 m 才轉進圈內", "aligned", road(-60, 0, 0, 0, 0, 4, 30, 4, 30, 200), nil, nil, nil, function() setHeading(dveh, 0) end)
+    -- 五段各 1 m、每次轉 18° 又轉回直向：每個折角都小，但整條原路都在圈外
+    local wave, wx, wy = { -60, 0, 0, 0 }, 0, 0
+    for i = 0, 4 do
+        local h = math.rad(90 - 18 * i)
+        wx, wy = wx + math.cos(h), wy + math.sin(h)
+        wave[#wave + 1], wave[#wave + 2] = wx, wy
+    end
+    wave[#wave + 1], wave[#wave + 2] = wx + 200, wy
+    once("(ca-short) 連續小轉折又轉回直向", "short", road(table.unpack(wave)))
     once("(ca-short) 目標在轉彎後 6 m：圈蓋不到原路", "short", road(-60, 0, 0, 0, 0, 6))
     once("(ca-short) 直路上錯位 4 m 的小轉折", "aligned", road(-60, 0, 0, 0, 0, 4, 200, 4), nil, nil, nil, function() setHeading(dveh, 0) end)
-    -- 同一段旁邊、路面外的物件（實機：轉角路邊物在車側）不算堵住進彎段
+    -- 直走那條線上有堵點（進彎前、路口正中）：換圈後的線壓過它，不收
+    for _, b in ipairs({ { -5, 1 }, { -2, 0 } }) do
+        roads = { ax, north }
+        s = arm()
+        s.blockHitX, s.blockHitY = b[1], b[2]
+        checkTrue(Dr.requestDetour(0, true) == false and #calls == 2 and commits == 0 and (ev[1] or {}).why == "corner-block",
+            "(ca-block) 堵點 (" .. b[1] .. "," .. b[2] .. ") 在直走那條線上：不收（why=" .. tostring((ev[1] or {}).why) .. "）")
+    end
+    -- 同一段旁邊、路面外的物件（實機：轉角路邊物在車側）不算堵住直走
     roads = { ax, north }
     s = arm()
     s.blockHitX, s.blockHitY = -5, 5
-    checkTrue(Dr.requestDetour(0, true) == true and #calls == 2, "(ca-approach) 路面外的堵點：照樣換圈（calls=" .. #calls .. "）")
+    checkTrue(Dr.requestDetour(0, true) == true and #calls == 2, "(ca-block) 路面外的堵點：照樣換圈（calls=" .. #calls .. "）")
     -- 車頭已轉進出彎方向：那是出彎後的直路堵住
     roads = { ax, north }
     s = arm(nil, 0, 1.5, nil, 0.9)
