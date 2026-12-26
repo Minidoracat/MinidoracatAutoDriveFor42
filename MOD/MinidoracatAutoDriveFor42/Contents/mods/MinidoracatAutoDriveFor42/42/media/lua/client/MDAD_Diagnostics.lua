@@ -413,7 +413,8 @@ end
 function D.toast(text, kind)
     if type(text) == "string" and text ~= "" then D.toastHold(text, kind, D.toastHoldMs(text)) end
 end
--- 自訂停留 holdMs；回傳 Toast 物件給 toastDismiss（沒有框架、排隊中或被丟棄＝nil）
+-- 自訂停留 holdMs；回傳 Toast 物件給 toastDismiss（沒有框架、排隊中或被丟棄＝nil）。排隊中的收不掉、會晚出現——
+-- 過時就不該出的通知用 D.toastNow。
 function D.toastHold(text, kind, holdMs)
     local fw = frameworkToast()
     if not fw then return nil end
@@ -425,6 +426,12 @@ function D.toastHold(text, kind, holdMs)
         maxLines = 4,
     })
     return ok and shown or nil
+end
+-- 同上，但右上已經有通知時不排隊、直接不出（框架滿 3 則才排隊；MAX_VISIBLE 沒公開，這裡保守用 3）
+function D.toastNow(text, kind, holdMs)
+    local fw = frameworkToast()
+    if fw and type(fw.active) == "table" and #fw.active >= 3 then return nil end
+    return D.toastHold(text, kind, holdMs)
 end
 -- 提前收掉一則 Toast（已經自己消失的再收也沒事）
 function D.toastDismiss(toast)

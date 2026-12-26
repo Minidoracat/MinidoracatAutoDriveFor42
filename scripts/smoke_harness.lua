@@ -13311,14 +13311,19 @@ function drive.scenarioNoWay()
     local D, KEY = MDAD.Drive, noteReason("UI_MinidoracatAutoDrive_NoWayYet")
     local WALL = { -5, -4, -2, -1, 0, 1, 2, 4, 5 }
     local realEvent, realSample, realToast, realDismiss, oldAuto =
-        MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.toastHold, MDADDiagnostics.toastDismiss, MDAD.HUD.autoDetour
+        MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.toastNow, MDADDiagnostics.toastDismiss, MDAD.HUD.autoDetour
     local ev, shown, gone, auto = {}, {}, {}, true
     MDADDiagnostics.sample = function() return true end
     MDADDiagnostics.event = function(pn, name, a, ...)
         if name == "noway" then ev[#ev + 1] = a end
         return realEvent(pn, name, a, ...)
     end
-    MDADDiagnostics.toastHold = function(text, kind, holdMs)
+    local lastHalo, realHalo = nil, HaloTextHelper.addBadText
+    HaloTextHelper.addBadText = function(p, text)
+        if text == KEY then lastHalo = { kind = "bad" } end
+        return realHalo(p, text)
+    end
+    MDADDiagnostics.toastNow = function(text, kind, holdMs)
         if text ~= KEY then return nil end
         shown[#shown + 1] = { kind = kind, holdMs = holdMs }
         return shown[#shown]
@@ -13362,16 +13367,17 @@ function drive.scenarioNoWay()
     end
 
     local s = refused(true)
-    checkTrue(s.detourNone == true and s.blockRetryDone == true and #ev == 0, "(nw) 剛問完沒有別條路：還沒說（"
-        .. tostring(s.detourNone) .. "／" .. tostring(s.blockRetryDone) .. "）")
+    checkTrue(s.noRoadX ~= nil and s.blockRetryDone == true and #ev == 0, "(nw) 剛問完沒有別條路：還沒說（"
+        .. tostring(s.noRoadX) .. "／" .. tostring(s.blockRetryDone) .. "）")
     local v0 = #drive.voiceLog
     step(200)
     checkEq(#ev, 0, "(nw) 不到 0.5 秒不說")
     step(400)
     checkTrue(#ev == 1 and ev[1].phase == "hint" and #shown == 1 and shown[1].kind == "bad", "(nw) 0.5 秒後說一次（事件 "
         .. #ev .. "、通知 " .. #shown .. "）")
-    checkTrue(ev[1] ~= nil and ev[1].ms >= 12000 and ev[1].ms < 13500 and shown[1].holdMs == math.max(3000, 15000 - ev[1].ms),
-        "(nw) 通知留到交還為止（已等 " .. tostring(ev[1] and ev[1].ms) .. " ms、停留 " .. tostring(shown[1] and shown[1].holdMs) .. "）")
+    checkTrue(ev[1] ~= nil and ev[1].ms >= 12000 and ev[1].ms < 13500 and shown[1].holdMs == 15000 and lastHalo ~= nil
+        and lastHalo.kind == "bad", "(nw) 頭上也有同一句、右上通知撐得到交還（已等 " .. tostring(ev[1] and ev[1].ms) .. " ms、停留 "
+        .. tostring(shown[1] and shown[1].holdMs) .. "）")
     checkEq(#drive.voiceLog, v0, "(nw) 提示不配語音")
     step(600)
     step(600)
@@ -13380,7 +13386,7 @@ function drive.scenarioNoWay()
     checkTrue(not D.isActive(0) and #ev == 2 and ev[2].phase == "clear" and ev[2].why == "stop" and gone[1] == shown[1],
         "(nw) 15 秒照舊交還、通知收掉（" .. tostring(ev[2] and ev[2].why) .. "）")
 
-    -- (nw-go) 說完之後牆拆了：車開得走，收掉；再堵在同一處不重說
+    -- (nw-go) 說完之後牆拆了：車開得走，收掉；再堵在同一處不重說；開到別處前後又堵（那裡沒問過改道）不拿舊答案來說
     s = refused(true)
     step(600)
     checkEq(#shown, 1, "(nw-go) 前提：說過一次")
@@ -13388,13 +13394,54 @@ function drive.scenarioNoWay()
     for _ = 1, 3 do drive.scanRound(true) end -- 判淨空要連續幾輪
     checkTrue(s.blocked == false and #ev == 2 and ev[2].why == "moved" and #gone == 1, "(nw-go) 開得走就收掉（"
         .. tostring(ev[2] and ev[2].why) .. "）")
+    local function again(wallX, carX, rearX) -- 牆放在 wallX、車停 carX、後牆 rearX：等到倒不了、再多停 2 秒
+        for _, y in ipairs(WALL) do drive.putSolid(wallX, y, "harness_wall_" .. y) end
+        for _, y in ipairs({ -1, 0, 1 }) do
+            drive.clearCell(7, y)
+            drive.putSolid(rearX, y, "harness_rearwall_" .. y)
+        end
+        dveh._x = carX
+        dveh._speed = 0
+        s.waitAccumMs, s.waitTickMs, s.blockRetryDone = 0, 0, false -- 車真的前進過（waitProgressed 歸零的三個）
+        driveReset(dveh)
+        driveTick(dp, dveh)
+        drive.scanRound(true)
+        drive.wideRounds(true)
+        for _ = 1, 9 do step(1000) end
+        for _, y in ipairs(WALL) do drive.clearCell(wallX, y) end
+        for _, y in ipairs({ -1, 0, 1 }) do drive.clearCell(rearX, y) end
+        return D.isActive(0) and s.mode == "follow" and s.blocked and s.blockRetryDone and s.noRoadX ~= nil
+    end
+    checkTrue(again(20, 11, 7) and #ev == 2 and #shown == 1, "(nw-go) 同一處再堵：不重說（事件 " .. #ev .. "）")
+    for _ = 1, 3 do drive.scanRound(true) end
+    checkTrue(again(40, 31, 27) and #ev == 2 and #shown == 1, "(nw-go) 別處又堵、那裡沒問過改道：不說（事件 " .. #ev .. "）")
+    s.noRoadX = s.blockHitX
+    s.blocked, s.blockRetryDone, s.noWaySince = true, true, nil
+    D.noWayHint(s, 0, dveh, nowMs, true)
+    D.noWayHint(s, 0, dveh, nowMs + 600, true)
+    checkEq(#shown, 2, "(nw-go) 前提：別處如果也問過、沒有路，就會再說一次")
     D.stop(0, nil)
-    checkEq(#ev, 2, "(nw-go) 收過就不再收")
+
+    -- (nw-ask) 沒真的問到＝不算問過；倒車或換線（離開跟線）就收掉
+    s = refused(true)
+    s.blocked = false
+    local okA, whyA = D.requestDetour(0)
+    checkTrue(okA == false and whyA == "not-blocked" and s.noRoadX == nil, "(nw-ask) 沒在判堵時按改道：不算問過（"
+        .. tostring(whyA) .. "）")
+    D.stop(0, nil)
+    s = refused(true)
+    step(600)
+    checkTrue(s.noWayOn == true, "(nw-ask) 前提：通知掛著")
+    s.mode, s.settleUntil = "settle", nowMs + 5000
+    step(10)
+    checkTrue(s.noWayOn == false and ev[#ev].why == "settle" and gone[#gone] == shown[#shown], "(nw-ask) 倒車、換線：收掉（"
+        .. tostring(ev[#ev].why) .. "）")
+    D.stop(0, nil)
 
     -- (nw-back) 後方淨空：問完被拒的下一步是倒車，不說
     s = arm(false)
     step(11000)
-    checkTrue(s.detourNone == true and s.blockRetryDone ~= true, "(nw-back) 前提：問完沒有別條路、還能倒車")
+    checkTrue(s.noRoadX ~= nil and s.blockRetryDone ~= true, "(nw-back) 前提：問完沒有別條路、還能倒車")
     step(100)
     step(100)
     checkTrue(s.mode ~= "follow" or s.recoverWhy ~= nil, "(nw-back) 真的接著倒車（" .. tostring(s.mode) .. "）")
@@ -13425,7 +13472,10 @@ function drive.scenarioNoWay()
     for _, c in ipairs({
         { "followHold", true, "會車、動物、玩家停等" }, { "areaWaitActive", true, "等前方區域載入" },
         { "returnHold", true, "回線停等" }, { "recoverWhy", "blocked-retry", "正要倒車" },
-        { "blockRetryDone", false, "還會再倒車" }, { "detourNone", false, "找到別條路" },
+        { "blockRetryDone", false, "還會再倒車" }, { "banFromRecovery", true, "碰撞後還會再試倒車" }, { "noRoadX", nil, "找到別條路" },
+        { "softHoldKind", "player", "前面有玩家" }, { "detourWait", { site = "sticky" }, "改道還在算" }, { "pendingDetour", true, "改道待換" },
+        { "cornerCutTried", { wait = "wide", due = nowMs }, "轉角外圈還沒判完" }, { "wideClearAt", s.episodeAttempts, "寬帶待確認" },
+        { "thinHold", { att = s.episodeAttempts }, "轉角窄線還沒放行" },
         { "pendingRouteWhy", "cut", "改線待換" }, { "intentShadow", "GO", "正要前進" },
         { "wideJudged", -1, "寬帶還沒判完" }, { "blocked", false, "沒有判堵" }, { "summon", {}, "召喚" },
     }) do
@@ -13434,6 +13484,11 @@ function drive.scenarioNoWay()
         checkTrue(not says(), "(nw-not) " .. c[3] .. "（" .. c[1] .. "）：不說")
         s[c[1]] = was
     end
+    s.blockRetryDone, s.banFromRecovery, s.episodeAttempts, s.wideJudged = false, true, 3, 3
+    s.noWayX = nil
+    checkTrue(says(), "(nw-not) 倒車額度用完：碰撞後的恢復也不會再倒，會說")
+    s.noWayOn, s.noWayX, s.noWayY, s.noWaySince = false, nil, nil, nil
+    s.blockRetryDone, s.banFromRecovery, s.episodeAttempts, s.wideJudged = true, false, 0, 0
     local realGate, bx, by = D.gateShutCell, s.blockHitX, s.blockHitY
     D.gateShutCell = function() return 20, 0 end
     checkTrue(not says(), "(nw-not) 等 Knox Pass 開門：不說")
@@ -13459,8 +13514,9 @@ function drive.scenarioNoWay()
 
     for _, y in ipairs(WALL) do drive.clearCell(20, y) end
     for _, y in ipairs({ -1, 0, 1 }) do drive.clearCell(7, y) end
-    MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.toastHold, MDADDiagnostics.toastDismiss, MDAD.HUD.autoDetour =
+    MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.toastNow, MDADDiagnostics.toastDismiss, MDAD.HUD.autoDetour =
         realEvent, realSample, realToast, realDismiss, oldAuto
+    HaloTextHelper.addBadText = realHalo
 end
 drive.scenarioNoWay()
 
@@ -39308,6 +39364,18 @@ function drive.scenarioCornerCut()
                 "(cut-comp-base) 可見前緣在 base 尾與前饋尾之間：base 照收、前饋那條沒覆蓋＝comp 0（剖面弧長 " .. string.format(
                     "%.2f→%.2f", sA, sZ) .. "、why=" .. tostring(why3) .. "、comp " .. tostring(c3 and c3.comp) .. "）")
         end
+    end
+    -- (cut-seen) 外圈的掃掠窗往 K 縮（T 在 K 前）：擋住車的那個點落在窗尾外時，掃掠延到它，不收正對著它的線（卡 #693）
+    do
+        local s1 = arm()
+        local g = gOf(s1)
+        g.uH = g.zarm + s1.bodyReach + s1.vehicleProfile.halfL - 0.5
+        snap(s1, { { 62.5, -g.uH } })
+        local why1 = Dr.cornerCutTry(s1, g, 2.5, 2.5, 9, 9)
+        g.uH, g.fails = nil, nil
+        local why0 = Dr.cornerCutTry(s1, g, 2.5, 2.5, 9, 9)
+        checkTrue(why0 == nil and why1 == "sweep", "(cut-seen) 錨在窗尾外：掃到它、不收（沒給錨 " .. tostring(why0)
+            .. "、給了 " .. tostring(why1) .. "）")
     end
     -- (cut-wall) 出臂窗尾之後的整寬牆（Drive.cutOutWall，1114m 從 cornerCutTry 拆出）＝不收（why=wall）；同一條線拿掉牆就收。
     --   牆在出臂 y −30（掃掠線尾之後，掃掠與覆蓋都碰不到）橫跨整個帶寬。違規證明：拿掉 wall 檢查＝紅（1017j 起就沒有測試鎖它）。

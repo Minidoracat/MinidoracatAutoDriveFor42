@@ -1180,6 +1180,12 @@ do
     MDADDiagnostics.toastDismiss(t)
     check(dismissed ~= nil and dismissed == t, "toastDismiss hands the same object to the framework")
     MinidoracatUI.v1.Toast.dismiss = nil
+    local n = #toasts
+    MinidoracatUI.v1.Toast.active = { 1, 2, 3 }
+    check(MDADDiagnostics.toastNow("hint", "bad", 9400) == nil and #toasts == n, "toastNow does not queue behind three toasts")
+    MinidoracatUI.v1.Toast.active = { 1, 2 }
+    check(MDADDiagnostics.toastNow("hint", "bad", 9400) ~= nil and #toasts == n + 1, "toastNow shows when a slot is free")
+    MinidoracatUI.v1.Toast.active = nil
 end
 MinidoracatUI.v1.Toast.show = function(opts) toasts[#toasts + 1] = opts return nil end
 toasts, halos = {}, {}
