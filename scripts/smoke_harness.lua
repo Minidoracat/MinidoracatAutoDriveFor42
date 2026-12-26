@@ -40277,7 +40277,8 @@ drive.scenarioCutTail()
 --   (ea-again)   換過之後再倒 4 m：量位置仍在直線上（橫偏不變）、不再換第二次。
 --   (ea-once)    同一個轉角同一次嘗試只換一次；下一次嘗試才再試。
 --   (ea-not)     沒倒過車、拖車、車在動、承諾中、車頭還差 30°、離太遠、還在直路、髮夾、入臂上車頭沒轉：都不換。
---   (ea-chain)   1227v：停留鏈還在而且還偏著門，先不換；對著門、或最後一次倒車後才換。拿掉這一條＝紅，拿掉額度出口＝紅。
+--   (ea-chain)   1227v：停留鏈還在而且還偏著門，先不換；對著門、最後一次倒車後、或後方堵住倒不了才換。拿掉這一條、額度出口、
+--                後方堵住的出口、那次重判，各自紅。
 --   (ea-owner)   1227ra：先前繞行留下的停留鏈、已讓位的 RETURN 不擋換線（1226z 從遠處開來 16/19 次被 laneChained 擋掉）；真的有主人
 --                （回線中、繞行中、交接停住）照舊作廢，交接停住時連排都不排；拖車出彎照舊看停留鏈。
 --   違規證明：拿掉 cornerCutPlan 的呼叫、episodeAttempts 門檻、拖車閘、車頭門檻、延長量、額度歸零，各自紅；takeTowExit 對 exit-arm 照舊
@@ -40493,7 +40494,27 @@ function drive.scenarioExitArm()
     checkEq(sk2 and sk2.why, "chain", "(ea-chain) 記 cut skip kind=exit-arm why=chain")
     s1.episodeAttempts = 3
     checkTrue(Dr.exitArmTry(s1, dveh, 0), "(ea-chain) 最後一次倒車後照樣換")
+    _, s1 = ask(CAR, 4.8, -1.2, 6, 1, nil, chain)
+    s1.laneChained = false
+    checkTrue(Dr.exitArmTry(s1, dveh, 0), "(ea-chain) 先等過、停留鏈後來解除：同一次倒車後照樣換")
     checkTrue((ask(CAR, 4.8, -0.2, 0, 1, nil, chain)), "(ea-chain) 差 0.2 m：第一次倒車後就換")
+    -- 後方堵住、倒不了：不等永遠不會來的下一次倒車（點雲沒變也要重判一次）
+    for y = -4, 2 do drive.putSolid(0, y, "ea_rear") end
+    local realSide = Dr.sideEscapeStart
+    Dr.sideEscapeStart = function() return false end
+    st = arm(CAR, 4.8, -0.45, 6, 1) -- 離入臂末端不到 0.5 m：轉角改線不接手，沒有別的東西會叫重判
+    st.laneChained = true
+    local waited, rearN = false, 0
+    checkTrue(rounds(12, function()
+        local a = cutEv("skip", "exit-arm")
+        waited = waited or a ~= nil and a.why == "chain"
+        return cutEv("commit", "exit-arm") ~= nil
+    end), "(ea-chain) 後方堵住：探過倒不了就換（mode=" .. tostring(st.mode) .. " wait=" .. tostring(st.waitAccumMs) .. "）")
+    for _, e in ipairs(events) do if e.name == "unstick" and e.a.phase == "rear-blocked" then rearN = rearN + 1 end end
+    checkTrue(waited and rearN == 1 and st.episodeAttempts == 1,
+        "(ea-chain) 前置：先等過、後探只失敗一次、沒扣倒車次數（" .. rearN .. "、" .. tostring(st.episodeAttempts) .. "）")
+    Dr.sideEscapeStart = realSide
+    world()
     -- (ea-target) 換目標：試過的轉角不算
     yes, s1 = ask(CAR, 4.8, -1.2, 6, 1)
     driveTick(dp, dveh)
