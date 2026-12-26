@@ -214,6 +214,7 @@ local EK = {
     "comp", "mo", -- 1114k：cut commit 的圓角追線落後前饋（m，右正、往彎外；0＝前饋過頭那條掃不過）與前饋過頭那條線的掃掠淨距
     -- 1225a 轉角外圈改線：side＝out（cut plan／commit／none／stop 是外圈那一輪；內圈的不帶）；next＝內圈 cut none 之後外圈怎麼辦
     -- （out＝同一次停車接著試、room＝先倒車補進場長、wide＝先升寬帶級）
+    -- 1227x 看出口的改線：side＝thru（cut plan／commit／none，與 trap＝為了看出口停在轉角前）；skip kind=look why=wait＝停著等太久、照舊承諾
     "side", "next",
     "fresh", "rcv", -- 1114l：cut commit 這次把判堵階梯歸零了沒（同一個 K 第一次承諾＝true）、承諾當下作廢的恢復請求原因（Drive.cutLadderReset）
     "rw", -- 1114n：cut none why=route 的拼不上理由（Drive.cutArmsAt 結構預檢：bend-in／bend-out／end）

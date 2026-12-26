@@ -682,6 +682,120 @@ function MDADCorridor.cornerCut(hx, hy, hr, hn, kx, ky, ix, iy, ox, oy, inner, n
 end
 
 -- ---------------------------------------------------------------------------
+-- 看出口的轉角改線（1227x，卡 #693；Driver Drive.cutSide 的 side="thru"）
+-- ---------------------------------------------------------------------------
+-- MDADCorridor.cornerThrough(hx, hy, hr, hn, kx, ky, ix, iy, ox, oy, needHalf, limIn, limOut, step, uCar, lCar, run, uNeed,
+--         arm, maxOut, sc)
+--     和 cornerCut 同一種線（入臂平移 l_in、出臂平移 l_out、在交點 T 轉彎），差在先看出口：出臂那條線要從轉完彎一路淨空到 uNeed
+--     （出臂座標，過下一關之後）才算候選；兩臂的左右側不限、可以混搭（德克丹檢查站往南：入臂靠北、出臂靠西）。
+--     uCar／lCar＝車在入臂座標的位置、run＝T 前至少要的進場長。每條平移線各看三級寬度（needHalf、＋0.45、＋0.9 m；最寬那級兩側
+--     2.1 m，圓角吃得到 rMin），整條都寬的先送（cost 每級減 THRU_WIDE_M）。逐點只掃一次，記「入臂線從車往前第一個擋點」
+--     「出臂線 uNeed 之前最後一個擋點」，配對時各比一次大小，不用每一對重走點雲。
+--     依 cost（|l_in − lCar|＋|l_out|，扣寬度）由小到大寫前 maxOut 條進 sc.lin／lout／cost；win／wout＝T 前後各 arm 內彎內側的
+--     淨空寬（同 cornerCut，圓角半徑用）。回 found, tried。零 table 配置。
+local THRU_TIER_M, THRU_TIERS, THRU_WIDE_M = 0.45, 3, 3
+function MDADCorridor.cornerThrough(hx, hy, hr, hn, kx, ky, ix, iy, ox, oy, needHalf, limIn, limOut, step,
+        uCar, lCar, run, uNeed, arm, maxOut, sc)
+    if type(hx) ~= "table" or type(hy) ~= "table" or type(sc) ~= "table" or type(sc.tIn) ~= "table" or type(sc.tOut) ~= "table"
+            or not isNum(hn) or hn < 0 or floor(hn) ~= hn or not isFinitePos(step) or not isFinitePos(needHalf)
+            or not isNum(maxOut) or maxOut < 1 or not (isNum(kx) and isNum(ky) and isNum(ix) and isNum(iy) and isNum(ox)
+                and isNum(oy) and isNum(limIn) and isNum(limOut) and isNum(uCar) and isNum(lCar) and isNum(run) and isNum(uNeed)
+                and isNum(arm)) then
+        return 0, 0
+    end
+    local sn, cs = ix * oy - iy * ox, ix * ox + iy * oy
+    if (sn < 0 and -sn or sn) < 0.2 then return 0, 0 end
+    local tIn, tOut = sc.tIn, sc.tOut
+    local iMax, jMax = floor(limIn / step + 1e-9), floor(limOut / step + 1e-9)
+    if iMax < 0 then iMax = 0 end
+    if jMax < 0 then jMax = 0 end
+    for q = 1, (2 * iMax + 1) * THRU_TIERS do tIn[q] = CUT_BIG end
+    for q = 1, (2 * jMax + 1) * THRU_TIERS do tOut[q] = -CUT_BIG end
+    local wide = needHalf + THRU_TIER_M * (THRU_TIERS - 1)
+    for p = 1, hn do
+        local dx, dy = hx[p] - kx, hy[p] - ky
+        if dx * 0 ~= 0 or dy * 0 ~= 0 then return 0, 0 end
+        local r = hr and hr[p] or OBS_HALF
+        if type(r) ~= "number" or r ~= r or r < 0 then r = OBS_HALF end
+        for k = 1, 2 do
+            local ax, ay, lim, tab, m = ix, iy, limIn, tIn, iMax
+            if k == 2 then ax, ay, lim, tab, m = ox, oy, limOut, tOut, jMax end
+            local u, v = dx * ax + dy * ay, -dx * ay + dy * ax
+            if v < lim + r + wide and v > -lim - r - wide and (k == 1 and u > uCar or k == 2 and u <= uNeed) then
+                local lo, hi = -floor((r + wide - v) / step), floor((v + r + wide) / step)
+                if lo < -m then lo = -m end
+                if hi > m then hi = m end
+                for i = lo, hi do
+                    local d = v - i * step
+                    if d < 0 then d = -d end
+                    -- 車還在斜切過去的那段（每橫移 1 m 給 2 m）不算這條線的
+                    local side = i * step - lCar
+                    if side < 0 then side = -side end
+                    if k == 2 or u > uCar + 2 * side then
+                        for t = 0, THRU_TIERS - 1 do
+                            if d < r + needHalf + THRU_TIER_M * t then
+                                local q = (i + m) * THRU_TIERS + t + 1
+                                if k == 1 then
+                                    if u < tab[q] then tab[q] = u end
+                                elseif u > tab[q] then
+                                    tab[q] = u
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local oLin, oLout, oCost, oWin, oWout = sc.lin, sc.lout, sc.cost, sc.win, sc.wout
+    local found, tried, inner = 0, 0, sn > 0 and 1 or -1
+    for i = -iMax, iMax do
+        local lin = i * step
+        for j = -jMax, jMax do
+            local lout = j * step
+            tried = tried + 1
+            local ut = (lout - lin * cs) / -sn
+            local upt = lin * sn + ut * cs
+            if ut - uCar >= run then
+                local tier = -1
+                for t = 0, THRU_TIERS - 1 do
+                    if ut + needHalf >= tIn[(i + iMax) * THRU_TIERS + t + 1]
+                            or upt - needHalf <= tOut[(j + jMax) * THRU_TIERS + t + 1] then break end
+                    tier = t
+                end
+                if tier >= 0 then
+                    local side = lin - lCar
+                    local cost = (side < 0 and -side or side) + (lout < 0 and -lout or lout) - THRU_WIDE_M * tier
+                    local at = found + 1
+                    while at > 1 and oCost[at - 1] > cost do at = at - 1 end
+                    if at <= maxOut then
+                        if found < maxOut then found = found + 1 end
+                        for q = found, at + 1, -1 do oLin[q], oLout[q], oCost[q] = oLin[q - 1], oLout[q - 1], oCost[q - 1] end
+                        oLin[at], oLout[at], oCost[at] = lin, lout, cost
+                    end
+                end
+            end
+        end
+    end
+    for q = 1, found do
+        local lin, lout, win, wout = oLin[q], oLout[q], CUT_BIG, CUT_BIG
+        local ut = (lout - lin * cs) / -sn
+        local upt = lin * sn + ut * cs
+        for p = 1, hn do
+            local dx, dy = hx[p] - kx, hy[p] - ky
+            local r = hr and hr[p] or OBS_HALF
+            if type(r) ~= "number" or r ~= r or r < 0 then r = OBS_HALF end
+            local u, d = dx * ix + dy * iy, (-dx * iy + dy * ix - lin) * inner - r
+            if d > 0 and d < win and u >= ut - arm and u <= ut + needHalf then win = d end
+            u, d = dx * ox + dy * oy, (-dx * oy + dy * ox - lout) * inner - r
+            if d > 0 and d < wout and u >= upt - needHalf and u <= upt + arm then wout = d end
+        end
+        oWin[q], oWout[q] = win, wout
+    end
+    return found, tried
+end
+
+-- ---------------------------------------------------------------------------
 -- 殭屍軟縫（2026-09-06；殭屍當「軟縫」處理：只出一個橫向目標，
 -- 不動 commit／掃掠體系）
 -- ---------------------------------------------------------------------------
