@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1226y"
+Drive.REV = "1226z"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -17358,8 +17358,8 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     if not s.blocked or not sen.ready or type(route) ~= "table" or type(route.pts) ~= "table"
             or not th and not (finite(hx) and finite(hy)) then return end
     if s.tow and Drive.towExitTry(s, vehicle, playerNum) then return end
-    -- 擋著窄線＝普通候選過得去，不是真堵：不換量位置的基準（換了會丟掉那條線）；放行後真的堵住才換（1226y）
-    if not th and Drive.exitArmTry(s, vehicle, playerNum) then return end
+    -- 擋著窄線、或放行了還沒重判＝普通候選可能過得去：不換量位置的基準（換了會丟掉那條線）；重判後真的堵住才換（1226y、1226z）
+    if not Drive.thinBusy(s) and Drive.exitArmTry(s, vehicle, playerNum) then return end
     local pts, vx, vy = route.pts, vehicle:getX(), vehicle:getY()
     local R0 = vp.rMin * TUNE.KIN_PROOF_RMIN_K
     local lat = sen.corridorHalf or MDADSensor.CORRIDOR_HALF

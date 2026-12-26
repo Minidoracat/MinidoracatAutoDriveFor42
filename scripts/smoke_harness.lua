@@ -40007,7 +40007,7 @@ function drive.scenarioExitArm()
     s1.episodeAttempts = 2
     checkTrue(yes and Dr.exitArmTry(s1, dveh, 0), "(ea-once) 下一次倒車後才再試")
     -- (ea-thin) 轉角窄線先停下找更寬的（Drive.thinFirst）擋著時也叫判堵，但那條線開得過去：不換量法；放行後真的堵住才換。
-    -- 違規證明：cornerCutPlan 不看 th 就叫 exitArmTry＝紅
+    -- 違規證明：cornerCutPlan 不看 th 就叫 exitArmTry＝紅；只看 th、不看放行後還沒重判（retry）＝紅
     yes, s1 = ask(CAR, 4.8, -1.2, 6, 1, nil, function(q)
         q.thinHold = { kx = 4.93, ky = 0, att = 1, x = 8, y = 0, w = 0.2, lvl = 1, stamp = q.sensor.stamp }
         q.sensor.hardX[1], q.sensor.hardY[1], q.sensor.hardR[1] = 10.5, 1.5, 0.5
@@ -40019,7 +40019,11 @@ function drive.scenarioExitArm()
     checkTrue(cutEv("commit", "exit-arm") == nil and s1.towExit == nil and s1.exitArmTried == nil,
         "(ea-thin) 擋著窄線：不換量位置的基準")
     checkTrue(cutEv("thin") ~= nil or s1.thinHold.done ~= true, "(ea-thin) 窄線照自己的出口結束")
-    s1.thinHold.done, s1.thinHold.retry, s1.cornerCut, s1.pendingRouteWhy = true, false, nil, nil
+    s1.thinHold.done, s1.thinHold.retry, s1.thinHold.lvl, s1.cornerCut, s1.pendingRouteWhy = true, true, 0, nil, nil
+    Dr.cornerCutPlan(s1, dveh, 0)
+    checkTrue(cutEv("commit", "exit-arm") == nil and s1.towExit == nil and s1.exitArmTried == nil,
+        "(ea-thin) 逾時放行、還沒回一般帶重判：不換量位置的基準")
+    s1.thinHold.retry, s1.cornerCut, s1.pendingRouteWhy = false, nil, nil
     Dr.cornerCutPlan(s1, dveh, 0)
     checkTrue(cutEv("commit", "exit-arm") ~= nil and s1.towExit ~= nil, "(ea-thin) 放行後真的堵住：照樣換")
     -- (ea-not)
