@@ -29,7 +29,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3792675881
 [list]
 [*] [b]In the vehicle[/b]: the GPS and the Autopilot Module each have a part slot on supported vehicles; install or remove them by right-clicking the vehicle or in Vehicle Mechanics.
 [*] [b]Vehicles without the slots[/b]: those with no battery, no usable installation area or more than 253 parts of their own.
-[*] [b]Very long vehicles[/b]: for example, the ANCHOR mobile base mod (about 10 m) can be fitted and driven, but it may scrape or get stuck in right-angle turns, so keep an eye on it.
+[*] [b]Very long vehicles[/b]: for example, the ANCHOR mobile base mod (about 10 m) can be fitted and driven. It slows down and turns in early at a right-angle turn into a narrow road, but it may still hit lampposts or signs at right-angle turns between wide roads or when turning around on a narrow road, so keep an eye on it.
 [*] [b]Removal[/b]: keeps charge and data.
 [*] [b]Handheld GPS[/b]: also works from your inventory with a battery; it drains only its own battery but still adds the GPS fuel cost.
 [*] [b]Sandbox toggles[/b]: separate ones for crafting and loot spawns.
@@ -233,6 +233,7 @@ Plus a screwdriver.
 [*] [b]Whole road blocked, shoulders included[/b]: goes around across grass or open ground, driving straight over bushes.
 [*] [b]Automatic reroute[/b]: if it still can't pass, it takes a route around the blockage ("Reroute automatically when blocked", can be turned off).
 [*] [b]Manual reroute[/b]: when it brakes to a stop for a blockage, a [b]Reroute[/b] button appears on the HUD.
+[*] [b]Stuck in a right-angle turn[/b]: before handing back, it searches once more for a route that avoids that turn (not while towing).
 [*] [b]Hand back[/b]: only with no route.
 [/list]
 [h3]Towing a trailer[/h3]
