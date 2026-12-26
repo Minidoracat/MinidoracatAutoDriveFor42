@@ -1749,7 +1749,7 @@ end
 -- 段 j 尾端的折點這一刻套不套特長車急折：longBend 之外還看承諾線。
 -- 繞行側移已開始、折點在承諾線裡時照線走，不套（同 control 反折切線的條件）：只提早起彎、不瞄出彎臂更糟。停留線從車位就開始
 -- 換道（offA 是候選的名義起點，setOffset 的 offStay），一律照線走。
--- gap：車到折點還有幾公尺（沿入彎臂）；提早壓速傳 nil，下面三項都不看。
+-- gap：車到折點還有幾公尺（沿線）；提早壓速傳 nil，下面三項都不看。
 -- 1 離折點 3–6 m（6＝原放行距）才要開始瞄的先照舊規則往前，剩 3 m 再打滿；上一幀已在瞄（kinkLongPrev）就繼續。倒車後的車頭
 --   多半已轉 40–60°：4 m 起步就打滿，6/6 切到彎內側的路牌；3 m 內才起步，打滿 13/14 過，照舊規則只有 9/17（往外打，頂到
 --   燈柱或又得倒車）（9950X3D 1226j–n）。上一幀瞄的是前一個彎也算：S 彎換臂時，下一個折點會從 12 m 一幀跳到 5.9 m。
@@ -1843,8 +1843,9 @@ local function kinkHandover(profile, state, idx, x, y, heading)
             near = dx0 * dx0 + dy0 * dy0 <= reach * reach
         end
         if near then
-            local join, shift, _, bIn = kinkRelease(profile, state, j, turn,
-                (px[i] - x) * cos(segH[j]) + (py[i] - y) * sin(segH[j]))
+            local t = (x - px[idx]) * cos(segH[idx]) + (y - py[idx]) * sin(segH[idx])
+            t = t < 0 and 0 or t > profile.segLen[idx] and profile.segLen[idx] or t -- 同 control 的 sNow（可能隔著短樁）
+            local join, shift, _, bIn = kinkRelease(profile, state, j, turn, profile.s[i] - profile.s[idx] - t)
             local cx, cy = px[i], py[i]
             if shift < 0 then
                 local h = segH[j]

@@ -29120,7 +29120,7 @@ drive.scenarioStuckDetour()
 -- 那段路再問一次。假主 MOD 照真的軟封鎖：每條候選線算穿不穿圈，挑第一條不穿的，都穿就回第一條帶 avoidPenalty。
 -- 違規證明（鏡像）：拿掉第二問＝(ca-ok)／(ca-pend) 紅；第一問就用新圈＝(ca-first) 紅；拿掉 tow／uturn／summon 閘＝(ca-skip) 紅；
 -- 拿掉折角閘＝(ca-straight)／(ca-bend) 紅；拿掉 approach＝(ca-approach) 紅；拿掉 target＝(ca-target) 紅；拿掉折點驗收＝(ca-miss) 紅；
--- 第二問重入時當成第一問＝(ca-pend) 紅；第二問照帶沒幫上忙的圈／一律不帶舊圈／只比轉折點＝(ca-old) 紅；detourWaitTick 不認 alt＝(ca-pend-hold) 紅。
+-- 第二問重入時當成第一問＝(ca-pend) 紅；第二問照帶沒幫上忙的圈／一律不帶舊圈／只比一個方向＝(ca-old) 紅；detourWaitTick 不認 alt＝(ca-pend-hold) 紅。
 function drive.scenarioCornerDetour()
     scenario("交還前改道卡在直角彎：第一問被拒才把避讓圈移到轉彎後那段路再問一次，其他情況照舊")
     local nav, Dr = drive.nav, MDAD.Drive
@@ -29246,9 +29246,14 @@ function drive.scenarioCornerDetour()
     e = again(nil, 1, -5)
     checkTrue(Dr.isActive(0) and #calls == 2 and nav.route == north and s.avoidHist == nil,
         "(ca-old) 上次改到的還是同一個彎：第二問照樣直走離開（why=" .. tostring(e.why) .. "）")
-    e = again(road(-60, 0, 120, 0, 120, 100, 0, 100), 10, 0)
-    checkTrue(not Dr.isActive(0) and commits == 1 and e.why == "again",
-        "(ca-old) 上次是從直走改成轉彎：不折回直走的堵點（why=" .. tostring(e.why) .. "）")
+    for _, base in ipairs({ road(-60, 0, 120, 0, 120, 100, 0, 100), road(-60, 0, 20, 0, 20, 50, 0, 50, 0, 100) }) do
+        e = again(base, 10, 0) -- 第二條：直走繞一個街廓再接回轉彎那條，新線的轉折點全在舊線上
+        checkTrue(not Dr.isActive(0) and commits == 1 and e.why == "again",
+            "(ca-old) 上次是從直走改成轉彎：不折回直走的堵點（why=" .. tostring(e.why) .. "）")
+    end
+
+    checkTrue(not Dr.sameRoad(road(-10, 0, 0, 0, 0, 10, -40, 10, -40, 90, 0, 90, 0, 100), road(-60, 0, 0, 0, 0, 100), -10, 0),
+        "(ca-old) 過彎後繞一個街廓再接回來＝有幫上忙，那圈照帶")
 
     -- (ca-first) 第一問就有路：結果與現行相同、不問第二次
     roads = { ax, back }
