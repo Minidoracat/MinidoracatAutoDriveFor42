@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1226z"
+Drive.REV = "1226za"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -7442,53 +7442,65 @@ function Drive.softGentleCap(s, playerNum, capIn, whyIn)
     return capIn, whyIn
 end
 
--- 每幀重看上一輪收到的玩家：掃描一輪約 0.3 秒，人剛起步那一刻等下一輪就晚了。開始往旁邊走、或換了方向就馬上重判一次停等。
+-- 每幀重看上一輪收到的玩家：掃描一輪約 0.3 秒，人剛起步或轉向的那一刻等下一輪就晚了。有人往旁邊走，就用他現在的位置與方向重判停等。
 function Drive.walkinFrame(s, now, speedKmh)
     local sen, again = s.sensor, false
     if not sen then return end
     for i = 1, sen.stopN do
         local mo = sen.stopMo[i]
-        if mo ~= nil then
-            local go = MDADSensor.playerGo(sen, mo, sen.stopNx[i], sen.stopNy[i], now)
-            if go ~= 0 and go * sen.stopGo[i] <= 0 then sen.stopGo[i], again = go, true end
+        if mo ~= nil and MDADSensor.softKindOf(mo, s.vehicle) ~= "player" then
+            sen.stopMo[i], sen.stopGo[i], sen.stopVl[i] = nil, 0, 0 -- 兩輪之間上車（封包位置跳到車上）或死亡：不是走動，等下一輪
+        elseif mo ~= nil then
+            local nx, ny = sen.stopNx[i], sen.stopNy[i]
+            local go, x, y = MDADSensor.playerGo(sen, mo, nx, ny, now)
+            if go ~= 0 then
+                sen.stopGo[i], sen.stopTl[i], again = go, x * nx + y * ny - sen.stopNc[i], true
+            end
         end
     end
     if again then Drive.softStopScan(s, speedKmh) end
 end
 
--- 停等中的玩家從掃描消失（車身已到他旁邊、或被車頭蓋住）不等於他走開了：看得到他在線外就照舊放行；看不到就先煞住，最多再等
--- WALKIN_HOLD_MS；最新封包說他還在車頭前就一直等（共用停等預算到期照舊交還）。死亡、上車、進自己的車廂、離線＝放行。
--- 回本幀的停等目標 (弧長, 種類)。
-function Drive.walkinHold(s, now, zs, kind)
-    s.walkinUnseen = nil
-    if kind == "player" then
-        s.walkinAt, s.walkinMo = now, s.softStopMo
-        return zs, kind
-    end
-    local mo, v, vp = s.walkinMo, s.vehicle, s.vehicleProfile
-    if mo == nil then return zs, kind end
-    if s.softHoldKind ~= "player" or not s.softHoldStarted or s.fstate.rotating or mo:getCurrentSquare() == nil
-            or MDADSensor.softKindOf(mo, v) ~= "player" then
-        s.walkinMo = nil
-        return zs, kind
-    end
-    local px, py = MDADSensor.playerNow(mo)
+-- 點 (x, y) 是不是在車頭前：車身寬加人的半徑、車頭前 SOFT_STOP_GAP_M 以內。
+function Drive.atHood(v, vp, x, y)
     local f = BaseVehicle.allocVector3f()
     v:getForwardVector(f)
-    local dx, dy, fx, fy = px - v:getX(), py - v:getY(), f:x(), f:z()
+    local dx, dy, fx, fy = x - v:getX(), y - v:getY(), f:x(), f:z()
     BaseVehicle.releaseVector3f(f)
     local along, off = dx * fx + dy * fy, dx * fy - dy * fx
     local R = vp.halfW + MDADCorridor.ZOMBIE_R + MDADCorridor.ZOMBIE_MARGIN
-    if along > 0 and along < vp.halfL + TUNE.SOFT_STOP_GAP_M and off > -R and off < R then
-        s.walkinAt = now
-    else
+    return along > 0 and along < vp.halfL + TUNE.SOFT_STOP_GAP_M and off > -R and off < R
+end
+
+-- 停等中的玩家從掃描消失（車身已到他旁邊、或被車頭蓋住）不等於他走開了：看得到他在線外就照舊放行；看不到就先煞住，最多再等
+-- WALKIN_HOLD_MS；最新封包（原位置或外推位置）說他還在車頭前就一直等（共用停等預算到期照舊交還）。死亡、上車、進自己的車廂、離線、
+-- 上下樓＝放行。前方另外有人或動物擋線，也要等這個人確定走開才換過去。回本幀的停等目標 (弧長, 種類)。
+function Drive.walkinHold(s, now, zs, kind)
+    s.walkinUnseen = nil
+    local mo, v = s.walkinMo, s.vehicle
+    if mo ~= nil and (kind ~= "player" or s.softStopMo ~= mo) and s.softHoldKind == "player" and s.softHoldStarted
+            and not s.fstate.rotating and mo:getCurrentSquare() ~= nil and math.floor(mo:getZ()) == math.floor(v:getZ())
+            and MDADSensor.softKindOf(mo, v) == "player" then
+        local tx, ty, rx, ry = MDADSensor.playerNow(mo)
+        local seen = false
         for i = 1, s.sensor.stopN do
-            if s.sensor.stopMo[i] == mo then return zs, kind end
+            if s.sensor.stopMo[i] == mo then seen = true end
         end
-        if now - s.walkinAt > TUNE.WALKIN_HOLD_MS then return zs, kind end
+        local hood = Drive.atHood(v, s.vehicleProfile, tx, ty) or not seen and Drive.atHood(v, s.vehicleProfile, rx, ry)
+        if hood then s.walkinAt = now end
+        if hood or not seen and math.abs(now - s.walkinAt) <= TUNE.WALKIN_HOLD_MS then
+            s.walkinUnseen = true
+            return s.lastSNow + s.vehicleProfile.halfL, "player"
+        end
     end
-    s.walkinUnseen = true
-    return s.lastSNow + vp.halfL, "player"
+    s.walkinMo = kind == "player" and s.softStopMo or nil
+    s.walkinAt = now
+    return zs, kind
+end
+
+-- 清掉選定的停等目標（弧長座標換了、或車已經被開到別處）：等新一輪掃完再判。
+function Drive.softStopClear(s)
+    s.softStopS, s.softStopKind, s.softStopMo, s.softStopGo, s.walkinMo = nil, nil, nil, nil, nil
 end
 
 -- 每幀的動物／玩家停等帽：與呼叫端目前的 sensor cap（capIn／whyIn）取小後回 (cap, 理由)；合法停等時設
@@ -18862,6 +18874,7 @@ local function stepUnstick(s, vehicle, playerNum, now)
         s.progressState = "disarmed"
         if s.sensor and type(MDADSensor) == "table"
                 and type(MDADSensor.reset) == "function" then MDADSensor.reset(s.sensor) end
+        Drive.softStopClear(s)
         s.mode = s.profile.ready == true and "follow" or "build"
         -- 1013c 分段倒車：uturn-room 這一段倒成了＝倒車時間不補進停等預算（成功不受罰；分段不會在中途被 15 秒交還），
         -- 記這次調頭已倒距離；調頭中每次倒車成功都等車周重探（rotateProbe 把 "probe" 放回 false）才再算下一段
@@ -19174,6 +19187,7 @@ function Drive.rehitchDone(s, playerNum, vehicle, now)
     s.blocked, s.blockFixed, s.blockedNotified, s.currentBlocked = false, false, false, false
     s.planSig, s.clearStreak = -1, 0
     if s.sensor and type(MDADSensor) == "table" and type(MDADSensor.reset) == "function" then MDADSensor.reset(s.sensor) end
+    Drive.softStopClear(s)
     invalidateReturnControl(s) -- 須在感知重設之後（同讓位恢復）
     Drive.invalidateCommandState(s, vehicle:getCurrentSpeedKmHour(), "TRACK")
     s.progressState, s.progressSince, s.routeFarSince = "disarmed", 0, 0
@@ -21828,6 +21842,7 @@ function Drive.resumeReset(s, vehicle)
     if s.sensor and type(MDADSensor) == "table" and type(MDADSensor.reset) == "function" then
         MDADSensor.reset(s.sensor)
     end
+    Drive.softStopClear(s)
     -- RETURN 的掃描帶錨在這裡重設（內含 Sensor reset 後寫 scanBias），須排在上面的感知重設之後
     invalidateReturnControl(s)
     Drive.invalidateCommandState(s, vehicle:getCurrentSpeedKmHour(), "TRACK")
@@ -22621,8 +22636,7 @@ local function onPlayerUpdate(player, viaTick)
             s.targetPrev, s.steerPrev = 0, 0
             s.clearStreak = 0
             s.followHold = false
-            s.softStopS, s.softStopKind = nil, nil -- 舊路線弧長；新路線首輪掃完再判
-            s.softStopMo, s.softStopGo, s.walkinMo = nil, nil, nil
+            Drive.softStopClear(s) -- 舊路線弧長；新路線首輪掃完再判
             s.softGentleS, s.softAnimalAnchorS = nil, nil -- 同上（弧長座標系換了）
             -- 同目標 route cutover **不清停等預算**（階段 2 主體 1：這正是舊制
             -- 40s+ 續命的其中一條逃逸路徑）；但下面 lastSNow 歸零＝換了弧長

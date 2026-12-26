@@ -7307,6 +7307,7 @@ function drive.putMoving(x, y, mv)
         mv.getY = function() return wy end
     end
     if mv.getCurrentSquare == nil then mv.getCurrentSquare = function() return sq end end -- 引擎：在地圖上就有，離線才是 nil
+    if mv.getZ == nil then mv.getZ = function() return 0 end end
     sq._mv[#sq._mv + 1] = mv
 end
 
@@ -9737,13 +9738,18 @@ drive.scenarioSoftArbiter()
 -- (walkin) issue #17：玩家往車道走就先停；停等中看不到人先別走。fixture 用單人遊戲（沒有封包，看實際位移；封包讀法在 test_sensor）。
 --   (walkin-stand)／(walkin-along)／(walkin-out) 站著、沿路走、往外走都不停
 --   (walkin-go) 往車道動 1.5 公分，不用等下一輪掃描就停；殭屍、牛同樣動法不停（判斷不變）
+--   (walkin-turn) 先斜走、再直直走進車道：轉向那一刻就停　(walkin-board) 兩輪之間上了路邊的車：不停
 --   (walkin-pause) 走幾步又停在路邊：1 秒後放行
 --   (walkin-side) 車道偏右、人在左側路肩（帶外）也停
 --   (walkin-gone) 停等中從掃描消失、不在車頭前：最多再等 2 秒就走；上車、離線、死亡、換路線＝馬上放行
 --   (walkin-hood) 消失但還在車頭前：一直等，停等預算到期以 PlayerBlockStop 交還；後面另有牛也不改成爬過去
+--   (walkin-two) 消失但還在車頭前、遠處另有一個人擋線：不改等遠的那個　(walkin-real) 外推說他離開、封包原位置還在車頭前：照等
+--   (walkin-floor) 同一點但上了樓＝放行　(walkin-resume) 手動開過去再放手：不為車後的人停
 --   (walkin-seen) 看得到他已經走到線外：馬上放行
 -- 違規證明（temp/vp_issue17.py）：不每幀重看＝(walkin-go) 紅；猜車先過＝(walkin-pause)(walkin-side) 紅；記住不過期＝(walkin-pause) 紅；看不到就放行＝(walkin-gone)(walkin-hood) 紅；
--- 不設上限＝(walkin-gone) 紅；不看車頭前＝(walkin-hood) 紅；不看上車離線＝(walkin-left) 紅；cutover 不清＝(walkin-cut) 紅。
+-- 不設上限＝(walkin-gone) 紅；不看車頭前＝(walkin-hood) 紅；不看上車離線＝(walkin-left) 紅；cutover 不清＝(walkin-cut) 紅；
+-- 同方向不重看＝(walkin-turn) 紅；兩輪之間上車不排除＝(walkin-board) 紅；遠的人蓋過藏著的人＝(walkin-two) 紅；只看外推＝(walkin-real) 紅；不看樓層＝(walkin-floor) 紅；
+-- 放手恢復不清＝(walkin-resume) 紅。
 function drive.scenarioWalkin()
     scenario("issue #17 玩家往車道走先停、停等中看不到人先別走")
     local T = MDAD.Drive.debugTune()
@@ -9755,7 +9761,7 @@ function drive.scenarioWalkin()
             getX = function() return W.x end, getY = function() return W.l end, isDead = function() return W.dead == true end,
             getVehicle = function() return W.veh end, isHeld = function() return false end,
             getData = function() return { getWeight = function() return 500 end } end,
-            getCurrentSquare = function() return W.off ~= true and {} or nil end }
+            getCurrentSquare = function() return W.off ~= true and {} or nil end, getZ = function() return W.z or 0 end }
         drive.putMoving(math.floor(W.x), math.floor(W.l), W.mo)
     end
     local function arm(x, l, class)
@@ -9802,6 +9808,20 @@ function drive.scenarioWalkin()
         drive.scanRound(true)
         checkTrue(other.softStopKind == nil, "(walkin-go) " .. class .. " 同樣動法不停（判斷不變）")
     end
+
+    -- 斜走時外推碰不到車道、不停；轉成直直走進來，不用等下一輪
+    s = arm(22.5, -side - 1.6)
+    W.x, W.l = W.x + 0.09, W.l + 0.04
+    tick()
+    checkTrue((s.sensor.stopGo[1] or 0) > 0.35 and s.softStopKind == nil, "(walkin-turn) 前置：斜走不停（go "
+        .. tostring(s.sensor.stopGo[1]) .. "）")
+    W.l = W.l + 0.04
+    tick()
+    checkTrue(s.softStopKind == "player", "(walkin-turn) 轉成直直走進車道：這一幀就停")
+    s = arm(22.5, -side)
+    W.veh, W.l = {}, W.l + 1
+    tick()
+    checkTrue(s.softStopKind == nil and s.sensor.stopMo[1] == nil, "(walkin-board) 上了停在路邊的車：不停")
 
     -- 走幾步又停
     s = arm(22.5, -side)
@@ -9860,6 +9880,13 @@ function drive.scenarioWalkin()
     tick(300)
     checkTrue(s.routeGen ~= gen and s.walkinMo == nil and s.softStopMo == nil, "(walkin-cut) 換路線：清掉停等的人")
 
+    parked()
+    W.x, W.l = 22.5, 7.5
+    dveh._x = dveh._x + 20
+    MDAD.Drive.resumeReset(s, dveh)
+    tick()
+    checkTrue(s.softHoldKind == nil, "(walkin-resume) 手動開過去再放手：不為車後的人停")
+
     -- 看得到他已經走到線外
     parked()
     W.l = side + 0.3
@@ -9869,7 +9896,33 @@ function drive.scenarioWalkin()
     checkTrue(s.sensor.stopN == 1 and s.softHoldKind == nil and not s.followHold,
         "(walkin-seen) 看得到他在線外：馬上放行（kind " .. tostring(s.softHoldKind) .. "）")
 
-    -- 消失但還在車頭前
+    -- 消失但還在車頭前：遠處另有人擋線、封包只有原位置還在、上了樓
+    parked()
+    W.x = dveh._x + 1.5
+    drive.putSolid(38, 3, "soft_wall_r"); drive.putSolid(38, -4, "soft_wall_l") -- 兩旁有牆：閃不開
+    drive.putMoving(38, 0, { _class = "IsoPlayer", _isa = { IsoPlayer = true }, isDead = function() return false end,
+        getVehicle = function() return nil end })
+    rounds(T.WALKIN_HOLD_MS + 1500)
+    checkTrue(s.softStopMo ~= nil and s.softStopMo ~= W.mo and s.softHoldKind == "player" and s.followHold
+            and s.walkinMo == W.mo and s.softStopCapKmh == 0,
+        "(walkin-two) 遠處另有一個人擋線：照樣等車頭前這個（cap " .. tostring(s.softStopCapKmh) .. "）")
+    W.x, W.l = 22.5, 7.5
+    rounds(T.WALKIN_HOLD_MS + 300)
+    checkTrue(s.walkinMo == s.softStopMo and not s.followHold, "(walkin-two) 這個人走開了：換成等遠的那個，車往前開")
+    local playerNow = MDADSensor.playerNow
+    parked()
+    W.x, W.l = 22.5, 7.5
+    MDADSensor.playerNow = function(mo)
+        if mo == W.mo then return dveh._x + 1.5, 2.5, dveh._x + 1.5, 0.5 end
+        return playerNow(mo)
+    end
+    rounds(T.WALKIN_HOLD_MS + 1500)
+    checkTrue(s.softHoldKind == "player" and s.followHold, "(walkin-real) 封包原位置還在車頭前：照等")
+    W.z = 1
+    tick()
+    checkTrue(s.softHoldKind == nil and not s.followHold, "(walkin-floor) 上了樓：馬上放行")
+    MDADSensor.playerNow = playerNow
+
     parked()
     W.x = dveh._x + 1.5 -- 被車頭蓋住：在掃描起點 2 公尺之內
     local wx, wl = W.x, W.l
@@ -9883,18 +9936,22 @@ function drive.scenarioWalkin()
         "(walkin-hood) 還在車頭前：一直等、後面的牛不讓車爬過去（kind " .. tostring(s.softHoldKind) .. "、crawl "
         .. tostring(s.softCrawl) .. "）")
     clearList(halos)
-    local waited, moved = 0, false
+    local waited, moved = s.waitAccumMs, false
     while waited <= T.WAIT_TIMEOUT_MS + 3000 and MDAD.Drive.isActive(0) do
         nowMs = nowMs + 250
+        driveReset(dveh)
         driveTick(dp, dveh)
         waited = waited + 250
-        if s.softCrawl or s.mode == "unstick" then moved = true end
+        if MDAD.Drive.isActive(0) and (not s.followHold or s.softCrawl or s.mode == "unstick" or s.softStopCapKmh ~= 0) then
+            moved = true
+        end
     end
     local handed = false
     for _, h in ipairs(halos) do
         if noteReason(h.text) == "UI_MinidoracatAutoDrive_PlayerBlockStop" then handed = true end
     end
-    checkTrue(not MDAD.Drive.isActive(0) and handed and not moved,
+    checkTrue(not MDAD.Drive.isActive(0) and handed and not moved and waited >= T.WAIT_TIMEOUT_MS - 500
+            and waited <= T.WAIT_TIMEOUT_MS + 500,
         "(walkin-hood) 停等預算到期以 PlayerBlockStop 交還、期間不動車（等了 " .. waited .. "ms）")
 
     drive.fillWorld(-2, 70, -7, 7)

@@ -1124,7 +1124,8 @@ end
 -- issue #17：玩家往車道走。別的電腦上的玩家讀最新封包（getPlayerInfo，Java Float 物件），看他往哪邊走；看人的範圍放寬到整條掃描帶。
 -- 違規證明（temp/vp_issue17.py）：不轉數字＝(float) 紅；門檻改 2 公分＝(first) 紅；看外推位置的前後差＝(away) 紅；看面向＝當掉；
 -- 不記住＝(keep) 紅；離開再回來沿用舊位置＝(gap) 紅；單人遊戲或本機玩家也讀封包＝當掉；範圍不放寬、帶外也收動物殭屍＝(band) 紅；帶外的人進點陣＝(band-only) 紅；
--- 帶外不限名額＝(crowd) 紅；reset 不清＝(reset) 紅。
+-- 帶外不限名額＝(crowd) 紅；帶內帶外共用名額＝(mix) 紅；reset 不清＝(reset) 紅；離開的人留著＝(gone) 紅；傳送的位移當速度＝(jump) 紅；
+-- 斷線時外推停住還算走＝(frozen) 紅；方向存成對路線的投影＝(curve) 紅；下車後的第一個封包算走＝(exit) 紅。
 local function scenarioPlayerWalk()
     scenario("issue #17 玩家往車道走：封包讀法、走向、記住 1 秒、看人範圍、名額")
     resetWorld()
@@ -1137,7 +1138,7 @@ local function scenarioPlayerWalk()
         function p:getY() return Y0 + self.l end
         function p:isDead() return false end
         function p:getVehicle() return nil end
-        function p:isLocalPlayer() return self.here == true end
+        function p:isRemote() return self.here ~= true end
         function p:getForwardDirectionX() error("(face) 不能看角色面向") end
         p.getForwardDirectionY, p.isPlayerMoving = p.getForwardDirectionX, p.getForwardDirectionX
         return p
@@ -1185,6 +1186,28 @@ local function scenarioPlayerWalk()
     checkEq(go(p), 0, "(jump) 一次移 4 公尺是傳送，不算走")
     packet(p, 0.45)
     checkTrue(go(p) < -0.9, "(jump) 傳送後照新位置繼續看")
+    -- 斷線：外推停在半路，與封包位置一直差同一段
+    p = ped(30, -4.5)
+    go(p)
+    packet(p, -4.3, -2.6)
+    checkTrue(go(p) > 0.9 and go(p, 900) > 0.9, "(frozen) 外推停住 1 秒內還算在走")
+    checkEq(go(p, 110), 0, "(frozen) 外推停住滿 1 秒：不算在走")
+    -- 彎道：剛在弧段看到他沿著出彎方向走，到了直路上他就是沿路走
+    p = ped(30, -4.5)
+    MDADSensor.playerGo(st, p, -0.7071, 0.7071, now)
+    p.rx, p.tx = 29.5, 28.7
+    checkTrue(MDADSensor.playerGo(st, p, -0.7071, 0.7071, now + 16) > 0.7, "(curve) 前置：弧段上看起來往旁邊")
+    checkEq(MDADSensor.playerGo(st, p, 0, 1, now + 32), 0, "(curve) 同一段位移，直路上是沿路走")
+    -- 下車：封包停在車的中心，第一個走路封包跳到他站著的車門旁；走路的人畫面還沒跟上，跳同樣距離就是走
+    p = ped(30, -4.5)
+    packet(p, -5.7)
+    go(p)
+    packet(p, -4.5)
+    checkEq(go(p), 0, "(exit) 下車站在車門旁：不算走")
+    p = ped(30, -5.7)
+    go(p)
+    packet(p, -4.5)
+    checkTrue(go(p) > 0.9, "(exit) 走了同樣距離：算走")
     -- 離開掃描帶一陣子、換個位置回來站著
     p = ped(30, -6.4)
     go(p)
@@ -1200,7 +1223,7 @@ local function scenarioPlayerWalk()
     checkTrue(go(p) > 0.9, "(local) 自己這台電腦的玩家：看實際位移")
     isClient = function() return false end
     p = ped(30, -4.5)
-    p.isLocalPlayer = nil
+    p.isRemote = nil
     go(p)
     for _ = 1, 3 do p.l = p.l + 0.002 go(p) end
     checkTrue(go(p) > 0.9, "(solo) 單人遊戲：每幀只動 2 公釐，累積起來照樣看得出來")
@@ -1242,6 +1265,45 @@ local function scenarioPlayerWalk()
     checkFalse(st.stopOverflow, "(crowd) 路旁 30 個人不算收不下")
     checkEq(st.stopN, MDADSensor.STOP_MAX / 2 + 1, "(crowd) 帶外最多佔一半名額")
     checkEq(st.stopMo[st.stopN], mid, "(crowd) 車道上的人照收")
+    -- 帶內動物與帶外的人各算各的名額，誰先到都一樣
+    local function cows(n, x)
+        for k = 1, n do
+            local c = place(ped(x + k * 0.01, 0.5))
+            c._class = "IsoAnimal"
+        end
+    end
+    resetWorld()
+    cows(MDADSensor.STOP_MAX / 2, 8.5)
+    local late = place(ped(30.5, 5.5))
+    st = newSensor(60, 4, 0)
+    runRound(st)
+    checkEq(st.stopMo[st.stopN], late, "(mix) 前面有 8 隻動物：後面路旁的人照收")
+    resetWorld()
+    place(ped(8.5, 5.5))
+    cows(MDADSensor.STOP_MAX, 20.5)
+    st = newSensor(60, 4, 0)
+    runRound(st)
+    checkEq(st.stopN, MDADSensor.STOP_MAX + 1, "(mix) 路旁先有一個人：16 隻動物照樣全收")
+    checkFalse(st.stopOverflow, "(mix) 也不算收不下")
+    cows(1, 21.5)
+    runRound(st)
+    checkTrue(st.stopOverflow, "(mix) 第 17 隻才收不下")
+    -- 傳送到車道旁站著：位移不能當成走路的速度
+    resetWorld()
+    local hop = place(ped(20.5, -4.4))
+    st = newSensor(60, 4, 0)
+    runRound(st)
+    resetWorld()
+    hop.l, hop.rl, hop.tl = -0.9, -0.9, -0.9
+    place(hop)
+    runRound(st)
+    checkEq(st.stopVl[1], 0, "(jump) 傳送 3.5 公尺：沒有往旁邊的速度")
+    checkEq(st.stopGo[1], 0, "(jump) 也不算在走")
+    resetWorld()
+    for _ = 1, 8 do runRound(st) end
+    checkNil(next(st.ped), "(gone) 離開掃描帶的人不留著")
+    place(hop)
+    runRound(st)
     MDADSensor.reset(st)
     checkNil(next(st.ped), "(reset) 換路線清掉看過的人")
     isClient, getPlayerInfo = oldClient, oldInfo

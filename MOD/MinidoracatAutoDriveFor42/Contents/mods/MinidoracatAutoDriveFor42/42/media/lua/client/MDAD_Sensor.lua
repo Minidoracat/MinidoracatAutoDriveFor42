@@ -49,9 +49,9 @@
 --     state.corpseN    走廊內地面屍體數；另以長軸兩端點併入 zomS/zomL，同一次軟避讓
 --     state.animalN／smallN／playerN  走廊內（±SLOW_BAND_HALF）大型動物／小型動物／其他玩家數；
 --                      animalNearS／smallNearS／playerNearS 各類帶內最近弧長（同 zombieNearS；nil＝無）
---     state.stopN      停等目標（動物、車外玩家）另存筆數，上限 STOP_MAX：stopS/stopL/stopKind/stopVl 同 zom 座標語意，
+--     state.stopN      停等目標（動物、車外玩家）另存筆數，±4.5 內上限 STOP_MAX、以外（只收玩家）另加一半：stopS/stopL/stopKind/stopVl 同 zom 座標語意，
 --                      玩家收整條掃描帶（±PED_BAND_HALF，動物仍是 ±4.5），另帶 stopMo＝物件（動物 nil）、stopTl＝最新橫向位置、
---                      stopGo＝往哪邊走（MDADSensor.playerGo）、stopNx/stopNy＝那一步的路線法向；
+--                      stopGo＝往哪邊走（MDADSensor.playerGo）、stopNx/stopNy/stopNc＝那一步的路線法向與中心投影（橫向＝x*nx+y*ny−nc）；
 --                      不受 zomOverflow 影響；stopOverflow＝收不下，stopOverS／stopOverKind＝第一個收不下的弧長與種類
 --     state.movingVeh  走廊內有**行進中**的別台車（跟車情境，不是靜態障礙）
 --     state.trfN       行進中車輛（會車／跟車）筆數，上限 TRF_MAX；逐車一筆：
@@ -262,10 +262,11 @@ function MDADSensor.lateralVl(state, mo, wx, wy)
 end
 
 -- 走進車道的玩家（issue #17）。別的電腦上的玩家，畫面上的位置（getX）是角色一步一步追封包，晚 0.5–0.9 秒；引擎手上由最新封包
--- 外推的位置（TargetX／Y）比較新，另回封包原位置（RealX／Y）。引擎在他連線、乘車時也更新這兩組，下車後不會是舊值
--- （ConnectedPacket.java:145-152、IsoPlayer.java:6649-6663）。單人遊戲與自己這台電腦的玩家沒有封包：兩組都用 getX。
+-- 外推的位置（TargetX／Y）比較新，另回封包原位置（RealX／Y）。連線時引擎會先填好（ConnectedPacket.java:145-152）；乘車時填的是車的
+-- 中心，下車後到第一個走路封包之前都停在那裡（IsoPlayer.java:6649-6663）。單人遊戲、自己這台電腦的玩家、不走連線的（NPC MOD）沒有封包：
+-- 兩組都用 getX。
 function MDADSensor.playerNow(mo)
-    if isClient() and not mo:isLocalPlayer() then
+    if isClient() and mo:isRemote() then
         local inf = getPlayerInfo(mo)
         -- 表裡是 Java Float 物件，不是 Lua 數字：直接算會丟錯
         return tonumber(tostring(inf.TargetX)), tonumber(tostring(inf.TargetY)),
@@ -277,29 +278,45 @@ end
 -- 往哪邊走：路線橫向分量（右為正，−1..1；0＝沒走，或沿著路走）、最新 x、y。有外推就看外推的方向，還沒外推就看封包位置比上次
 -- 移了哪邊。不看外推位置的前後差：每收到新封包它會往回修正，往外走的人會被看成走進來。不看角色面向：剛起步會先往反方向轉。
 -- 站著的人封包位置完全不變，起走的第一個封包有時只動 1–2 公分、下一個要再等 0.7 秒：PED_MOVE_MIN_M 不能再大，漏掉就來不及停。
--- 封包每 0.6–0.8 秒才一個，畫面上的人走走停停：看到他往旁邊走過，PED_KEEP_MS 內沒有新動作也算還在走。
+-- 封包每 0.6–0.8 秒才一個，畫面上的人走走停停：看到他往旁邊走過，PED_KEEP_MS 內沒有新動作也算還在走。斷線時外推會停在半路、與封包位置
+-- 一直差同一段，那不算新動作。走著的人畫面一定落後封包；封包跳到畫面上他本來就站著的地方＝下車後的第一個封包，也不算走
+-- （實測 1051 個走路封包，後面還在走的 99% 差 0.32 公尺以上）。方向存世界座標：彎道上每一步的路線方向不同。
 MDADSensor.PED_BAND_HALF = 6.5
 MDADSensor.PED_GO_MIN, MDADSensor.PED_KEEP_MS, MDADSensor.PED_MOVE_MIN_M = 0.35, 1000, 0.005 -- 0.35＝偏離路線方向約 20 度
 function MDADSensor.playerGo(state, mo, nx, ny, now)
     local tx, ty, rx, ry = MDADSensor.playerNow(mo)
     local p = state.ped[mo]
-    if p == nil or now - p.seen > MDADSensor.PED_KEEP_MS then -- 離開掃描帶一陣子再回來：從現在的位置重新看
+    if p == nil or abs(now - p.seen) > MDADSensor.PED_KEEP_MS then -- 離開掃描帶一陣子再回來：從現在的位置重新看
         if p == nil then
-            p = {} -- 每個人每條路線配置一次
+            p = {} -- 每個人進掃描帶時配置一次，離開後由 finishRound 清掉
             state.ped[mo] = p
         end
-        p.x, p.y, p.go, p.at = rx, ry, 0, 0
+        p.x, p.y, p.tx, p.ty, p.ux, p.uy, p.at, p.jump = rx, ry, rx, ry, 0, 0, 0, nil -- 第一次看到就有外推＝正在走
     end
     p.seen = now
-    local dx, dy = tx - rx, ty - ry
-    if dx * dx + dy * dy <= 0.0025 then dx, dy = rx - p.x, ry - p.y end
-    local d = sqrt(dx * dx + dy * dy)
-    if d >= MDADSensor.PED_MOVE_MIN_M then
-        p.x, p.y = rx, ry
-        local go = (dx * nx + dy * ny) / d
-        if d <= 3 and (go > MDADSensor.PED_GO_MIN or go < -MDADSensor.PED_GO_MIN) then p.go, p.at = go, now end -- >3 m＝傳送
+    local dx, dy, sx, sy = tx - rx, ty - ry, rx - p.x, ry - p.y
+    local step = sqrt(sx * sx + sy * sy)
+    local moved = step >= MDADSensor.PED_MOVE_MIN_M
+    if moved then p.x, p.y = rx, ry end
+    if dx * dx + dy * dy > 0.0025 then
+        moved = moved or tx ~= p.tx or ty ~= p.ty
+    else
+        dx, dy = sx, sy
+        if step > 0.5 then
+            local ex, ey = mo:getX() - rx, mo:getY() - ry
+            moved = ex * ex + ey * ey > 0.0625
+        end
     end
-    return now - p.at < MDADSensor.PED_KEEP_MS and p.go or 0, tx, ty
+    p.tx, p.ty = tx, ty
+    if step > 3 then -- 傳送
+        p.ux, p.uy, p.jump = 0, 0, now
+    elseif moved then
+        local d = sqrt(dx * dx + dy * dy)
+        p.ux, p.uy, p.at = dx / d, dy / d, now
+    end
+    local go = abs(now - p.at) < MDADSensor.PED_KEEP_MS and p.ux * nx + p.uy * ny or 0
+    if go < MDADSensor.PED_GO_MIN and go > -MDADSensor.PED_GO_MIN then go = 0 end
+    return go, tx, ty
 end
 
 -- 動物大小門檻（公斤，AnimalData.getWeight，AnimalData.java:1581）：原版定義（media/lua/shared/Definitions/animal/*）
@@ -1348,7 +1365,7 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
     -- 以 zomKind 標種類，由 Driver 依選項決定誰參與選縫、誰要停等。
     local zomBand = rel >= -ZOM_BAND_HALF and rel <= ZOM_BAND_HALF
     -- 玩家看得更寬（issue #17）：車道靠右、車剛起步還在路中間時，路肩的人落在 ±4.5 外，走到車前才看得到。帶外只收玩家、只進停等
-    -- 名單，而且最多佔一半名額、滿了就不收：不讓一群站在路旁的人把帶內的人擠成「收不下」而停車。
+    -- 名單，另外算名額（STOP_MAX 的一半）、滿了就不收：路旁的人不佔帶內的名額，帶內的動物也不佔他們的。
     local pedBand = not zomBand and state.curS <= state.wSoftEndS
         and rel >= -MDADSensor.PED_BAND_HALF and rel <= MDADSensor.PED_BAND_HALF
     if zomBand or pedBand then
@@ -1362,7 +1379,7 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
             else
                 kind = MDADSensor.softKindOf(mo, vehicle)
             end
-            if pedBand and (kind ~= "player" or state.wStopN >= MDADSensor.STOP_MAX / 2) then kind = nil end
+            if pedBand and (kind ~= "player" or state.wStopOutN >= MDADSensor.STOP_MAX / 2) then kind = nil end
             if kind ~= nil then
                 if inBand then
                     -- 各類最近一個的弧長（0907b 殭屍檔縱向 envelope：對它煞到檔位速，不是整帶平帽；動物／玩家停等同理）
@@ -1420,7 +1437,7 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
                 -- 停等目標另存（不受軟避讓點陣溢出影響）
                 if kind ~= "zombie" and state.curS <= state.wSoftEndS then
                     local sn = state.wStopN
-                    if sn >= MDADSensor.STOP_MAX then
+                    if zomBand and sn - state.wStopOutN >= MDADSensor.STOP_MAX then
                         if not state.wStopOverflow then
                             state.wStopOverflow, state.wStopOverS, state.wStopOverKind = true, state.curS, kind
                         elseif kind == "player" or (kind == "animal" and state.wStopOverKind == "small") then
@@ -1431,6 +1448,7 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
                         local dx, dy = wx - state.cx, wy - state.cy
                         sn = sn + 1
                         state.wStopN = sn
+                        if pedBand then state.wStopOutN = state.wStopOutN + 1 end
                         state.wStopS[sn] = state.curS + (dx * state.ny - dy * state.nx)
                         state.wStopL[sn] = dx * state.nx + dy * state.ny
                         state.wStopKind[sn] = kind
@@ -1438,9 +1456,12 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
                         if kind == "player" then
                             local nx, ny = state.nx, state.ny
                             local go, px, py = MDADSensor.playerGo(state, mo, nx, ny, state.nowMs)
-                            state.wStopTl[sn] = (px - state.cx) * nx + (py - state.cy) * ny
+                            local nc = state.cx * nx + state.cy * ny
+                            state.wStopTl[sn] = px * nx + py * ny - nc
                             state.wStopGo[sn], state.wStopMo[sn] = go, mo
-                            state.wStopNx[sn], state.wStopNy[sn] = nx, ny
+                            state.wStopNx[sn], state.wStopNy[sn], state.wStopNc[sn] = nx, ny, nc
+                            local jump = state.ped[mo].jump -- 傳送的位移不是走路的速度
+                            if jump ~= nil and abs(state.nowMs - jump) < MDADSensor.PED_KEEP_MS then state.wStopVl[sn] = 0 end
                         else
                             state.wStopMo[sn] = nil
                         end
@@ -1596,6 +1617,7 @@ local function beginRound(state, p, sNow, vehicle, now, len, cell)
     state.wCorpseN = 0
     state.wAnimalN, state.wSmallN, state.wPlayerN = 0, 0, 0
     state.wStopN, state.wStopOverflow, state.wStopOverS, state.wStopOverKind = 0, false, nil, nil
+    state.wStopOutN = 0
     state.wAnimalNearS, state.wSmallNearS, state.wPlayerNearS = nil, nil, nil
     state.wSlowX, state.wSlowY = nil, nil
     state.wSoftN = 0
@@ -1730,6 +1752,10 @@ local function finishRound(state, now)
     state.stopMo, state.wStopMo = state.wStopMo, state.stopMo
     state.stopNx, state.wStopNx = state.wStopNx, state.stopNx
     state.stopNy, state.wStopNy = state.wStopNy, state.stopNy
+    state.stopNc, state.wStopNc = state.wStopNc, state.stopNc
+    for mo, p in pairs(state.ped) do
+        if abs(state.nowMs - p.seen) > MDADSensor.PED_KEEP_MS then state.ped[mo] = nil end
+    end
     state.stopN, state.stopOverflow = state.wStopN, state.wStopOverflow
     state.stopOverS, state.stopOverKind = state.wStopOverS, state.wStopOverKind
     state.zomVl, state.wZomVl = state.wZomVl, state.zomVl
@@ -1877,7 +1903,7 @@ function MDADSensor.newState()
         wZomKind = {}, -- 每槽種類（"zombie"／"corpse"／"animal"／"small"／"player"）
         wStopS = {}, wStopL = {}, wStopKind = {}, wStopVl = {}, wStopN = 0, -- 停等目標（動物／玩家）working，上限 STOP_MAX
         wStopOverflow = false, wStopOverS = nil, wStopOverKind = nil,
-        wStopTl = {}, wStopGo = {}, wStopMo = {}, wStopNx = {}, wStopNy = {}, -- 停等目標是玩家時才有（見檔頭）
+        wStopTl = {}, wStopGo = {}, wStopMo = {}, wStopNx = {}, wStopNy = {}, wStopNc = {}, -- 停等目標是玩家時才有（見檔頭）
         ped = {}, -- 看過的玩家（物件為鍵）：上次封包位置、走向與看到的時間（playerGo）；reset 清
         wZomVl = {}, -- 殭屍橫向速度（右為正 m/s；屍體 0）
         wZomCurX = {}, wZomCurY = {}, wZomCurT = {}, -- 本輪殭屍位置（物件為鍵）
@@ -1933,7 +1959,7 @@ function MDADSensor.newState()
         zomKind = {},
         stopS = {}, stopL = {}, stopKind = {}, stopVl = {}, stopN = 0, -- 停等目標完成輪快照（不受 zomOverflow 影響）
         stopOverflow = false, stopOverS = nil, stopOverKind = nil,
-        stopTl = {}, stopGo = {}, stopMo = {}, stopNx = {}, stopNy = {},
+        stopTl = {}, stopGo = {}, stopMo = {}, stopNx = {}, stopNy = {}, stopNc = {},
         zomVl = {},
         corpseN = 0,
         animalN = 0, smallN = 0, playerN = 0,
@@ -2006,6 +2032,7 @@ function MDADSensor.reset(state)
     state.wCorpseN = 0
     state.wAnimalN, state.wSmallN, state.wPlayerN = 0, 0, 0
     state.wStopN, state.wStopOverflow, state.wStopOverS, state.wStopOverKind = 0, false, nil, nil
+    state.wStopOutN = 0 -- 其中帶外（±ZOM_BAND_HALF 以外）的玩家數，另外算名額
     state.wAnimalNearS, state.wSmallNearS, state.wPlayerNearS = nil, nil, nil
     state.wSoftN = 0
     state.wCorpseNearS, state.wSoftNearS, state.wSoftEndS = nil, nil, 0
