@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1227ra"
+Drive.REV = "1227rb"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -19808,6 +19808,7 @@ local function stepFollow(s, vehicle, playerNum, now)
         -- control 回 steer, targetSpeed, remaining, reached, headingError, lateralSq
         local heading = MDADFollower.headingFromForward(fx, fy)
         s.lastVehicleHeading = heading
+        s.zeroKmh = Drive.zeroedKmh(vehicle, fx, fy, speedKmh) -- 停等計時（同一幀較早）與轉向共用
         updateTraction(s, now, speedKmh, heading, s.lastHeadingError, s.lastLatDev)
         if s.dynamicsFault then postAction = "dynamics-fault" end
         -- 所有已掃掠繞行線都追切線；只有貼縫仍加倍位置環，普通繞行不放大增益。
@@ -20797,7 +20798,8 @@ local function stepFollow(s, vehicle, playerNum, now)
         -- 由 waitProgressed 歸零，正常爬行不受影響。
         -- 只計「爬不動」的幀（2026-09-04 s@164561 定罪：倒車後 6 km/h 貼縫承諾正常前進、
         -- lat 穩定、無 contact，卻因 blocked＋unstick 已累計 9s、10m 真進度還沒到就 15s
-        -- 交還——「只嘗試一次就中途停」）。真的在爬（avProgress ≥ 1 km/h）不計時。
+        -- 交還——「只嘗試一次就中途停」）。真的在爬（avProgress ≥ 1 km/h）不計時；車速表被交通錐歸零、實際在往前開
+        -- （zeroKmh，1227rb）也是在爬：SmallCar 過窄檢查哨 2.7–4.1 km/h 前進，6 秒被算成停等而交還（卡 #567）。
         -- ROTATE 也計（2026-09-08 s030：調頭＋blocked 額度用盡後 ROTATE 幀空轉 20 秒
         -- 不交還——只有 WAIT／RECOVER 計時，ROTATE 意圖永遠不進 15s 保險）；真的在轉
         -- 由 waitProgressed 的航向收斂（rotating 分支）歸零，原地空轉才累計。
@@ -20808,7 +20810,7 @@ local function stepFollow(s, vehicle, playerNum, now)
         -- 只有動物停等的 WAIT 不計（動物另外計時，Drive.softStopCap／Drive.animalOnlyWait；1005 使用者裁定）
         if (s.intentShadow == "WAIT" and not Drive.animalOnlyWait(s, blockedStop)) or s.intentShadow == "RECOVER"
                 or (s.intentShadow == "ROTATE" and avProgress < 1)
-                or (s.episodeActive and avProgress < 1 and not s.areaWaitActive
+                or (s.episodeActive and avProgress < 1 and not s.zeroKmh and not s.areaWaitActive
                     and (s.intentShadow == "CRAWL" or s.intentShadow == "STOP"
                         or (s.intentShadow == "GO" and (s.episodeAttempts >= UNSTICK_MAX
                             or s.rearStatus ~= "clear" and s.rearStatus ~= "unknown")))) then
@@ -21523,7 +21525,7 @@ local function stepFollow(s, vehicle, playerNum, now)
                         end
                     end
                     s.crossDLat = nil -- 本幀橫向收斂速度（Drive.accelAssistForce 的預測偏差閘）；不算就不留舊值
-                    if not coupled then s.zeroKmh = Drive.zeroedKmh(vehicle, fx, fy, speedKmh) end
+                    if coupled then s.zeroKmh = nil end -- 原地轉照車速表
                     if not coupled and targetSpeed > 0 and (speedKmh >= 3 or s.zeroKmh)
                             and finite(latDev) then
                         -- 橫向速度阻尼（前臂化補課）：latDev 差分近似橫向

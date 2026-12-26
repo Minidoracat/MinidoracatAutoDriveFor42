@@ -8299,6 +8299,55 @@ do
     checkTrue(not MDAD.Drive.isActive(0), "(ex-go) 額度用盡＋GO 不動 25s：交還（intent " .. table.concat(seen, ",") .. "）")
     checkEq(haloKey(), DKEY.STUCK, "(ex-go) 交還理由 StopStuck（實得 " .. tostring(haloKey()) .. "）")
 end
+-- (zero-wait) 1227rb（卡 #567 SmallCar 過窄檢查哨）：壓到交通錐、車速表被引擎每幀歸零，車其實 2.5 km/h 往前爬＝不計停等預算；
+--   實際停著、在後退、讀不到線速度＝照舊計，15 秒照舊交還。
+--   違規證明：計時條件拿掉 zeroKmh＝在爬那條紅；zeroKmh 移回轉向那段（計時之後）才算＝同條紅。
+function drive.scenarioZeroedWait()
+    scenario("單人壓到交通錐：車速表歸零、車還在往前爬時不算停等")
+    -- 回 仍在自駕, 停等累計增加量, 意圖
+    local function run(kmh)
+        for wy = -6, -1 do drive.putPost(20, wy, "vegetation_trees_01_5") end
+        for wy = 2, 6 do drive.putSolid(20, wy, "harness_demote_r" .. wy) end
+        checkTrue(armDrive(), "(zero-wait) 重臂")
+        setHeading(dveh, 0.05)
+        driveReset(dveh)
+        drive.scanRound()
+        local st = MDAD.Drive.debugSession(0)
+        st.episodeActive, st.episodeAttempts, st.episodeId = true, 0, 3
+        st.waitAccumMs = 12000
+        local realVel = dveh.getLinearVelocity
+        dveh._speed = 0
+        dveh.getLinearVelocity = function(self, out)
+            if kmh == nil then error("velocity-read-fail") end
+            return out:set(self._fwdX * kmh / 3.6, 0, self._fwdY * kmh / 3.6)
+        end
+        local intent, acc = {}, st.waitAccumMs
+        for _ = 1, 8 do
+            nowMs = nowMs + 1000
+            dveh._x = dveh._x + (kmh or 0) / 3.6
+            driveReset(dveh)
+            driveTick(dp, dveh)
+            if not MDAD.Drive.isActive(0) then break end
+            intent[#intent + 1], acc = tostring(st.intentShadow), st.waitAccumMs
+        end
+        local alive = MDAD.Drive.isActive(0)
+        dveh.getLinearVelocity = realVel
+        for wy = -6, -1 do drive.clearCell(20, wy) end
+        for wy = 2, 6 do drive.clearCell(20, wy) end
+        MDAD.Drive.stop(0, nil)
+        return alive, acc - 12000, table.concat(intent, ",")
+    end
+    local alive, add, intent = run(2.5)
+    checkTrue(alive and add <= 0 and intent:find("CRAWL", 1, true) ~= nil,
+        "(zero-wait) 實際 2.5 km/h 往前爬 8 秒：不計停等、不交還（+" .. add .. " ms、intent " .. intent .. "）")
+    for _, k in ipairs({ 0, -2, false }) do
+        alive, add, intent = run(k or nil)
+        checkTrue(not alive, "(zero-wait) 實際 " .. tostring(k) .. "（false＝讀不到）：照舊計時、15 秒交還（+" .. add
+            .. " ms、intent " .. intent .. "）")
+        checkEq(haloKey(), DKEY.STUCK, "(zero-wait) " .. tostring(k) .. "：交還理由不變")
+    end
+end
+drive.scenarioZeroedWait()
 -- (ex-go-rear) 1004g：後方一寸不退時的 GO 也計停等預算（E2E k1004g nightrain：路上 24 台車，改道後車被前後夾住、
 --   GO 8 km/h 不動；rear-blocked softFail 不扣倒車額度＝次數永遠 0，舊條件只認「額度用盡」→ 3 分鐘不交還）。
 --   違規證明：計時條件拿掉後方探測＝這條紅（session 一直活著）。
