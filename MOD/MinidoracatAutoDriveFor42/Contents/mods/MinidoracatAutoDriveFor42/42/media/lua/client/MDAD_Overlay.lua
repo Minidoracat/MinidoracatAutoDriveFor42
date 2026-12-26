@@ -401,7 +401,7 @@ local function sameFloor(m)
 end
 
 -- softKindOf 判種類（死亡、被抱著、在車上＝nil）；players 是 Java List。
-local function scanSoft(b, list, zn, useIterator)
+local function scanSoft(b, vehicle, list, zn, useIterator)
     if list == nil then return zn end
     local kindOf = MDADSensor.softKindOf
     if useIterator then
@@ -410,7 +410,7 @@ local function scanSoft(b, list, zn, useIterator)
             local m = it:next()
             local d = boxD2(m:getX(), m:getY())
             if d and sameFloor(m) then
-                local k = kindOf(m)
+                local k = kindOf(m, vehicle)
                 if k then zn = keepNear(b, zn, SCENE_ZOM_MAX, d, m:getX(), m:getY(), k) end
             end
         end
@@ -420,7 +420,7 @@ local function scanSoft(b, list, zn, useIterator)
         local m = list:get(i - 1)
         local d = m and boxD2(m:getX(), m:getY())
         if d and sameFloor(m) then
-            local k = kindOf(m)
+            local k = kindOf(m, vehicle)
             if k then zn = keepNear(b, zn, SCENE_ZOM_MAX, d, m:getX(), m:getY(), k) end
         end
     end
@@ -448,8 +448,8 @@ local function passiveStep(st, w, vehicle, cell)
         end
         st.zi = last
         if last >= n then
-            zn = scanSoft(b, cell:getAnimals(), zn, true)
-            if isClient() then zn = scanSoft(b, getOnlinePlayers(), zn, false) end
+            zn = scanSoft(b, vehicle, cell:getAnimals(), zn, true)
+            if isClient() then zn = scanSoft(b, vehicle, getOnlinePlayers(), zn, false) end
             st.stage = "veh"
         end
         st.zn = zn
