@@ -12193,6 +12193,28 @@ function drive.scenarioFsdPassive()
             and w.vStill[3] == false and near(w.vHL[1], 2.3),
         "(fsd-passive-veh) 車輛近→遠、排除自己／拖車／後方、停著看車速（" .. tostring(w.vN) .. "）")
     checkEq(w.vStill[2], false, "(fsd-passive-remote) 車速讀 0 但線速度 8 m/s（42.22 遠端沒駕駛的行進車）：不算停著")
+    -- (fsd-passive-cabin) issue #14：隊友在自己這台 ANCHOR 車廂裡走，不畫成路上的行人；車外的人照畫。違規證明：不傳車＝紅
+    local function person(x, y)
+        return mo(x, y, 0, { _class = "IsoPlayer", isDead = function() return false end, getVehicle = function() return nil end })
+    end
+    local mate, stranger = person(102, 100), person(104, 102)
+    AnchorRuntime = { active = function(p) return p == mate and ego or nil end }
+    ego.getWorldPos = function(_, lx, _, lz, o) return o:set(100 + lz, 100 - lx, 0) end
+    ego.getId, mate.getOnlineID = function() return 7 end, function() return 3 end
+    local savedClient, savedOnline = clientFlag, drive.online
+    clientFlag, drive.online, Anchor = true, { mate, stranger }, { MOD_ID = "KK HeavyIndustryMobileBase", session = "S" }
+    local savedGameTime, serverMs = GameTime, 100000
+    GameTime = { getServerTimeMills = function() return serverMs end }
+    for i = 1, 3 do -- 名單要連續收滿 1.5 秒才採信
+        MDADSensor.onServerCommand(Anchor.MOD_ID, "snapshot", { session = "S", sync = i, riders = { { player = 3, vehicle = 7 } } })
+        serverMs = serverMs + 1000
+    end
+    for t = 2000, 4000, 100 do MDADOverlay.scanPassive(0, ego, t) end
+    _, _, _, _, w = MDADOverlay.trail(0)
+    local people, px = 0, nil
+    for i = 1, w.zN do if w.zK[i] == "player" then people, px = people + 1, w.zX[i] end end
+    checkTrue(people == 1 and near(px, 104), "(fsd-passive-cabin) 只畫車外那個人（" .. people .. " 人、x " .. tostring(px) .. "）")
+    clientFlag, drive.online, AnchorRuntime, Anchor, GameTime = savedClient, savedOnline, nil, nil, savedGameTime
     broken = true
     MDADOverlay.scanPassive(0, ego, 5000)
     _, _, _, _, w = MDADOverlay.trail(0)
@@ -43412,6 +43434,25 @@ function drive.scenarioSummonDumbWho()
         checkEq(Api.summonState(0) and Api.summonState(0).code, "PLAYER", tag .. "停止碼 PLAYER")
         checkEq(v._imp.total, 0, tag .. "零推力")
     end
+    -- (DW-cabin) issue #14：隊友在這台 ANCHOR 的車廂裡（座標在車身內、車頭帶的同一格）不算前方有人；ANCHOR 還說他在車上、
+    -- 座標已在車廂外（下車訊息未到）照停。夾具車長 4.4，車廂前緣縮到車頭 2.2。違規證明：summonDumbWho 不傳車＝(DW-cabin) 紅
+    local halfL = MDADSensor.CABIN_HALF_L
+    MDADSensor.CABIN_HALF_L = 2.2
+    for _, c in ipairs({ { 2.1, false }, { 2.3, true } }) do
+        local _, v = drive.sumFix({ px = -6, py = 4 })
+        local mate = player()
+        mate.getX, mate.getY = function() return c[1] end, function() return 0.1 end
+        drive.putMoving(2, 0, mate)
+        AnchorRuntime = { active = function() return v end }
+        clientFlag, serverFlag = false, false
+        drive.sumStart({ mode = "dumb", dir = 1 })
+        driveReset(v)
+        drive.sumTick()
+        local state = Api.summonState(0)
+        checkEq(state and state.code == "PLAYER", c[2], "(DW-cabin) 隊友離車心 " .. c[1] .. " m：" .. (c[2] and "停" or "照走"))
+        checkEq(v._imp.total, c[2] and 0 or 1, "(DW-cabin) 推力次數（離車心 " .. c[1] .. " m）")
+    end
+    AnchorRuntime, MDADSensor.CABIN_HALF_L = nil, halfL
 end
 drive.scenarioSummonDumbWho()
 
