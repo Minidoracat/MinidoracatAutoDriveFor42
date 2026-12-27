@@ -42054,7 +42054,7 @@ function drive.scenarioCutThru()
     if cut then
         local near0 = { lout = -7, uB = 20, uM = 41, uW = 12, cn = 5 }
         checkTrue(Dr.cutMerge(st, { zarm = 8 }, near0, nil) == near0 and near0.uB == 20, "(thru-merge) 帶內的線照舊")
-        -- (thru-merge2) 挑的規則：第一個斜得過去的（斜率 3 → 2 → 1.2）；都過不去＝沿外側開到能挑的最後一格；後面是下一個彎或路線終點、沒得再挑＝照
+        -- (thru-merge2) 挑的規則：第一個斜得過去的（斜率 3 → 2 → 1.2）；都過不去＝沿外側開到放得下的最後一格；下一個彎或路線終點太近、多開不到一個臂長＝照
         --   原本的；停點後面的東西不算；併回後一個臂長內要空著（才來得及再挪）；挑到的要整條重驗過。違規證明：都過不去就不動、不看下一個彎、不重驗、終點後也算＝各自紅
         local sen, keepN, keepR2, keepT = st.sensor, st.sensor.hardN, Dr.cornerCutRoute, Dr.cornerCutTry
         local okTry, uEnd = true, 1e4
@@ -42076,18 +42076,22 @@ function drive.scenarioCutThru()
             last[k + 1] = { 60, k - 1 }
             for q = 45, 105, 3 do wall[#wall + 1] = { q, k - 1 } end
         end
-        local r = { mg({ { 58, 2.67 } }), mg(wall), mg(wall, 90) }
+        local r = { mg({ { 58, 2.67 } }), mg(wall), mg(wall, 85) }
         okTry = false
         r[4] = mg({ { 58, 2.67 } })
-        okTry, uEnd = true, 80
+        okTry, uEnd = true, 75
         r[5] = mg(wall)
         uEnd = 62
         r[6] = mg(last)
         uEnd = 1e4
         r[7] = mg({ { 72, 0 } })
+        uEnd = 70
+        r[8] = mg({ { 58, 2.67 } })
+        uEnd = 88
+        r[9] = mg(wall)
         sen.hardN, Dr.cornerCutRoute, Dr.cornerCutTry = keepN, keepR2, keepT
-        checkEq(table.concat(r, "，"), "37.5/74 重驗，60.0/96 重驗，30/66，30/66 重驗，30/66，30/66，45.0/81 重驗",
-            "(thru-merge2) 一台／後面全擋／全擋＋下一個彎在 90 m／重驗不過／全擋＋路線 80 m 就到／整排在停點後面／剛併回前面就是一台")
+        checkEq(table.concat(r, "，"), "37.5/74 重驗，60.0/96 重驗，30/66，30/66 重驗，30/66，30/66，45.0/81 重驗，30.0/54 重驗，50.0/86 重驗",
+            "(thru-merge2) 一台／後面全擋／全擋＋下一個彎在 85 m／重驗不過／全擋＋路線 75 m 就到／整排在停點後面／剛併回前面就是一台／一台＋路線 70 m 就到／全擋＋路線 88 m 就到")
     end
     -- (thru-thin) 為了看出口停的：內圈有解但貼縫（< CORNER_THIN_M）＝也比看出口的，取寬的（離線：內圈餘裕 0.00–0.03 m 承諾後立刻又判堵）。
     --   違規證明：內圈有解就不比＝紅

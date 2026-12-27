@@ -17484,7 +17484,7 @@ end
 -- 改線過了轉角從哪裡斜回原路（1227z；Drive.cutMerge 承諾時、Drive.cutRemerge 開到出臂上又看到東西時）：預設的斜回段常正好穿過下一排車
 -- （實機 y1：渡鴉溪 58 m 外那台；一般規劃是照斜回段左右挪，挪不出去）。照已看到的擋點（出臂座標 > uNear）挑：斜率 3、2、1.2，起點從 uFrom
 -- 起每 CUT_MERGE_STEP_M 往後一格，第一個斜得過去的（離擋點 needHalf＋DODGE_THIN_M）；沒有就第一個勉強過得去的（needHalf）；都過不去＝沿著
--- 外側能開多遠就多遠（開近了看得清楚再重挑；前面就是路線終點或下一個轉角＝沒得再挑，照原本的）。感知只看目前那條線的兩旁，先斜過去才發現擋死就回不了外側。外側平行段和併回一個臂長後的
+-- 外側能開多遠就多遠（開近了看得清楚再重挑；路線終點或下一個轉角太近、多開不到一個臂長＝照原本的）。感知只看目前那條線的兩旁，先斜過去才發現擋死就回不了外側。外側平行段和併回一個臂長後的
 -- 東西一般規劃自己會繞，不算；路線終點前車會停下，停點後面的也不算。下一個轉角（nkU＝它的出臂座標）前照樣留一個臂長、base 上拼得出來才算。
 -- 回 uB、uM、那條的淨距（車心線到擋點，沒有擋點＝1e9）、原本那條的淨距；沒有擋點、或原本那條就斜得過去＝uB nil
 function Drive.cutMergePick(s, c, base, zarm, uNear, uFrom, nkU)
@@ -17503,7 +17503,7 @@ function Drive.cutMergePick(s, c, base, zarm, uNear, uFrom, nkU)
         end
     end
     if nq == 0 then return nil end
-    local function gap(uB, uM) -- 斜回段的淨距：從起點前一個車身到併回後一個臂長（留得出再挪開的空間）
+    local function gap(uB, uM, lim) -- 斜回段的淨距：從起點前一個車身到併回後一個臂長（留得出再挪開的空間）；小於 lim 就不用再算
         local len = uM - uB
         local cs, u0, u1, d = len / math.sqrt(len * len + lo * lo), uB - s.bodyReach, uM + zarm, 1e9
         for i = 1, nq do
@@ -17511,34 +17511,43 @@ function Drive.cutMergePick(s, c, base, zarm, uNear, uFrom, nkU)
             if u > u0 and u < u1 then
                 local e = qv[i] - (u <= uB and lo or u >= uM and 0 or lo * (uM - u) / len)
                 e = (e < 0 and -e or e) * (u > uB and u < uM and cs or 1) - qr[i]
-                if e < d then d = e end
+                if e < d then
+                    d = e
+                    if d < lim then break end
+                end
             end
         end
         return d
     end
-    local want, d0 = s.needHalf + TUNE.DODGE_THIN_M, gap(oB, oM)
+    local function fits(uB, uM) -- 下一個彎前還有一個臂長、base 上拼得出來
+        if nkU and uM > nkU - zarm then return false end
+        c.uB, c.uM = uB, uM
+        local ok = Drive.cornerCutRoute(base, c) ~= nil
+        c.uB, c.uM = oB, oM
+        return ok
+    end
+    local need = s.needHalf
+    local want, d0 = need + TUNE.DODGE_THIN_M, gap(oB, oM, -1e9)
     if d0 >= want then return nil end
-    local fB, fM, fd, tB, tM, td, capped = nil, nil, nil, nil, nil, nil, false -- f＝沿外側最遠的、t＝勉強過得去的
-    if d0 >= s.needHalf then tB, tM, td = oB, oM, d0 end
+    local tB, tM, td = nil, nil, nil -- 第一個勉強過得去的
+    if d0 >= need then tB, tM, td = oB, oM, d0 end
     for q = 1, 3 do
         local len = math.max(zarm, (q == 1 and 3 or q == 2 and 2 or 1.2) * alo)
         for uB = uFrom, uFrom + TUNE.CUT_MERGE_M, TUNE.CUT_MERGE_STEP_M do
-            if nkU and uB + len > nkU - zarm then capped = true; break end
-            local d = gap(uB, uB + len)
-            if d >= want or not tB and d >= s.needHalf or not fB or uB > fB then
-                c.uB, c.uM = uB, uB + len
-                local ok = Drive.cornerCutRoute(base, c)
-                c.uB, c.uM = oB, oM
-                if not ok then capped = true; break end -- 併回點超過路線終點
+            local d = gap(uB, uB + len, need)
+            if d >= want or not tB and d >= need then
+                if not fits(uB, uB + len) then break end -- 再往後也一樣
                 if d >= want then return uB, uB + len, d, d0 end
-                if not tB and d >= s.needHalf then tB, tM, td = uB, uB + len, d end
-                if not fB or uB > fB then fB, fM, fd = uB, uB + len, d end
+                tB, tM, td = uB, uB + len, d
             end
         end
     end
     if tB then return tB, tM, td, d0 end
-    if capped then return nil, nil, nil, d0 end -- 後面沒有地方再挑了：照原本的，一般規劃自己左右挪
-    return fB, fM, fd, d0
+    local len = math.max(zarm, 3 * alo)
+    for uB = uFrom + TUNE.CUT_MERGE_M, oB + zarm, -TUNE.CUT_MERGE_STEP_M do
+        if fits(uB, uB + len) then return uB, uB + len, gap(uB, uB + len, -1e9), d0 end
+    end
+    return nil, nil, nil, d0 -- 多開不到一個臂長＝沒得再挑：照原本的，一般規劃自己左右挪
 end
 
 -- 承諾時挑斜回的位置：只有離原路線比一般帶還遠的內圈線與看出口的線。換了位置就整條重驗一次（Drive.cornerCutTry），不過就用原本的。
