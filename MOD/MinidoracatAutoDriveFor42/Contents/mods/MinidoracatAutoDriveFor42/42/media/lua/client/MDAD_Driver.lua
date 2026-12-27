@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1227p"
+Drive.REV = "1227q"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -1894,6 +1894,17 @@ local sessionCount = 0
 -- 與 radial 必須收得掉它，否則玩家只能對著沒反應的鈕等逾時。
 function Drive.isActive(playerNum)
     return sessions[playerNum] ~= nil or TRIP.preps[playerNum] ~= nil
+end
+
+-- 自駕此刻正替駕駛座上的這位玩家握著方向盤：MDAD_DriverActions 用它放行行進中看書、治療自己（GH#18）。
+-- 不能用 isActive：準備中還沒接手；讓位與手上有輸入＝玩家在開；召喚沒有駕駛。isDriver 同時擋掉換車、下車，以及
+-- getPlayerNum() 一樣回 0 的遠端玩家與 NPC；NPC MOD 的 IsoZombie 殼沒有 getPlayerNum，先看型別。
+Drive.manualInput = manualInput
+function Drive.steersFor(character)
+    if sessionCount == 0 or not instanceof(character, "IsoPlayer") then return false end
+    local s = sessions[character:getPlayerNum()]
+    return s ~= nil and not s.summon and s.mode ~= "yield" and s.vehicle:isDriver(character)
+        and not manualInput(s.vehicle)
 end
 
 -- 語音通知只在受困交還／抵達收尾時可要求暫停；只在等語音時掛事件。
@@ -22449,7 +22460,7 @@ local function onPlayerUpdate(player, viaTick)
 
     -- 到達停車：只煞到停妥為止。這段刻意排在其他閘門之前——煞車途中就算引擎熄火
     -- （沒油）也要把車停好，不能半路放手。isStopped＝|速度|<0.8 且沒踩油門
-    -- （BaseVehicle.java:4259-4260；原版同門檻 ISStopVehicle.lua:12）
+    -- （BaseVehicle.java:4357-4359；原版同門檻 ISStopVehicle.lua:12）
     if s.mode == "arrive" then
         if s.summon then
             -- 召喚：沒有駕駛，強制煞車沒有作用；推力已歸零（park() 煞住）。直接收尾，停穩後才交還（Drive.summonTick 的欠帳）
