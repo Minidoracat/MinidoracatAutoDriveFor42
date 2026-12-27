@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228s"
+Drive.REV = "1228u"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -10016,8 +10016,8 @@ end
 -- 只斷油，17 km/h 滑到 footprint 重疊才硬煞，撞上正前方硬物）。沿車頭方向、車身寬帶內找快照
 -- 裡最近的硬點：滑行停止距離（反應 0.3s＋v²/2·safeCoast＋0.5）放得下才准只斷油，放不下走
 -- 既有硬煞。側邊擋住回線但正前方淨空的，仍只滑行（不多一次一秒鎖輪）。out 會被 bodyCenter
--- 覆寫；fx/fy 是已正規化的車頭方向。冷路徑：只在 RETURN hold 滑行條件都成立時呼叫。
-function Drive.returnCoastClear(s, vehicle, out, fx, fy, speedKmh)
+-- 覆寫；fx/fy 是已正規化的車頭方向。冷路徑：只在 RETURN hold 滑行條件都成立時、Drive.cutBrakeClear（need＝煞停距離）呼叫。
+function Drive.returnCoastClear(s, vehicle, out, fx, fy, speedKmh, need)
     local sen = s.sensor
     if type(sen) ~= "table" or not sen.ready then return false end
     local bx, by = bodyCenter(s, vehicle, out)
@@ -10025,7 +10025,7 @@ function Drive.returnCoastClear(s, vehicle, out, fx, fy, speedKmh)
     local vp = s.vehicleProfile
     local v = (speedKmh < 0 and -speedKmh or speedKmh) / 3.6
     local coast = finite(s.safeCoast) and s.safeCoast > 0.5 and s.safeCoast or 0.5
-    local need = v * 0.3 + v * v / (2 * coast) + 0.5
+    need = need or v * 0.3 + v * v / (2 * coast) + 0.5
     local hx, hy, hr = sen.hardX, sen.hardY, sen.hardR
     for i = 1, sen.hardN do
         local dx, dy = hx[i] - bx, hy[i] - by
@@ -17025,6 +17025,30 @@ function Drive.cutArmsAt(pts, iK, qx, qy, uOut)
     return Drive.cutArmsWhy(pts, iK, ix, iy, ox, oy, (qx - kx) * ix + (qy - ky) * iy, uOut)
 end
 
+-- 延後承諾、改煞停 stop m（車速 av km/h）的路上碰不碰得到東西、車頭會不會過轉角 iK：車頭方向的車身帶，加上煞停中往常駐線靠過去會
+-- 掃到的整片（車位到「硬點旁與再往前一個前視」的常駐落點：Follower 追前視點，彎前常駐線會夾向路中央），兩者都用未承諾時的接觸圈；反應
+-- 時間同 Drive.returnCoastClear。冷路徑：只在看出口的停點過了那群起點時呼叫。
+function Drive.cutBrakeClear(s, vehicle, pts, iK, av, stop)
+    local h, lat, sen, prof, vp = Drive.headingOf(vehicle), s.lastLatSigned, s.sensor, s.profile, s.vehicleProfile
+    if not h or not finite(lat) then return false end
+    local need, fx, fy = stop + av / 3.6 * 0.3 + 0.5, cos(h), sin(h)
+    local nose = need + vp.halfL
+    if not Drive.cutInArm(pts, iK, vehicle:getX() + fx * nose, vehicle:getY() + fy * nose, TUNE.CUT_LOOK_FROM_M, TUNE.CUT_LOOK_HALF)
+            or not Drive.returnCoastClear(s, vehicle, Vector3f.new(), fx, fy, av, need) then return false end
+    local look, lane, keep = MDADFollower.lookaheadM(av, prof.lookScale or 1), laneBiasOf(s), s.fstate.laneKeep
+    for i = 1, sen.hardN do
+        local hs = sen.hardS[i]
+        if hs >= s.lastSNow - vp.halfL and hs - sen.hardR[i] <= s.lastSNow + nose then
+            local l1 = MDADFollower.laneBiasAt(prof, lane, MDADFollower.segIndexAt(prof, hs), hs, keep)
+            local l2 = MDADFollower.laneBiasAt(prof, lane, MDADFollower.segIndexAt(prof, hs + look), hs + look, keep)
+            local lo, hi = math.min(lat, l1, l2), math.max(lat, l1, l2)
+            if MDADCorridor.blocksLine(sen.hardL, sen.hardR, sen.hardLc, sen.hardW, i, (lo + hi) / 2,
+                    (hi - lo) / 2 + vp.halfW + TUNE.RETURN_COAST_PAD) then return false end
+        end
+    end
+    return true
+end
+
 -- 轉角版 chainAhead（design-raven 第 5 步，1114c；2026-10-17 使用者核准）：replan 在承諾前（其他延後之後）呼叫。本輪要承諾的
 -- 候選出口落在轉角區（出口＝停留的 c、一般繞行的 d，剖面上那點離 ≥45° 頂點 K 不超過臂長、車還在入彎臂上），出口後的下一群
 -- 從車那時的 lane（停留＝offL、一般繞行＝回線 lane）看是 dodge 但 shiftFits 塞不進（1012d／1017a 陷阱型：單一偏移鏈把車帶進
@@ -17141,14 +17165,18 @@ function Drive.cutDefer(s, vehicle, playerNum, mode, a, b, c, d, offL)
     local av = finite(v) and (v < 0 and -v or v) or 99
     local decel = s.safeBrake
     if not finite(decel) or decel <= 0 then decel = 2 end
-    -- 看出口的可以停進 b 前面那 1 m 間隙（Corridor.plan 的 GAP；停住就地看，不用再側移）
-    if not skip and b + (thru and 1 or 0) - s.lastSNow - vp.halfL < (av / 3.6) ^ 2 / (2 * decel) then skip = "brake" end
+    -- 看出口的可以停進 b 前面那 1 m 間隙（Corridor.plan 的 GAP；停住就地看，不用再側移）。更晚才煞得住的，煞停路上淨空就照樣停（1228u：小車快，在 b 前煞不住就
+    -- 照承諾開進轉角，停在第一道門前沒有空間轉）
+    local stop = (av / 3.6) ^ 2 / (2 * decel)
+    local reach = s.lastSNow + vp.halfL + stop
+    if not skip and reach > b + (thru and 1 or 0) and not (thru and Drive.cutBrakeClear(s, vehicle, pts, iK, av, stop)) then
+        skip = "brake"
+    end
     if skip then
         Drive.cutLookClear(s)
         Drive.cutSkip(s, playerNum, "defer", skip, kx, ky, kd, arm)
         return mode, a
     end
-    local reach = s.lastSNow + vp.halfL + (av / 3.6) ^ 2 / (2 * decel)
     local bStop = b - Drive.blockStopDist(s) + vp.halfL
     local block
     if thru then -- 看出口的線要早轉，每往前開 1 m 就少一批、也少一截擺正的路：在煞得住的最近處停，停住就地判堵（Drive.cutStopNote）
@@ -21899,7 +21927,7 @@ local function stepFollow(s, vehicle, playerNum, now)
             and sensorReady and fresh
             and not (s.followHold or s.currentBlocked
                 or (s.recoverWhy ~= nil and not s.recoverPulse) or blockedStop or reached)
-            and Drive.returnCoastClear(s, vehicle, fwd, fx, fy, actualSpeed)
+            and Drive.returnCoastClear(s, vehicle, fwd, fx, fy, actualSpeed, nil)
         if (s.followHold or s.currentBlocked
                 or (s.recoverWhy ~= nil and not s.recoverPulse)
                 or s.returnHold or blockedStop or reached) and not returnHoldCoast then

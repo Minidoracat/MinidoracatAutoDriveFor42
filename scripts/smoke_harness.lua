@@ -42664,6 +42664,34 @@ function drive.scenarioCutThru()
     m = ask(st)
     checkTrue(m == "dodge" and cutEv("trap") == nil and (cutEv("skip") or {}).why == "owner-return", "(thru-return) 回線中照承諾（"
         .. tostring(m) .. " " .. tostring((cutEv("skip") or {}).why) .. "）")
+    -- (thru-line) 小車快，在那群起點 b 前煞不住：煞停路上淨空就照樣停下來看（實機三個失敗位置與車速）；常駐線會把車帶回廢車那側、煞到
+    --   車頭過轉角、車頭偏向廢車、常駐線彎前夾向路中央（右邊擺一點，要到前視那段才夾得到）＝照承諾。
+    --   違規證明：只看 b、不看常駐線、不看前視、不看轉角、不看車頭前面＝紅
+    local ln = {}
+    for _, q in ipairs({ { 5243.66, 15408.54, 27.3 }, { 5241.94, 15408.34, 26 }, { 5240.09, 15408.15, 20.5 },
+            { 5243.66, 15408.54, 27.3, lane = 0 }, { 5243.66, 15408.54, 62, off = true }, { 5243.66, 15408.54, 27.3, turn = 24 },
+            { 5243.66, 15408.54, 27.3, hard = -1.6 } }) do
+        st = near(q[1])
+        dveh._x, dveh._y, dveh._speed = q[1], q[2], q[3]
+        setHeading(dveh, math.rad(186 + (q.turn or 0)))
+        MDADFollower.setLaneBias(st.fstate, q.lane or -3.75)
+        st.lastLatSigned, st.fstate.laneKeep, st.dodgeStay = 15405 - q[2], 0, true -- 接在上一段停留後面
+        local rs, sen, clearFn, n = st.lastSNow, st.sensor, Dr.returnCoastClear, st.sensor.hardN
+        if q.off or q.hard then -- 只留要驗的那一關：車頭前面淨空，其他硬點拿掉（off）或只剩那一點（hard，車頭前 2 m）
+            Dr.returnCoastClear = function()
+                sen.hardN = q.hard and 1 or 0
+                sen.hardS[1], sen.hardL[1], sen.hardR[1] = rs + st.vehicleProfile.halfL + 2, 9, 0 -- 取樣點在外面、形狀位置才會碰
+                sen.hardLc[1], sen.hardW[1] = q.hard or 9, 0
+                return true
+            end
+        end
+        clearEv()
+        m = Dr.cutDefer(st, dveh, 0, "dodge", rs + 2, rs + 5, rs + 12, rs + 14, -3.75)
+        Dr.returnCoastClear, sen.hardN = clearFn, n
+        ln[#ln + 1] = tostring(m) .. "/" .. tostring((cutEv("trap") or cutEv("skip") or {}).why)
+    end
+    checkEq(table.concat(ln, " "), "clear/defer clear/defer clear/defer dodge/brake dodge/brake dodge/brake dodge/brake",
+        "(thru-line) 三個實機位置、常駐線在廢車那側、煞過轉角、車頭偏向廢車、前視那段才會碰")
     -- (thru-once) 同一個轉角看過沒有：倒車、換嘗試、偏航重算差幾公分都不再為它停；換目標才重來（(pend-retarget)）。違規證明：不看 cutLooked＝紅
     st = near(5243.9)
     Dr.cutLookedAdd(st, RAVEN.kx + 0.05, RAVEN.ky)
