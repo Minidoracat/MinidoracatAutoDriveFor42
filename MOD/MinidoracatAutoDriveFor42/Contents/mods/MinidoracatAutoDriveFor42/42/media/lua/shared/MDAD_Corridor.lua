@@ -756,7 +756,7 @@ function MDADCorridor.cornerThrough(hx, hy, hr, hn, kx, ky, ix, iy, ox, oy, need
             tried = tried + 1
             local ut = (lout - lin * cs) / -sn
             local upt = lin * sn + ut * cs
-            if ut - uCar >= run then
+            if ut - uCar >= run and upt < uNeed - needHalf then -- T 已經超過要看的那一段＝出口沒看到
                 local tier = -1
                 for t = 0, THRU_TIERS - 1 do
                     if ut + needHalf >= tIn[(i + iMax) * THRU_TIERS + t + 1]
