@@ -13582,10 +13582,15 @@ function drive.scenarioNoWay()
         drive.clearCell(13, 0)
     end
     -- (nw-near) 有路線、沒判堵，但斜著停、車頭 1 m 多有東西，起步近物限速把車按住（渡鴉溪小車實機 kv1 第 3 趟、kw1 第 4 趟都沒提示）：
-    -- 車尾也堵＝說一次、15 秒照舊交還；車尾空＝自己倒車、不說。違規證明：Drive.noWayHint 拿掉 nearHeld、呼叫端只傳 blockedStop＝紅
-    for _, rear in ipairs({ true, false }) do
+    -- 車尾也堵＝說一次、15 秒照舊交還；車尾空＝自己倒車、不說。違規證明：Drive.noWayHint 拿掉 nearHeld、呼叫端只傳 blockedStop、nearHeld 只認沒判堵＝紅
+    -- far＝路在 25 m 外整排擋死、改道也被拒：車還沒開到那個停止線就被按住（kw3 第 7 趟）
+    for _, c0 in ipairs({ { true }, { true, true }, { false } }) do
+        local rear, far = c0[1], c0[2]
         s = arm(rear)
-        for _, y in ipairs(WALL) do drive.clearCell(20, y) end
+        for _, y in ipairs(WALL) do
+            drive.clearCell(20, y)
+            if far then drive.putSolid(36, y, "harness_wall_" .. y) end
+        end
         for _, c in ipairs({ { 7, -2 }, { 7, -3 }, { 8, -3 }, { 8, -2 } }) do
             if rear then drive.putSolid(c[1], c[2], "harness_near_rear") end
         end
@@ -13604,12 +13609,12 @@ function drive.scenarioNoWay()
             drive.scanRound(true)
             step(50)
             backed = s.mode == "unstick"
-            if not s.blocked and not s.currentBlocked and s.startNearCap and s.intentShadow == "WAIT" then held = held + 1 end
+            if s.blocked == (far == true) and not (far and D.blockedAtStop(s, 11, 0)) and not s.currentBlocked and s.startNearCap and s.intentShadow == "WAIT" then held = held + 1 end
         end
         local nl = ev[#ev] or {}
-        checkTrue(held > 2, "(nw-near) 前提：沒判堵、沒接觸，被起步近物限速按住（" .. held .. " 次，" .. tostring(s.lastCapReason) .. "／" .. tostring(s.intentShadow) .. "）")
+        checkTrue(held > 2, "(nw-near) 前提：沒接觸、沒停在停止線，被起步近物限速按住（遠處擋死 " .. tostring(far) .. "，" .. held .. " 次，" .. tostring(s.lastCapReason) .. "／" .. tostring(s.intentShadow) .. "）")
         if rear then
-            checkTrue(#shown == 1 and #ev == 2 and ev[1].ms >= 5000 and ev[1].ms < 7000 and nl.why == "stop"
+            checkTrue(#shown == 1 and #ev == 2 and ev[1].ms >= (far and 10000 or 5000) and ev[1].ms < (far and 12000 or 7000) and nl.why == "stop"
                 and nl.ms >= 15000 and nl.ms <= 15500, string.format(
                 "(nw-near) 車頭貼太近起步不了、車尾也堵：說一次、15 秒交還（提示 %d 次、已等 %s ms、收掉 %s／%s）", #shown,
                 tostring(ev[1] and ev[1].ms), tostring(nl.why), tostring(nl.ms)))
@@ -13617,6 +13622,7 @@ function drive.scenarioNoWay()
             checkTrue(backed and #shown == 0, "(nw-near) 車尾空：自己倒車、不說（" .. tostring(s.mode) .. "／" .. #shown .. "）")
         end
         D.stop(0, nil)
+        for _, y in ipairs(WALL) do drive.clearCell(36, y) end
         for _, c in ipairs({ { 7, -2 }, { 7, -3 }, { 8, -3 }, { 8, -2 }, { 14, 2 } }) do drive.clearCell(c[1], c[2]) end
         setHeading(dveh, 0)
     end
