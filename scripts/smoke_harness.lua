@@ -9739,7 +9739,8 @@ drive.scenarioSoftArbiter()
 --   (walkin-stand)／(walkin-along)／(walkin-out) 站著、沿路走、往外走都不停
 --   (walkin-go) 往車道動 1.5 公分，不用等下一輪掃描就停；殭屍、牛同樣動法不停（判斷不變）
 --   (walkin-turn) 先斜走、再直直走進車道：轉向那一刻就停　(walkin-board) 兩輪之間上了路邊的車：不停
---   (walkin-pause) 走幾步又停在路邊：1 秒後放行
+--   (walkin-pause) 走幾步又停在路邊：1 秒後放行　(walkin-edge) 站定時畫面和封包的位置夾住界線：照樣放行
+--   (walkin-lag) 畫面位置離封包還很遠：照封包停
 --   (walkin-side) 車道偏右、人在左側路肩（帶外）也停
 --   (walkin-gone) 停等中從掃描消失、不在車頭前：最多再等 2 秒就走；上車、離線、死亡、換路線＝馬上放行
 --   (walkin-hood) 消失但還在車頭前：一直等，停等預算到期以 PlayerBlockStop 交還；後面另有牛也不改成爬過去
@@ -9749,7 +9750,7 @@ drive.scenarioSoftArbiter()
 -- 違規證明（temp/vp_issue17.py）：不每幀重看＝(walkin-go) 紅；猜車先過＝(walkin-pause)(walkin-side) 紅；記住不過期＝(walkin-pause) 紅；看不到就放行＝(walkin-gone)(walkin-hood) 紅；
 -- 不設上限＝(walkin-gone) 紅；不看車頭前＝(walkin-hood) 紅；不看上車離線＝(walkin-left) 紅；cutover 不清＝(walkin-cut) 紅；
 -- 同方向不重看＝(walkin-turn) 紅；兩輪之間上車不排除＝(walkin-board) 紅；遠的人蓋過藏著的人、只記一個人＝(walkin-two) 紅；時間往回調當成已經等過＝(walkin-clock) 紅；只看外推＝(walkin-real) 紅；不看樓層＝(walkin-floor) 紅；
--- 放手恢復不清＝(walkin-resume) 紅。
+-- 放手恢復不清＝(walkin-resume) 紅；站定後照看封包＝(walkin-edge) 紅；站定就只看畫面、寬到 1.5 公尺＝(walkin-lag) 紅。
 function drive.scenarioWalkin()
     scenario("issue #17 玩家往車道走先停、停等中看不到人先別走")
     local T = MDAD.Drive.debugTune()
@@ -9840,6 +9841,34 @@ function drive.scenarioWalkin()
     for _ = 1, 5 do drive.scanRound(true) end
     checkTrue(s.softStopKind == nil and s.softHoldKind == nil and not s.followHold and MDAD.Drive.isActive(0),
         "(walkin-pause) 停在路邊滿 1 秒：放行（kind " .. tostring(s.softStopKind) .. "）")
+
+    -- 站定後畫面和封包的位置差約 0.1 公尺：界線（side − 0.7）在哪裡都要續走
+    local playerNow, gap = MDADSensor.playerNow, 0
+    MDADSensor.playerNow = function(mo)
+        if mo == W.mo then return W.x, W.l + gap, W.x, W.l + gap, true end
+        return playerNow(mo)
+    end
+    for _, dir in ipairs({ -1, 1 }) do
+        for _, c in ipairs({ { 0.07, -0.03 }, { -0.03, 0.07 }, { 0.17, 0.07 }, { -0.05, -0.15 }, { 0.02, -0.17 } }) do
+            gap = 0
+            s = arm(22.5, dir * (side + 0.9))
+            W.l, gap = dir * (side - 0.7 + c[1]), dir * (c[2] - c[1])
+            drive.scanRound(true)
+            checkTrue(s.softStopKind == "player", "(walkin-edge) 前置：走到線邊時先停")
+            for _ = 1, 8 do drive.scanRound(true) end
+            checkTrue(s.softStopKind == nil and s.softHoldKind == nil and not s.followHold and MDAD.Drive.isActive(0),
+                string.format("(walkin-edge) 站定後續走：畫面在線外 %.2f、封包 %.2f、側 %d（lane %s、why %s）",
+                    c[1], c[2], dir, tostring(s.softStopLane), tostring(s.zombieWhy)))
+        end
+    end
+    -- 畫面位置停在半路、離封包還很遠（斷線、被擋住）：照封包停
+    gap = 0
+    s = arm(22.5, -(side + 0.9))
+    W.l, gap = -(side + 0.1), 1
+    for _ = 1, 8 do drive.scanRound(true) end
+    checkTrue(s.sensor.stopGo[1] == 0 and s.softStopKind == "player", "(walkin-lag) 畫面還落後 1 公尺：照封包的位置停（go "
+        .. tostring(s.sensor.stopGo[1]) .. "）")
+    MDADSensor.playerNow = playerNow
 
     -- 車道偏右、人在左側路肩
     local step = MDADSensor.step
@@ -9949,7 +9978,6 @@ function drive.scenarioWalkin()
     W.x, W.l = 22.5, 7.5
     rounds(T.WALKIN_HOLD_MS + 900)
     checkTrue(s.softHoldKind == "player" and s.followHold, "(walkin-two) 兩個都被蓋住、第一個走開：等第二個")
-    local playerNow = MDADSensor.playerNow
     parked()
     W.x, W.l = 22.5, 7.5
     MDADSensor.playerNow = function(mo)

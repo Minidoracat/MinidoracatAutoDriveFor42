@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1227n"
+Drive.REV = "1227o"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -7480,7 +7480,7 @@ end
 -- ±(R＋舒適餘裕) 內＝閃不開或側移來不及：記最近一個給每幀的 Drive.softStopCap。目標讀 Sensor 另存的停等目標
 -- （stopS…，不受殭屍點陣溢出影響）；停等目標本身也收不下（stopOverflow）時，收不下的那段起點之後證明不了淨空，
 -- 照停等處理。動物照生效檔位分級、玩家永遠算；殭屍／屍體不在這裡（照既有裁定：閃不過就撞）。調頭中不判。
--- 玩家用最新封包的橫向位置；正往車道走的（Sensor stopGo）固定往前看 ZOMBIE_PREDICT_S，不猜「車會先過」：位置晚到、車又在加速，
+-- 玩家在走、或畫面位置還沒追上時，用最新封包的橫向位置；正往車道走的（Sensor stopGo）固定往前看 ZOMBIE_PREDICT_S，不猜「車會先過」：位置晚到、車又在加速，
 -- 猜錯就是撞到人（issue #17）。往外走的只看他現在的位置。
 function Drive.softStopScan(s, speedKmh)
     s.softStopS, s.softStopL, s.softStopKind, s.softStopLane = nil, nil, nil, nil
@@ -7513,7 +7513,9 @@ function Drive.softStopScan(s, speedKmh)
                 and (s.softStopS == nil or zs < s.softStopS) then
             local vl, go = sen.stopVl[i], 0
             if kind == "player" then
-                zl, go = sen.stopTl[i], sen.stopGo[i]
+                go = sen.stopGo[i]
+                -- 站定的人和選線（zombieLaneOf）看同一個位置：界線夾在兩個位置中間時，會一邊說不用讓、一邊說不能走，車就停到交還
+                if go ~= 0 or math.abs(sen.stopTl[i] - zl) > MDADSensor.PED_ARRIVE_M then zl = sen.stopTl[i] end
                 local v = go * TUNE.WALKIN_MPS
                 if go ~= 0 and (vl * v <= 0 or math.abs(vl) < math.abs(v)) then vl = v end
             end

@@ -284,6 +284,7 @@ end
 -- 一直差同一段，那不算新動作。走著的人畫面一定落後封包；封包跳到畫面上他本來就站著的地方＝下車後的第一個封包，也不算走
 -- （實測 1051 個走路封包，後面還在走的 99% 差 0.32 公尺以上）。方向存世界座標：彎道上每一步的路線方向不同。
 MDADSensor.PED_BAND_HALF = 6.5
+MDADSensor.PED_ARRIVE_M = 0.25 -- 引擎讓畫面位置追到離封包 0.2 公尺內就停（IsoPlayer.java:6879-6880）：差這麼多以內＝站定了
 MDADSensor.PED_GO_MIN, MDADSensor.PED_KEEP_MS, MDADSensor.PED_MOVE_MIN_M = 0.35, 1000, 0.005 -- 0.35＝偏離路線方向約 20 度
 function MDADSensor.playerGo(state, mo, nx, ny, now)
     local tx, ty, rx, ry, net = MDADSensor.playerNow(mo)
