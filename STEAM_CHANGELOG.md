@@ -1,15 +1,16 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.44.5[/h1]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.44.6[/h1]
 [i]2026-12-27[/i]
 [b]English summary[/b]
 [list]
-[*] When the car is stuck in a right-angle turn, Autopilot now looks for another route before handing control back, for example by driving straight on through the junction.
-[*] The ANCHOR mobile base (about 10 m long) no longer swings into the corner when turning from a main road into a narrow road: it slows to about 12 km/h and turns in earlier.
-[*] ANCHOR may still hit lampposts or signs at right-angle turns between wide roads or when turning around on a narrow road, so keep an eye on it.
+[*] Multiplayer: when a teammate walks from the roadside into your lane, Autopilot now stops early for them. Before, it often braked too late, hit them and pushed them down the road.
+[*] If they take a few steps toward the lane and stop again close to the car, the car stops first and then drives on, which costs three seconds or more.
+[*] Someone who steps out within about 7 meters of the front may still get bumped, so keep an eye on the road.
 [/list]
 
 [h3]🔧 修正[/h3]
 [list]
-[*] 車卡在直角彎、怎麼倒車都出不來時，之前常常明明可以直走穿過路口繞過去，卻說沒有路、直接停下交還。現在交還前會避開轉彎後那段路再找一次，找得到就繞過去。拖車時照舊。
-[*] KK 移動基地 ANCHOR 從大路轉進窄路的直角彎時，之前常常進彎太快、太晚打方向盤，車頭甩出去撞到轉角的消防栓或路邊物。現在會先慢到約 12 公里、提早把方向盤打到底，過了彎再照常加速。
-[*] ANCHOR 在寬路上的直角彎、或在窄路調頭時，還是可能碰到路燈或路牌，請盯著開。
+[*] 多人遊戲裡，隊友從路邊走進車道時，之前要等他踏進車道才煞車，常常來不及，把人撞上還一路往前推。現在看到他往車道走，車就會提早停下來讓他。（GitHub #17）
+[*] 站著不動、沿著路走、往外走的人，不會讓車停下來。往車道走幾步又停下的人，離車近時車會先停住再走，多花三秒以上。
+[*] 停著等人時，他如果突然從畫面上消失，車會先等一下（最多 2 秒），確認他不在車頭前才走。
+[*] 離車頭 7 公尺以內才突然走出來，還是可能輕碰到，請盯著開。
 [/list]

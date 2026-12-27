@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "自動駕駛 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "顯示於原版車輛儀表上方。主題與佈局變更會立即套用。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat 自動駕駛",
-    "UI_MinidoracatAutoDrive_WhatsNew": "卡在直角彎時，會先找別條路，找不到才交還給你。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "多人遊戲：隊友走進車道，車會提早停下來讓他；離太近才走出來，還是可能碰到。",
     "UI_MinidoracatAutoDrive_Section": "自動駕駛",
     "UI_MinidoracatAutoDrive_SectionDrive": "自駕：駕駛",
     "UI_MinidoracatAutoDrive_SectionVoice": "自駕：語音與暫停",

@@ -260,7 +260,8 @@ Plus a screwdriver.
 [h3]Zombies, corpses and other players[/h3]
 [list]
 [*] [b]Avoid zombies and corpses[/b] (default on): dodges when there is a safe gap. Without one it slows down according to the slowdown settings but does not stop, so it may hit them.
-[*] [b]Other players[/b] (multiplayer): steers around players walking on the road; with no room it stops and waits, and hands back control after too long. It never pushes through.
+[*] [b]Other players[/b] (multiplayer): steers around players walking on the road; with no room it stops and waits, and hands back control after too long.
+[*] [b]Someone walking into the lane[/b] (multiplayer): the car stops early for them. If they stop again after a few steps close to the car, it still stops first and then drives on, which costs three seconds or more. Someone who steps out within about 7 meters of the front may still get bumped, so keep an eye on the road.
 [/list]
 [h3]Avoid animals (player option)[/h3]
 [list]

@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD de conduite auto",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Affiché au-dessus du tableau de bord d'origine du véhicule. Les changements de thème et de disposition s'appliquent immédiatement.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Coincé dans un virage ? Il cherche d'abord une autre route.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Un coéquipier entre sur la voie ? La voiture s'arrête plus tôt. De très près, elle peut le toucher.",
     "UI_MinidoracatAutoDrive_Section": "Conduite auto",
     "UI_MinidoracatAutoDrive_SectionDrive": "Conduite auto : conduite",
     "UI_MinidoracatAutoDrive_SectionVoice": "Conduite auto : voix et pauses",
