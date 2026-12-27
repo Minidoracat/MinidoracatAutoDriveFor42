@@ -13563,6 +13563,23 @@ function drive.scenarioNoWay()
             "(nw-touch) 停等滿 15 秒照舊交還、通知收掉（" .. tag .. "／" .. tostring(last.why) .. "／" .. tostring(last.ms) .. " ms）")
         drive.clearCell(13, 0)
     end
+    -- (nw-near) 判堵了，但車不是停在判堵停止線上（渡鴉溪小車實機 kv1 第 3 趟：倒車後車頭近處有東西，起步近物限速把車按住，沒提示；
+    -- 這裡用視距帽按住），車尾也堵住：一樣說一次、15 秒照舊交還。違規證明：呼叫端限定車停在判堵停止線＝紅
+    s = arm(true)
+    local realStop, held = D.blockedAtStop, 0
+    D.blockedAtStop = function() return false end
+    for _ = 1, 40 do
+        if not D.isActive(0) then break end
+        driveReset(dveh)
+        drive.scanRound(true)
+        step(500)
+        if s.blocked and s.intentShadow == "WAIT" and s.lastCapReason ~= "blocked" and not s.currentBlocked then held = held + 1 end
+    end
+    D.blockedAtStop = realStop
+    local nl = ev[#ev] or {}
+    checkTrue(held > 10 and #shown == 1 and #ev == 2 and ev[1].ms >= 5000 and ev[1].ms < 13500 and nl.why == "stop" and nl.ms >= 15000 and nl.ms <= 15500,
+        string.format("(nw-near) 沒停在停止線上、前後都走不了：說一次、15 秒交還（按住 %d 次、提示 %d 次、已等 %s ms、收掉 %s／%s）", held, #shown,
+            tostring(ev[1] and ev[1].ms), tostring(nl.why), tostring(nl.ms)))
     -- (nw-stale) 停等時倒車失敗（後方堵）記下位置；後車開走、車頭才碰到東西＝新的接觸，要重新探過後方才算
     --   違規證明：banRecoveryLane 不清 s.rearX＝紅；倒車起手探清楚還留著位置＝紅
     s = arm(true)
