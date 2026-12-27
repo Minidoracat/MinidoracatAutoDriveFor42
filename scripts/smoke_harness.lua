@@ -13634,6 +13634,16 @@ function drive.scenarioNoWay()
                 tostring(ev[1] and ev[1].ms), tostring(nl.why), tostring(nl.ms)))
         else
             checkTrue(backed and #shown == 0, "(nw-near) 車尾空：自己倒車、不說（" .. tostring(s.mode) .. "／" .. #shown .. "）")
+            -- 倒車才剛起步後方就冒出東西、一寸沒退成（渡鴉溪空路小車實機 kx3 第 3 趟）：和起步前就探不通一樣，會說
+            for _, c in ipairs({ { 7, -2 }, { 7, -3 }, { 8, -3 }, { 8, -2 } }) do drive.putSolid(c[1], c[2], "harness_near_rear") end
+            for _ = 1, 80 do
+                if not D.isActive(0) then break end
+                driveReset(dveh)
+                drive.scanRound(true)
+                step(50)
+            end
+            checkTrue(#shown == 1 and s.rearX == 11, "(nw-near) 倒車一起步就被擋、退不了：說一次（" .. #shown .. " 次，後方 "
+                .. tostring(s.rearStatus) .. "／" .. tostring(s.rearX) .. "）")
         end
         D.stop(0, nil)
         for _, y in ipairs(WALL) do drive.clearCell(36, y) end
