@@ -9752,7 +9752,7 @@ drive.scenarioSoftArbiter()
 -- 不設上限＝(walkin-gone) 紅；不看車頭前＝(walkin-hood) 紅；不看上車離線＝(walkin-left) 紅；cutover 不清＝(walkin-cut) 紅；
 -- 同方向不重看＝(walkin-turn) 紅；兩輪之間上車不排除＝(walkin-board) 紅；遠的人蓋過藏著的人、只記一個人＝(walkin-two) 紅；時間往回調當成已經等過＝(walkin-clock) 紅；只看外推＝(walkin-real) 紅；不看樓層＝(walkin-floor) 紅；
 -- 放手恢復不清＝(walkin-resume) 紅；站定後照看封包、界線不放寬、站定還看車頭前＝(walkin-edge) 紅；
--- 站定就只看畫面、寬到 1.5 公尺、只比橫向＝(walkin-lag) 紅；界線放太寬、站定就不看車頭前＝(walkin-near) 紅；不看當下封包＝(walkin-step) 紅；
+-- 站定就只看畫面、寬到 1.5 公尺、只比橫向＝(walkin-lag) 紅；界線放太寬、站定就不看車頭前、多看 1 公尺＝(walkin-near) 紅；不看當下封包＝(walkin-step) 紅；
 -- 慢走也放寬＝(walkin-slow) 紅；帶外也留舒適距離＝(walkin-shoulder) 紅。
 function drive.scenarioWalkin()
     scenario("issue #17 玩家往車道走先停、停等中看不到人先別走")
@@ -9884,14 +9884,15 @@ function drive.scenarioWalkin()
         end
     end
     -- 站定但真的太近、或車頭歪著正對他：不走；掃過之後封包往車頭前跑（剛起步）：也不走
-    for name, c in pairs({ ["離界線 0.8 公尺內"] = { -0.8, 0, true }, ["離界線 0.65 公尺內"] = { -0.65, 0, false },
-        ["離界線 0.65 公尺內、車頭歪向他 16 度"] = { -0.65, 0.28, true } }) do
+    for name, c in pairs({ ["離界線 0.8 公尺內"] = { -0.8, 0, true, 2.8 }, ["離界線 0.65 公尺內"] = { -0.65, 0, false, 2.8 },
+        ["離界線 0.65 公尺內、車頭歪向他 16 度"] = { -0.65, 0.28, true, 2.8 },
+        ["在車頭寬度內、車停在 3.8 公尺外"] = { -0.95, 0, false, 3.8 } }) do
         for _, dir in ipairs({ -1, 1 }) do
             gap = 0
             s = arm(22.5, dir * (side + 0.8))
-            dveh._x, dveh._speed = 22.5 - s.vehicleProfile.halfL - T.SOFT_STOP_GAP_M + 0.2, 0
+            dveh._x, dveh._speed = 22.5 - s.vehicleProfile.halfL - c[4], 0
             setHeading(dveh, dir * c[2])
-            for _, l in ipairs({ 0.5, 0.05, -0.4, -0.8, -1.2, -0.8, c[1], c[1], c[1], c[1], c[1], c[1], c[1], c[1] }) do
+            for _, l in ipairs({ 0.5, 0.05, -0.4, -0.8, -1.2, -1.6, -1.2, c[1], c[1], c[1], c[1], c[1], c[1], c[1], c[1] }) do
                 drive.clearCell(22, math.floor(W.l))
                 W.l = dir * (side - 0.7 + l)
                 put()
@@ -9899,7 +9900,7 @@ function drive.scenarioWalkin()
             end
             checkTrue(s.sensor.stopStill[1] and s.followHold == c[3] and MDAD.Drive.isActive(0),
                 "(walkin-near) 站定" .. name .. "、側 " .. dir .. "（停等 " .. tostring(s.followHold) .. "）")
-            if not c[3] then
+            if name == "離界線 0.65 公尺內" then
                 local function held(dx)
                     along, s.walkinHeld[W.mo] = dx, nowMs
                     return select(2, MDAD.Drive.walkinHold(s, nowMs, nil, nil)) == "player"

@@ -7610,15 +7610,16 @@ function Drive.walkinFrame(s, now, speedKmh)
     if again then Drive.softStopScan(s, speedKmh) end
 end
 
--- 點 (x, y) 是不是在車頭前：車身寬加人的半徑加 margin、車頭前 ahead 公尺以內。
-function Drive.atHood(v, vp, x, y, margin, ahead)
+-- 點 (x, y) 是不是在車頭前：車身寬加人的半徑加 margin、車頭前 SOFT_STOP_GAP_M＋0.4 以內（車頭歪著時量起來比沿路線遠）。
+-- 不能再長：直直停在 3.42 公尺以外時，側移就讓得開的人也會落在這個寬度裡，車就停到交還。
+function Drive.atHood(v, vp, x, y, margin)
     local f = BaseVehicle.allocVector3f()
     v:getForwardVector(f)
     local dx, dy, fx, fy = x - v:getX(), y - v:getY(), f:x(), f:z()
     BaseVehicle.releaseVector3f(f)
     local along, off = dx * fx + dy * fy, dx * fy - dy * fx
     local R = vp.halfW + MDADCorridor.ZOMBIE_R + margin
-    return along > 0 and along < vp.halfL + ahead and off > -R and off < R
+    return along > 0 and along < vp.halfL + TUNE.SOFT_STOP_GAP_M + 0.4 and off > -R and off < R
 end
 
 -- 停在弧長 zs 的目標前 SOFT_STOP_GAP_M，現在最多能開多快；低於 MIN_EXEC_KMH＝該停住等。
@@ -7648,11 +7649,11 @@ function Drive.walkinHold(s, now, zs, kind)
                     if s.sensor.stopMo[i] == mo then seen, still = true, s.sensor.stopStill[i] and s.sensor.stopGo[i] == 0 end
                 end
                 if still and dx * dx + dy * dy <= MDADSensor.PED_ARRIVE_M2 then -- 掃過之後封包又跑開＝剛起步，不算站定
-                    -- 站定的人 softStopScan 已照路線判過讓得開，這裡只攔車頭歪著正對他的（歪著量比沿路線量遠，多看 1 公尺）
-                    hood = Drive.atHood(v, vp, mo:getX(), mo:getY(), 0, TUNE.SOFT_STOP_GAP_M + 1)
+                    -- 站定的人 softStopScan 已照路線判過讓得開，這裡只攔車頭歪著正對他的
+                    hood = Drive.atHood(v, vp, mo:getX(), mo:getY(), 0)
                 else
-                    local m, ahead = MDADCorridor.ZOMBIE_MARGIN, TUNE.SOFT_STOP_GAP_M
-                    hood = Drive.atHood(v, vp, tx, ty, m, ahead) or not seen and Drive.atHood(v, vp, rx, ry, m, ahead)
+                    local m = MDADCorridor.ZOMBIE_MARGIN
+                    hood = Drive.atHood(v, vp, tx, ty, m) or not seen and Drive.atHood(v, vp, rx, ry, m)
                 end
                 if hood or now < at then held[mo], at = now, now end -- now < at：系統時間往回調，重新計時
                 wait = hood or not seen and now - at <= TUNE.WALKIN_HOLD_MS
