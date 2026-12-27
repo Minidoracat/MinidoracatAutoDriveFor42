@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228c"
+Drive.REV = "1228d"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -16282,11 +16282,27 @@ function Drive.cutOutPassed(c, vx, vy, fx, fy)
         and (dx - c.uM * c.ox) * fx + (dy - c.uM * c.oy) * fy > c.outU - c.uM)
 end
 
--- 玩家接手後交回（1228b；恢復後第一個跟線幀，車已經重新定位）：車離改線 4 m 以上（改線在路外很遠的地方時＝離原路線比較近）＝玩家開回原路線或別處，
--- 不照改線走了，剖面換回原路線；還在轉角前的話，同一次嘗試可以重新規劃。車身歪停後恢復不算（玩家沒開過）。
-function Drive.cutAstray(s, lat, vx, vy)
-    local c = s.cornerCut
-    if not c or Drive.cutDone(c, vx, vy) or math.abs(lat or 0) <= math.max(4, math.abs(c.lout) * 0.5) then return end
+-- 接下一臂（c.hop）、外圈（c.outU）的「過完」記在 c.outDone，用之前照這一幀的位置更新。接下一臂的不記住：玩家把車倒回第一個彎前，照樣要壓速。
+function Drive.cutOutNote(s, c, vx, vy, fx, fy)
+    if c.hop then
+        c.outDone = c.outS ~= nil and s.lastSNow > c.outS
+    elseif c.outU and not c.outDone then
+        c.outDone = Drive.cutOutPassed(c, vx, vy, fx, fy)
+    end
+end
+
+-- 玩家接手後交回（1228d；恢復後第一個跟線幀）：車離改線 4 m 以上、而且離原路線比較近＝玩家開回原路線了，剖面換回原路線；還在轉角前的話，
+-- 同一次嘗試可以重新規劃。量整條剖面的實際距離，不用 Follower 的橫偏：重新定位只在舊游標附近找，倒過一個大圓角會投影到弧上別處。
+-- 車身歪停後恢復不算（玩家沒開過）。
+function Drive.cutAstray(s, vx, vy, fx, fy)
+    local c, p = s.cornerCut, s.profile
+    if not c then return end
+    Drive.cutOutNote(s, c, vx, vy, fx, fy)
+    if Drive.cutDone(c, vx, vy) then return end
+    local pts = {}
+    for i = 1, p.n do pts[2 * i - 1], pts[2 * i] = p.x[i], p.y[i] end
+    local d = Drive.routeDist({ pts = pts }, vx, vy)
+    if d <= 4 or Drive.routeDist(s.route, vx, vy) >= d then return end
     c.back, s.cornerCutTried = true, nil
     if s.pendingRouteWhy == nil then s.pendingRouteWhy, s.nextRouteMs = "cut", 0 end
 end
@@ -16297,11 +16313,7 @@ end
 -- 同 proofTightCap；常駐 lane 釘在改線上，見 stepFollow 掃描輪）。過完由 Drive.cornerCutFor／cornerCutPlan 丟改線。
 function Drive.cutCap(s, targetSpeed, vx, vy, fx, fy)
     local c = s.cornerCut
-    if c and c.hop then
-        c.outDone = c.outS ~= nil and s.lastSNow > c.outS -- 不記住：玩家把車倒回第一個彎前，照樣要壓速
-    elseif c and c.outU and not c.outDone then
-        c.outDone = Drive.cutOutPassed(c, vx, vy, fx, fy)
-    end
+    if c then Drive.cutOutNote(s, c, vx, vy, fx, fy) end
     if not c or not finite(c.cap) or Drive.cutPassed(c, vx, vy) then
         -- 走在路外的那段（併回之前）速度帽放了也照樣釘在線上：靠右會往回偏 2 m 多，貼上原本避開的那排（1228a）
         s.cutCapKmh, s.cutHeld = nil, c ~= nil and c.keepU ~= nil and not Drive.cutDone(c, vx, vy)
@@ -20343,7 +20355,7 @@ local function stepFollow(s, vehicle, playerNum, now)
             diagEvent(s, playerNum, "takeover", { phase = "resume", x = vx, y = vy, lat = latSigned,
                 fi = s.fstate.idx, s = s.lastSNow, ms = s.resumeLogMs })
             s.resumeLogMs = nil
-            Drive.cutAstray(s, latSigned, vx, vy)
+            Drive.cutAstray(s, vx, vy, fx, fy)
         end
         local segI = s.fstate.idx
         if not finite(segI) then segI = 1 end
