@@ -18,6 +18,7 @@
     server/MDAD_Consumption.lua
     client/MDAD_Client.lua
     client/MDAD_Driver.lua
+    client/MDAD_DriverActions.lua
 
 三條派送路徑都走真的程式碼，不再測早已不存在的 complete()：
 - SP：TimedAction:perform() → MDAD.applyDeviceChange（同 process 直接突變）
@@ -626,6 +627,28 @@ function ISBaseTimedAction:setActionAnim(anim) self.actionAnim = anim end
 function ISBaseTimedAction:stop() self.stopped = true end
 function ISBaseTimedAction:perform() self.performed = true end
 
+-- 看書與治療的原版檢查，條件照抄（42.23.0 ISReadABook.lua:5-19、ISHealthPanel.lua:887-896）：MDAD_DriverActions 包的就是
+-- 這兩支。deny＝別的 MOD 先包過、加了自己的限制（看書記在動作上、治療記在 ISHealthPanel 上）。
+ISReadABook = ISBaseTimedAction:derive("ISReadABook")
+function ISReadABook:isValid()
+    if self.deny then return false end
+    local chr, item = self.character, self.item
+    if chr:tooDarkToRead() then return false end
+    local vehicle = chr:getVehicle()
+    if vehicle and vehicle:isDriver(chr) then return not vehicle:isEngineRunning() or vehicle:getSpeed2D() == 0 end
+    local pages = item:getNumberOfPages()
+    return chr:getInventory():contains(item) and (pages > 0 and item:getAlreadyReadPages() <= pages or pages < 0)
+end
+ISHealthPanel = {
+    DidPatientMove = function(doctor, patient, patientX, patientY)
+        if ISHealthPanel.deny then return true end
+        if doctor == patient then return patient:isDriving() end
+        if patient:getX() == patientX and patient:getY() == patientY then return false end
+        if doctor:isDriving() then return true end
+        return patient:getVehicle() == nil
+    end,
+}
+
 -- 原版拆裝動作的替身。production 不再自己開 constructor：它包住這兩支同名 .new，
 -- 先讓上游把 instance 建好，再**原地**把 metatable 換成 ISAutoDriveDeviceAction。
 -- 所以這裡每顆 instance 都蓋一個唯一記號（_vanillaTag）——測試靠它證明拿回來的
@@ -959,6 +982,9 @@ local function newPlayer(opts)
         return 0
     end
     function p:getVehicle() return self._vehicle end
+    -- IsoGameCharacter.isDriving（:12165-12167，42.23.0）／IsoPlayer.tooDarkToRead（:8493）
+    function p:isDriving() return self._vehicle ~= nil and self._vehicle:isDriver(self) and not self._vehicle:isStopped() end
+    function p:tooDarkToRead() return self._dark == true end
     function p:isLocalPlayer() return self._local == true end
     function p:getZ() return self._z end
     -- 絆線：canReachVehicle 已不准用距離判定，被呼叫就會在收尾被抓出來
@@ -1216,6 +1242,8 @@ local function newVehicle(opts)
     end
     -- getCurrentSpeedKmHour 可負（倒車）＝BaseVehicle.java:4268
     function v:getCurrentSpeedKmHour() return self._speed end
+    -- getSpeed2D＝水平線速度大小 m/s（:4384-4388，42.23.0）
+    function v:getSpeed2D() return math.abs(self._speed) / 3.6 end
     -- getCurrentSteering 由 CarController 每幀從 clientControls 寫入（:321）
     function v:getCurrentSteering() return self._steering end
     -- isStopped＝|速度|<0.8 且沒踩油門（BaseVehicle.java:4259-4260）
@@ -1412,6 +1440,9 @@ local loaded = {
     ["luautils"] = true,
     -- MDAD_Driver require 原版的 radial 選單檔；上面的假 ISVehicleMenu 頂替
     ["Vehicles/ISUI/ISVehicleMenu"] = true,
+    -- MDAD_DriverActions 包的兩支原版檢查；上面的假 ISReadABook／ISHealthPanel 頂替
+    ["TimedActions/ISReadABook"] = true,
+    ["XpSystem/ISUI/ISHealthPanel"] = true,
     -- production 的 TimedAction 包裝 require 原版拆裝動作；上面的替身頂替
     ["Vehicles/TimedActions/ISInstallVehiclePart"] = true,
     ["Vehicles/TimedActions/ISUninstallVehiclePart"] = true,
@@ -1464,6 +1495,7 @@ local clientLoadLog = capturePrint(function() require "MDAD_Client" end)
 -- attach 回 nil＝沒在拖，其餘情境行為不變。
 require "MDAD_Trailer"
 require "MDAD_Driver"
+require "MDAD_DriverActions"
 
 -- =====================================================================
 -- 測試工具
@@ -37611,6 +37643,7 @@ checkEq(drive.calls.setRegulator, 0, "(t1) claim 成功前完全不碰車（零�
 checkEq(drive.calls.forceBrake, 0, "(t1) 準備中不煞車")
 checkEq((MDAD.Drive.hudState(0)), "build", "(t1) 準備中 HUD 顯示 build")
 checkTrue(MDAD.Drive.isActive(0), "(t1) 準備中算已啟動（停止鈕收得掉）")
+checkFalse(MDAD.Drive.steersFor(dp), "(t1) 準備中還沒接手：看書、治療照原版（GH#18）")
 checkTrue(MDAD.Drive.continueItinerary(0), "(t1) 準備中再按一次：不重發 token")
 checkEq(M.starts, 1, "(t1) 重按不重複 start")
 for _ = 1, 3 do nowMs = nowMs + 300 driveTick(dp, dveh) end
@@ -47769,6 +47802,208 @@ function drive.scenarioLongTurnTow()
     checkTrue(r2 ~= nil and math.abs(v2 - 12) < 1e-6, string.format("(lt-summon) 召喚的車沒有掛車：和單獨開一樣 %.1f km/h", v2))
 end
 drive.scenarioLongTurnTow()
+
+-- GH#18：自駕握著方向盤時，駕駛可以看書、治療自己（作者 2026-12-27 選定）：整段自駕都放行（繞障、停等、倒車脫困、重算、車身太斜、
+-- 到站煞停）；手動開車、讓位、準備中（情境 t1）、召喚照原版；到站時已在看的那一本留到停好為止，停好後照原版。
+-- 違規證明 temp/vp_readheal.py：逐條拿掉 steersFor 與兩支包裝的每個條件，每個變異都紅。
+function drive.scenarioReadHeal()
+    scenario("GH#18：自駕中可以看書、治療自己；接手、手動開車、關開關照原版")
+    local Dr = MDAD.Drive
+    local oldSand, oldResume = SandboxVars, drive.resumeMs
+    local function sand(allow)
+        setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 40, AllowReadAndHeal = allow })
+    end
+    sand(nil) -- 舊存檔、舊伺服器沒有這個鍵＝預設開
+    players[0], players[1], players[2], players[3] = dp, nil, nil, nil
+    activePlayers = 1
+    Dr.summonReset() -- 前面召喚情境留下的工作
+    installNavApi(2) -- armDrive 的路線是 v2 形狀
+    local function book(pages, done)
+        local it = newItem("Base.Book")
+        it.getNumberOfPages = function() return pages end
+        it.getAlreadyReadPages = function() return done or 0 end
+        return it
+    end
+    local mag = dp:getInventory():AddItem(book(-1)) -- 雜誌、小說沒有頁數（-1）
+    local function reading(item)
+        local a = ISReadABook:new(dp)
+        a.item = item or mag
+        return a
+    end
+    local function both(want, label)
+        checkEq(reading():isValid(), want, label .. "：看書")
+        checkEq(not ISHealthPanel.DidPatientMove(dp, dp), want, label .. "：治療自己")
+    end
+    local function speed(kmh, stopped) dveh._speed, dveh._stopped = kmh, stopped == true end
+
+    Dr.stop(0, nil)
+    dp._vehicle, dveh._driver, dveh._engine = dveh, dp, true
+    speed(20)
+    both(false, "(rh-manual) 自己開車 20 km/h")
+    speed(0, true)
+    both(true, "(rh-parked) 車停著：照原版可以")
+
+    checkTrue(armDrive(), "(rh) 自駕啟動")
+    local s = Dr.debugSession(0)
+    both(true, "(rh-follow) 自駕 20 km/h")
+    for _, mode in ipairs({ "build", "unstick", "settle", "rehitch", "arrive" }) do
+        s.mode = mode
+        both(true, "(rh-whole) 整段自駕都放行，mode=" .. mode)
+    end
+    s.mode, s.tiltSince = "follow", nowMs
+    both(true, "(rh-whole) 車身太斜、暫不出力")
+    s.tiltSince, s.summon = nil, {}
+    both(false, "(rh-summon) 召喚")
+    s.summon = nil
+
+    -- 手上有輸入：重算路線那幾幀主迴圈還沒走到接手判定就 return，查詢自己也要看
+    s.mode, dveh._steering = "build", 0.5
+    both(false, "(rh-input) 類比轉向")
+    dveh._steering = 0
+    for _, key in ipairs({ "Left", "Right", "Forward", "Backward", "Brake" }) do
+        drive.keys[key] = true
+        both(false, "(rh-input) 按著 " .. key)
+        drive.keys[key] = nil
+    end
+    s.mode = "follow"
+
+    drive.resumeMs = 2000
+    drive.keys.Left = true
+    driveTick(dp, dveh)
+    checkEq(s.mode, "yield", "(rh-yield) 按方向鍵：讓位")
+    drive.keys.Left = nil
+    both(false, "(rh-yield) 放手後還在讓位")
+    driveTick(dp, dveh)
+    nowMs = nowMs + 2100
+    driveTick(dp, dveh)
+    checkTrue(s.mode ~= "yield", "(rh-yield) 2 秒後恢復")
+    both(true, "(rh-yield) 恢復後")
+    local mine = reading()
+    checkTrue(mine:isValid(), "(rh-yield) 自駕中看著一本")
+    speed(0, true)
+    checkTrue(mine:isValid(), "(rh-yield) 停等中繼續看")
+    drive.keys.Left = true
+    driveTick(dp, dveh)
+    drive.keys.Left = nil
+    checkEq(s.mode, "yield", "(rh-yield) 停等中碰方向盤：讓位")
+    checkTrue(mine:isValid(), "(rh-yield) 車停著：照原版不中斷")
+    speed(0.5, true)
+    checkFalse(mine:isValid(), "(rh-yield) 讓位中車一動就收掉")
+    driveTick(dp, dveh)
+    nowMs = nowMs + 2100
+    driveTick(dp, dveh)
+    speed(20)
+    drive.resumeMs = 0
+    mine = reading()
+    checkTrue(mine:isValid(), "(rh-takeover) 自駕中看著一本")
+    drive.keys.Brake = true
+    driveTick(dp, dveh)
+    checkFalse(Dr.isActive(0), "(rh-takeover) 踩煞車：自駕關閉")
+    checkFalse(mine:isValid(), "(rh-takeover) 同一幀就收掉")
+    drive.keys.Brake = nil
+    checkFalse(mine:isValid(), "(rh-takeover) 放開後車還在動：照樣收掉")
+    drive.resumeMs = 2000
+
+    -- 座位與身分：換到別台車、只是乘客、遠端玩家與 NPC（getPlayerNum() 也回 0）、NPC MOD 的 IsoZombie 殼
+    armDrive()
+    local car2 = newVehicle({ engineRunning = true, speed = 20, driver = dp })
+    dp._vehicle, dveh._driver = car2, nil
+    both(false, "(rh-seat) 換到另一台車")
+    dp._vehicle, dveh._driver = dveh, dp
+    local guest = newPlayer({ num = 0, username = "guest", remote = true })
+    guest._vehicle = dveh
+    checkFalse(Dr.steersFor(guest), "(rh-seat) 別的玩家 getPlayerNum() 也是 0：不算")
+    local ok, npc = pcall(Dr.steersFor, { _class = "IsoZombie" })
+    checkTrue(ok and npc == false, "(rh-seat) 沒有 getPlayerNum 的 NPC 殼：不報錯、不算")
+    guest.getX, guest.getY = function() return 5 end, function() return 5 end
+    checkTrue(ISHealthPanel.DidPatientMove(dp, guest, 1, 1), "(rh-other) 自駕中幫別人治療：照原版不行")
+    checkFalse(ISHealthPanel.DidPatientMove(dp, guest, 5, 5), "(rh-other) 原版放行的照樣放行")
+
+    sand(false)
+    both(false, "(rh-off) 服主關掉")
+    sand(true)
+    both(true, "(rh-off) 再打開")
+
+    dp._dark = true
+    checkFalse(reading():isValid(), "(rh-read) 太暗：照原版不能看書")
+    checkFalse(ISHealthPanel.DidPatientMove(dp, dp), "(rh-read) 治療不看亮度")
+    dp._dark = nil
+    checkFalse(reading(book(-1)):isValid(), "(rh-read) 書不在身上")
+    checkFalse(reading(dp:getInventory():AddItem(book(10, 11))):isValid(), "(rh-read) 頁數已超過")
+    checkFalse(reading(dp:getInventory():AddItem(book(0))):isValid(), "(rh-read) 沒有內容")
+    checkTrue(reading(dp:getInventory():AddItem(book(220, 40))):isValid(), "(rh-read) 看到一半的技能書")
+    local function denied()
+        local act = reading()
+        act.deny = true
+        return act:isValid()
+    end
+    speed(0, true)
+    checkFalse(denied(), "(rh-mods) 車停著被別的 MOD 擋下：看書不翻案")
+    ISHealthPanel.deny = true
+    checkTrue(ISHealthPanel.DidPatientMove(dp, dp), "(rh-mods) 車停著被別的 MOD 擋下：治療不翻案")
+    ISHealthPanel.deny = nil
+    speed(5)
+    dveh._engine = false
+    checkFalse(denied(), "(rh-mods) 熄火滑行被別的 MOD 擋下：看書不翻案")
+    dveh._engine = true
+
+    -- 到站：isStopped（<0.8 km/h）就交還，原版看書要等速度剛好 0。收掉的動作引擎會移除，每種收法各看一本新的
+    local function arrive()
+        armDrive()
+        mine = reading()
+        checkTrue(mine:isValid(), "(rh-arrive) 自駕中看著一本")
+        Dr.debugSession(0).mode = "arrive"
+        speed(0.5, true)
+        driveTick(dp, dveh)
+        checkTrue(mine:isValid(), "(rh-arrive) 已在看的那一本不中斷")
+    end
+    arrive()
+    checkFalse(Dr.isActive(0), "(rh-arrive) 到站交還，車還有 0.5 km/h")
+    checkFalse(ISHealthPanel.DidPatientMove(dp, dp), "(rh-arrive) 治療照原版就不中斷")
+    checkFalse(reading():isValid(), "(rh-arrive) 這時才翻開的照原版")
+    speed(0, true)
+    checkTrue(mine:isValid(), "(rh-arrive) 停好了：照原版可以")
+    armDrive()
+    checkTrue(mine:isValid(), "(rh-arrive) 接著開下一段：同一本繼續")
+    Dr.stop(0, nil)
+    checkFalse(mine:isValid(), "(rh-stop) 還在跑就關掉自駕：收掉")
+    for _, c in ipairs({
+        { "按油門", function() drive.keys.Forward = true end, function() drive.keys.Forward = nil end },
+        { "車又動起來", function() speed(3) end },
+        { "服主這時關掉", function() sand(false) end, function() sand(true) end },
+        { "換到別台車", function()
+            car2._speed, car2._stopped = 0.5, true
+            dp._vehicle, dveh._driver = car2, nil
+        end, function() dp._vehicle, dveh._driver = dveh, dp end },
+        { "停好後又慢慢溜車", function()
+            speed(0, true)
+            checkTrue(mine:isValid(), "(rh-arrive) 停好了還在看")
+            speed(0.5, true)
+        end },
+        { "熄火滑行後重新發動", function()
+            dveh._engine = false
+            checkTrue(mine:isValid(), "(rh-arrive) 熄火滑行：照原版可以看")
+            dveh._engine = true
+        end },
+    }) do
+        arrive()
+        c[2]()
+        checkFalse(mine:isValid(), "(rh-arrive) " .. c[1] .. "：收掉")
+        if c[3] then c[3]() end
+    end
+
+    -- 重複載入不包兩層；Driver 編譯失敗（沒有 steersFor）時不包
+    local readFn, moveFn, steers = ISReadABook.isValid, ISHealthPanel.DidPatientMove, Dr.steersFor
+    loaded["MDAD_DriverActions"] = nil
+    require "MDAD_DriverActions"
+    checkTrue(ISReadABook.isValid == readFn and ISHealthPanel.DidPatientMove == moveFn, "(rh-load) 重複載入不包兩層")
+    loaded["MDAD_DriverActions"], MDAD.DriverActions, Dr.steersFor = nil, nil, nil
+    require "MDAD_DriverActions"
+    checkTrue(ISReadABook.isValid == readFn and ISHealthPanel.DidPatientMove == moveFn, "(rh-load) 沒有 steersFor：不包")
+    MDAD.DriverActions, Dr.steersFor = true, steers
+    SandboxVars, drive.resumeMs = oldSand, oldResume
+end
+drive.scenarioReadHeal()
 
 -- =====================================================================
 -- 總結

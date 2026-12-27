@@ -57,6 +57,9 @@ option MinidoracatAutoDrive.SummonMaxDistance
 option MinidoracatAutoDrive.TrafficRelay
 {type = boolean, default = true, page = MinidoracatAutoDrive, translation = MinidoracatAutoDriveTrafficRelay,}
 
+option MinidoracatAutoDrive.AllowReadAndHeal
+{type = boolean, default = true, page = MinidoracatAutoDrive, translation = MinidoracatAutoDriveAllowReadAndHeal,}
+
 option MinidoracatAutoDrive.DebugOverlay
 {type = boolean, default = false, page = MinidoracatAutoDrive, translation = MinidoracatAutoDriveDebugOverlay,}
 

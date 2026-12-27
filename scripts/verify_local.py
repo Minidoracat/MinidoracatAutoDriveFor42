@@ -993,6 +993,7 @@ SANDBOX_SPEC = {                            # key: (type, default, min, max)
     "RightLaneBias":        ("double", "1.0", "0.0", "2.0"),
     "SummonMaxDistance":    ("integer", "64", "0", "64"),
     "TrafficRelay":         ("boolean", "true", None, None),
+    "AllowReadAndHeal":     ("boolean", "true", None, None),
     "DebugOverlay":         ("boolean", "false", None, None),
     "DiagnosticsUpload":    ("boolean", "false", None, None),
     "DiagnosticsUploadMaxMB": ("integer", "2048", "128", "16384"),

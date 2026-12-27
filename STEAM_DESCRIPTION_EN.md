@@ -34,7 +34,7 @@ Steer, accelerate or brake and you are driving again. Your trip is kept, and aut
 [b]Does it work on map mods?[/b] Only where the map has correct road data. [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817840392]See the supported maps[/url].
 
 [h2]➕ Also included[/h2]
-11 dashboard styles; voice prompts in 11 languages; one-click trip home; call the car to you with a phone app (needs a compatible mod); sandbox options for power, fuel and loot.
+11 dashboard styles; voice prompts in 11 languages; one-click trip home; read a book or treat your own wounds while the car drives itself; call the car to you with a phone app (needs a compatible mod); sandbox options for power, fuel and loot.
 📖 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817845953]Full guide: materials, settings, and why the car is slow[/url]
 
 [h2]📦 Optional mods and languages[/h2]

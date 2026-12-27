@@ -197,6 +197,7 @@ Plus a screwdriver.
 [*] [b]Default[/b]: steering, throttle or brake stops autodrive; the trip is kept.
 [*] [b]Auto-resume[/b]: "After manual input" can resume 2 / 3 / 5 / 10 s after letting go, with a HUD countdown.
 [*] [b]Far off the route[/b]: if you have driven far off the route by then, autodrive simply ends and keeps the navigation target.
+[*] [b]Reading and treating wounds[/b]: while autodrive has the wheel, the driver can read and treat their own wounds; touching the steering, throttle or brake brings back the game's own rules, which normally interrupt it while the car is moving. Manual driving, treating other people and researching recipes follow the game's own rules. Server owners can turn off the sandbox option "Read and treat wounds during auto-drive" (on by default).
 [/list]
 [h3]U-turn style[/h3]
 [list]

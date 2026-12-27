@@ -1,18 +1,21 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.44.6[/h1]
-[i]2026-12-27[/i]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.45.0[/h1]
+[i]2026-12-28[/i]
 [b]English summary[/b]
 [list]
-[*] Multiplayer: when a teammate walks from the roadside into your lane, Autopilot now stops early for them. Before, it often braked too late, hit them and pushed them down the road.
-[*] If they take a few steps toward the lane and stop again close to the car, the car stops first and then drives on, which costs about 2 to 5 seconds.
-[*] A teammate standing still at the edge of your lane could make Autopilot wait until it handed the wheel back. It now drives slowly past them when there is room.
-[*] Someone who steps out within about 7 meters of the front may still get bumped, so keep an eye on the road.
+[*] While Autopilot is driving, you can now read and treat your own wounds from the driver's seat, the usual way: right-click a book, or use the health panel. (GitHub #18)
+[*] Touch the steering, throttle or brake and you take over. The game's own rules apply again: while the car is moving, whatever you were doing normally stops right away.
+[*] When Autopilot ends and the car has already stopped, you can finish what you were doing. If the car is still rolling, it is interrupted.
+[*] Nothing changes when you drive yourself. Researching recipes, writing in books and treating other people also work as before.
+[*] Server owners can turn this off with the sandbox option "Read and treat wounds during auto-drive" (on by default).
 [/list]
 
-[h3]🔧 修正[/h3]
+[h3]✨ 新增[/h3]
 [list]
-[*] 多人遊戲裡，隊友從路邊走進車道時，之前要等他踏進車道才煞車，常常來不及，把人撞上還一路往前推。現在看到他往車道走，車就會提早停下來讓他。（GitHub #17）
-[*] 站著不動、沿著路走、往外走的人，不會讓車停下來。往車道走幾步又停下的人，離車近時車會先停住再走，多花約 2 到 5 秒。
-[*] 停著等人時，他如果突然從畫面上消失，車會先等一下（最多 2 秒），確認他不在車頭前才走。
-[*] 隊友站在車道邊緣不動時，自駕有時會一直等、最後把方向盤交還給你。現在只要過得去，車會慢慢從他旁邊開過。
-[*] 離車頭 7 公尺以內才突然走出來，還是可能輕碰到，請盯著開。
+[*] [b]自動駕駛開著車時，坐在駕駛座的你可以看書、處理自己的傷口[/b]（GitHub #18）：以前車一動，看書和包紮就會被取消。現在照平常的方式在背包對書按右鍵閱讀，或開健康面板包紮、消毒、縫合、上夾板、取出碎玻璃和子彈、敷藥草，車照樣往前開。
+[list]
+[*] 你碰方向盤、油門或煞車，車就交給你開，回到遊戲原本的規則：一般行駛中，手上的事會馬上中斷。
+[*] 到站或自動駕駛結束時，車已經停下就讓你做完；還在行駛就照遊戲原本的規則中斷。
+[*] 自己開車時跟以前一樣，行駛中不能做。研究配方、在書上寫字、幫別人治療也跟以前一樣。
+[*] 服主可以在沙盒關掉「自動駕駛時可以看書、治療」（預設開）。
+[/list]
 [/list]

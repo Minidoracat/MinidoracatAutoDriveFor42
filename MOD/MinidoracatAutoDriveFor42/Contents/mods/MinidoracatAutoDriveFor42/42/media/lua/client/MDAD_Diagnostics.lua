@@ -1278,6 +1278,7 @@ local function envStamp(playerNum)
     put("maxKmh", sandbox, "AutoDriveMaxSpeed")
     put("laneBias", sandbox, "RightLaneBias")
     put("aslow", sandbox, "AnimalSlowdown") -- 動物停等 1 關／2 大型／3 全部（1005 soft）
+    put("readheal", sandbox, "AllowReadAndHeal") -- 行進中看書、治療自己（GH#18）；不影響行駛，「看不了書」的回報先看它
     if n > 0 then
         bits = bits .. ',"opts":' .. jstr(table.concat(parts, ";", 1, n))
     end
