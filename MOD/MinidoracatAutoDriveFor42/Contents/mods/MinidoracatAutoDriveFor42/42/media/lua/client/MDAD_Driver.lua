@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228r"
+Drive.REV = "1228s"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -8176,7 +8176,8 @@ function Drive.blockStopDist(s)
     local cs = s.cutStop
     if cs and cs.d > d and cs.att == s.episodeAttempts and cs.x == s.blockHitX and cs.y == s.blockHitY then
         local tr = s.cornerCutTried
-        if not (tr and not tr.thin and tr.att == cs.att and math.abs(tr.x - cs.kx) < 1 and math.abs(tr.y - cs.ky) < 1) then d = cs.d end
+        if not (tr and not tr.thin and not (cs.thru and tr.wait) -- 看出口還沒看完（等寬帶升級）：換堵點也不退回一般停止線
+                and tr.att == cs.att and math.abs(tr.x - cs.kx) < 1 and math.abs(tr.y - cs.ky) < 1) then d = cs.d end
     end
     return d
 end
@@ -17921,7 +17922,8 @@ end
 -- 出口：升級＝新的一級、倒車＝新的嘗試，都從內圈重來；倒不了或要改道了，由 Drive.cutOutDue 叫一次重判、直接試外圈（內圈不重跑）。
 -- 外圈也全滅＝自己的 cut none（side=out），判堵階梯照舊。
 -- 內圈有解但餘裕 < TUNE.CORNER_THIN_M：同一次停車多試一次外圈，外圈餘裕嚴格較大、而且不會丟掉前饋（comp，同 Drive.cutSide 的先後）才換，
--- 否則照用內圈（1225y；卡 #638）。
+-- 否則照用內圈（1225y；卡 #638）。為了看出口停的，內圈貼縫、看出口又無解時，寬帶還會升級就先不用貼縫的（tr.wait＝look），最寬那級也看過
+-- 才用（1228s；渡鴉溪廢車全留：第一級收 0.02 m 的內圈、卡在第二道門前，同一個停點第二級看得到 0.17 m 的）。
 -- 判堵其實是擋著一條窄線（Drive.thinFirst）時，兩種都不等、當場試外圈；都無解或沒比窄線寬就放行原線。那次的 cornerCutTried 帶 thin：
 -- 之後真的堵住要從頭試（升級、倒車都還沒做過）。
 -- ponytail: 內外兩臂不混搭（一臂內、一臂外）、拖車排除（有自己的 T.shape）。
@@ -17972,8 +17974,11 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     local tr = s.cornerCutTried
     if tr and (tr.thin and not th or not (tr.att == att and math.abs(tr.x - kx) < 1 and math.abs(tr.y - ky) < 1)) then tr = nil end
     -- 這一組的內圈驗過、外圈還在等（tr.wait）：不重跑內圈，只問外圈輪到了沒
-    local again = tr ~= nil and tr.wait ~= nil and tr.lvl == lvl
-    if not skip and tr and (tr.all or tr.lvl == lvl) and not again then skip = "tried" end
+    local wait = tr ~= nil and tr.lvl == lvl and tr.wait or nil
+    local again = wait ~= nil and wait ~= "look"
+    local raises = Drive.wideRaises(s, lvl)
+    -- look 等不到升級了＝這一級從頭重跑，用原本那條貼縫的
+    if not skip and tr and (tr.all or tr.lvl == lvl) and not again and (raises or wait == nil) then skip = "tried" end
     if skip then
         Drive.cutSkip(s, playerNum, "plan", skip, kx, ky, kd, arm)
         if skip ~= "wide" and skip ~= "moving" and skip ~= "stop" then Drive.thinRelease(s, playerNum, skip) end
@@ -18014,6 +18019,10 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
             local wider = t.cut.m > i.m
             Drive.cutLose(s, playerNum, g, wider and r or t, not wider and "thru" or nil, "narrower")
             if not wider then t = nil end
+        elseif i and raises then
+            Drive.cutLose(s, playerNum, g, r, nil, "look")
+            tr.wait = "look"
+            return
         end
     end
     if t then
@@ -18024,7 +18033,7 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     elseif not (r and r.cut) then
         if r then tr.room = tr.room or r.roomed end
         -- 解除武裝＝這一幀換了堵點（Drive.blockedAtStop），會重新武裝重掃
-        tr.wait = not th and ((Drive.wideRaises(s, lvl) or not s.wideArmed) and "wide"
+        tr.wait = not th and ((raises or not s.wideArmed) and "wide"
             or tr.room and not tr.due and Drive.cutCanReverse(s) and "room") or nil
         if r and not look then Drive.cutNone(s, playerNum, g, r, nil, tr.wait or "out") end
         if tr.wait then

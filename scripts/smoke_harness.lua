@@ -42482,6 +42482,47 @@ function drive.scenarioCutThru()
     thinM = 0.35
     cut = look(st, RAVEN, 5226.5, 15411.5)
     checkTrue(cut ~= nil and cut.lin == 99 and cutEv("plan", "thru") ~= nil and cutEv("compare") == nil, "(thru-thin) 內圈夠寬就走內圈")
+    -- (thru-raise) 內圈貼縫、第一級看不到出口：等第二級也看過才決定；等不到升級、第二級也沒有＝照用貼縫的。
+    --   違規證明：第一級就收貼縫的、等不到升級還一直等＝紅
+    local realThru, okLvl = Dr.cutThruTry, 2
+    Dr.cutThruTry = function(s2, pn, g, pts, iK, dh) return g.lvl == okLvl and realThru(s2, pn, g, pts, iK, dh) or nil end
+    thinM = 0.02
+    local function raise()
+        st = start(RAVEN, 5240.6, 15407.9, 187)
+        st.cutDefer = { x = 5226.5, y = 15411.5, att = 0, thru = true, kx = RAVEN.kx, ky = RAVEN.ky, b = 1e9 }
+        cut = look(st, RAVEN, 5226.5, 15411.5)
+        cp = cutEv("compare")
+        return cut == nil and st.cornerCutTried.wait == "look" and cp ~= nil and cp.why == "look" and Dr.cutLookOver(st, dveh) == nil
+    end
+    local w1 = raise()
+    clearEv()
+    Dr.cornerCutPlan(st, dveh, 0) -- 同一級重判：不重跑
+    local w2 = st.cornerCut == nil and cutEv("plan") == nil and st.cornerCutTried.wait == "look"
+    cut = look(st, RAVEN, 5226.5, 15411.5, nil, 2)
+    checkTrue(w1 and w2 and cut ~= nil and cut.lin ~= 99 and cutEv("commit", "thru") ~= nil, "(thru-raise) 第一級先不用貼縫的，第二級看到出口就走")
+    okLvl = 0
+    w1 = raise()
+    cut = look(st, RAVEN, 5226.5, 15411.5, nil, 2)
+    w2 = cut ~= nil and cut.lin == 99
+    raise()
+    local wl = T.WIDE_LEVEL_MAX
+    T.WIDE_LEVEL_MAX = 1
+    cut = look(st, RAVEN, 5226.5, 15411.5)
+    T.WIDE_LEVEL_MAX = wl
+    checkTrue(w1 and w2 and cut ~= nil and cut.lin == 99, "(thru-raise) 第二級也沒有、或不會再升級：照用貼縫的")
+    -- 等第二級時判堵換到 15 m 外的別的東西（解除武裝）：停在原地重新武裝，不往前開；規劃那一刻才換＝不等，照用貼縫的。
+    --   違規證明：停止線退回一般的、解除武裝也等＝紅
+    raise()
+    st.wideArmedX, st.wideArmedY, st.blockHitX, st.blockHitY, st.blockS = 5226.5, 15411.5, 5227, 15418, st.lastSNow + 15
+    Dr.cutStopNote(st, dveh, 0)
+    checkTrue(Dr.blockedAtStop(st, 5240.6, 15407.9) and not st.wideArmed and st.cornerCut == nil, "(thru-raise) 等的時候換堵點：照樣停著")
+    st = start(RAVEN, 5240.6, 15407.9, 187)
+    st.cutDefer = { x = 5226.5, y = 15411.5, att = 0, thru = true, kx = RAVEN.kx, ky = RAVEN.ky, b = 1e9 }
+    st.wideArmedX, st.wideArmedY = 5226.5, 15420
+    st.cutStop = { d = 16, att = 0, x = 5226.5, y = 15411.5, kx = RAVEN.kx, ky = RAVEN.ky, thru = true }
+    cut = look(st, RAVEN, 5226.5, 15411.5)
+    checkTrue(cut ~= nil and cut.lin == 99 and not st.wideArmed, "(thru-raise) 規劃那一刻換堵點：不等，照用貼縫的")
+    Dr.cutThruTry = realThru
     Dr.cutSide = realSide
     -- (thru-last) 其他停車：內圈、外圈（寬帶最寬一級）都無解才看出口（1225a 的先後不變）。違規證明：看出口排在外圈前面＝紅
     st = start(RAVEN, 5240.6, 15407.9, 187)
