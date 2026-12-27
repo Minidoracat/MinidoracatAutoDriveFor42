@@ -13468,6 +13468,8 @@ function drive.scenarioNoWay()
         s.noWaySince = nil
         return #ev > n0
     end
+    local rear0 = s.rearStatus
+    s.rearStatus = "clear" -- 後方堵住的另外驗（nw-shut）
     checkTrue(not says(false), "(nw-not) 車還沒停住")
     for _, c in ipairs({
         { "followHold", true, "會車、動物、玩家停等" }, { "areaWaitActive", true, "等前方區域載入" },
@@ -13488,6 +13490,30 @@ function drive.scenarioNoWay()
     s.noWayX = nil
     checkTrue(says(), "(nw-not) 倒車額度用完：碰撞後的恢復也不會再倒，會說")
     s.noWayOn, s.noWayX, s.noWayY, s.noWaySince = false, nil, nil, nil
+    -- (nw-shut) 碰撞後的恢復：在這裡探過後方、確定堵住＝不會再倒車。貼著東西（STOP）不會問改道，停滿 5 秒就說；沒貼著要問過改道。
+    --   違規證明：每一列各對應 Drive.noWayHint 的一個條件，拿掉就紅
+    local keepRoad, keepWait = s.noRoadX, s.waitAccumMs
+    checkEq(rear0, "hard", "(nw-shut) 前提：這個情境後方真的堵住")
+    for _, c in ipairs({ -- 說不說、意圖、貼著、後方、探的位置差、倒車次數、已等、問過改道、判堵
+        { true, "STOP", true, "hard", 0, 1, 5000, false, true, "貼著東西、後方堵住：沒問過改道也說" },
+        { true, "STOP", true, "hard", 0, 1, 5000, false, false, "貼著東西但規劃沒判堵：照樣說" },
+        { true, "STOP", true, "clear", 0, 3, 5000, false, true, "貼著東西、倒車額度用完：說" },
+        { true, "WAIT", false, "hard", 0, 1, 5000, true, true, "沒貼著、問過改道、後方堵住：說" },
+        { false, "WAIT", false, "hard", 0, 1, 5000, false, true, "沒貼著、還沒問過改道" },
+        { false, "WAIT", false, "hard", 0, 1, 4900, true, true, "沒貼著、還沒停滿 5 秒" },
+        { false, "STOP", true, "hard", 0, 1, 4900, false, true, "貼著、還沒停滿 5 秒" },
+        { false, "STOP", true, "clear", 0, 3, 4900, false, true, "倒車額度用完、還沒停滿 5 秒" },
+        { false, "STOP", true, "clear", 0, 1, 5000, false, true, "後方沒堵、還會再倒車" },
+        { false, "STOP", true, "unloaded", 0, 1, 5000, false, true, "後方還沒載入" },
+        { false, "STOP", true, "hard", 1.5, 1, 5000, false, true, "後方是在別處探的" },
+        { false, "GO", true, "hard", 0, 1, 9000, false, true, "正要前進" },
+    }) do
+        s.intentShadow, s.currentBlocked, s.rearStatus, s.rearX, s.rearY = c[2], c[3], c[4], dveh._x + c[5], dveh._y
+        s.episodeAttempts, s.wideJudged, s.waitAccumMs, s.noRoadX, s.blocked = c[6], c[6], c[7], c[8] and keepRoad or nil, c[9]
+        checkEq(says(), c[1], "(nw-shut) " .. c[10])
+        s.noWayOn, s.noWayX, s.noWayY, s.noWaySince = false, nil, nil, nil
+    end
+    s.noRoadX, s.rearStatus, s.waitAccumMs, s.intentShadow, s.currentBlocked, s.blocked = keepRoad, rear0, keepWait, "WAIT", false, true
     s.blockRetryDone, s.banFromRecovery, s.episodeAttempts, s.wideJudged = true, false, 0, 0
     local realGate, bx, by = D.gateShutCell, s.blockHitX, s.blockHitY
     D.gateShutCell = function() return 20, 0 end
@@ -13510,6 +13536,36 @@ function drive.scenarioNoWay()
     checkTrue(s.mode == "yield" and s.noWayOn == false and ev[#ev].why == "yield", "(nw-yield) 玩家接手：收掉（"
         .. tostring(ev[#ev] and ev[#ev].why) .. "）")
     drive.resumeMs = ms0
+    D.stop(0, nil)
+
+    -- (nw-touch) 從頭跑：車頭貼著東西、車尾也堵住（渡鴉溪小車實機 khp2／khc2 第 3 趟都沒提示）→ 停滿 5 秒後說一次、15 秒照舊交還。
+    --   違規證明：Drive.noWayHint 拿掉 touching、呼叫端只傳 blockedStop＝紅
+    for _, judged in ipairs({ true, false }) do -- judged=false：貼著東西，但規劃線判得過（沒有判堵）
+        local tag = judged and "判堵" or "沒判堵"
+        s = arm(true)
+        drive.putSolid(13, 0, "harness_touch")
+        ev, shown = {}, {}
+        local contact = 0
+        for _ = 1, 40 do
+            if not D.isActive(0) then break end
+            driveReset(dveh)
+            drive.scanRound(true)
+            if not judged then s.blocked = false end
+            if step(500) and s.currentBlocked then contact = contact + 1 end
+        end
+        checkTrue(contact > 10 and #shown == 1 and ev[1] and ev[1].ms >= 5000 and ev[1].ms <= 8500, string.format(
+            "(nw-touch) 貼著東西又退不了（%s）：說一次（接觸 %d 次、提示 %d 次、已等 %s ms）", tag, contact, #shown, tostring(ev[1] and ev[1].ms)))
+        local last = ev[#ev] or {}
+        checkTrue(not D.isActive(0) and #ev == 2 and last.why == "stop" and last.ms >= 15000 and last.ms <= 15500,
+            "(nw-touch) 停等滿 15 秒照舊交還、通知收掉（" .. tag .. "／" .. tostring(last.why) .. "／" .. tostring(last.ms) .. " ms）")
+        drive.clearCell(13, 0)
+    end
+    -- (nw-arrive) 掛著提示時到站：收掉
+    s = arm(true)
+    s.noWayOn, s.mode = true, "arrive"
+    ev = {}
+    step(100)
+    checkEq(ev[1] and ev[1].why, "arrive", "(nw-arrive) 到站：收掉")
     D.stop(0, nil)
 
     for _, y in ipairs(WALL) do drive.clearCell(20, y) end

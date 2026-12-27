@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1227u"
+Drive.REV = "1227v"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -10595,6 +10595,7 @@ local function startRecoveryAttempt(s, vehicle, playerNum, now, vx, vy, softFail
     end
     BaseVehicle.releaseVector3f(out)
     s.rearStatus = status
+    s.rearX, s.rearY = vx, vy -- rearStatus 是在哪裡探的（Drive.noWayHint）
     if status ~= "clear" then
         noteProbeError(s, "rear-start", status, kind, detail)
         diagEvent(s, playerNum, "unstick", {
@@ -14399,19 +14400,27 @@ end
 -- 不說的情況：會車停等（followHold）、行駛線上有動物或玩家（softHoldKind）、等區域載入、回線停等、等 Knox Pass 開門（它有自己的
 -- 提示）、擋路的車有人駕駛、改線待命、寬帶或轉角外圈（cornerCutTried.due）還沒判完、改道還在分幀算、召喚（車上沒有駕駛）。
 -- 改道選項關著、或改道收下後在別處又堵（自動改道這一趟不再問）＝這個堵點沒問過，不說。
--- 「不會再倒車」：倒車額度用完；或倒不了，而且不是碰撞後的恢復（banFromRecovery 時進度監督會一直再試）。
+-- 「不會再倒車」：倒車額度用完；或倒不了，而且不是碰撞後的恢復（banFromRecovery 時進度監督會一直再試）；或碰撞後就在這裡（1 m 內）
+-- 探過、後方確定堵住（s.rearStatus，沒載入不算），停滿 TUNE.BLOCK_RETRY_MS。
+-- 車身貼著東西（currentBlocked、意圖 STOP）時不會問改道，停滿 TUNE.BLOCK_RETRY_MS 就不等問（渡鴉溪小車實機 2 趟，1227v）。
 function Drive.noWayHint(s, playerNum, vehicle, now, stopped)
     local hx, hy = s.noWayX, s.noWayY
     local d2 = hx and (vehicle:getX() - hx) * (vehicle:getX() - hx) + (vehicle:getY() - hy) * (vehicle:getY() - hy)
-    if s.noWayOn and (not s.blocked or d2 == nil or d2 > TUNE.NO_WAY_LEFT_M * TUNE.NO_WAY_LEFT_M) then
+    if s.noWayOn and (not (s.blocked or s.currentBlocked) or d2 == nil or d2 > TUNE.NO_WAY_LEFT_M * TUNE.NO_WAY_LEFT_M) then
         Drive.noWayClear(s, playerNum, "moved")
     end
     local near2 = TUNE.NO_WAY_NEAR_M * TUNE.NO_WAY_NEAR_M
     if d2 and d2 <= near2 then return end
     local nx, ny, bx, by, tr = s.noRoadX, s.noRoadY, s.blockHitX, s.blockHitY, s.cornerCutTried
-    if not (stopped and s.blocked and nx and finite(bx) and (bx - nx) * (bx - nx) + (by - ny) * (by - ny) <= near2
-            and (s.episodeAttempts >= UNSTICK_MAX or (s.blockRetryDone or s.blockFixed) and not s.banFromRecovery)
-            and s.intentShadow == "WAIT" and s.recoverWhy == nil
+    local asked = s.blocked and s.intentShadow == "WAIT"
+        and nx and finite(bx) and (bx - nx) * (bx - nx) + (by - ny) * (by - ny) <= near2
+    local rx, ry, rear = s.rearX, s.rearY, s.rearStatus
+    local shut = rx and rear and rear ~= "clear" and rear ~= "unloaded"
+        and (vehicle:getX() - rx) * (vehicle:getX() - rx) + (vehicle:getY() - ry) * (vehicle:getY() - ry) <= 1
+    local noRear = s.episodeAttempts >= UNSTICK_MAX or (s.blockRetryDone or s.blockFixed) and not s.banFromRecovery
+        or shut and s.waitAccumMs >= TUNE.BLOCK_RETRY_MS
+    local touching = s.currentBlocked and s.intentShadow == "STOP" and s.waitAccumMs >= TUNE.BLOCK_RETRY_MS
+    if not (stopped and noRear and (asked or touching) and s.recoverWhy == nil
             and not s.followHold and s.softHoldKind == nil and not s.areaWaitActive and not s.returnHold and not s.summon
             and s.pendingRouteWhy == nil and not s.pendingDetour and s.detourWait == nil
             and (not s.wideArmed or s.wideJudged == s.episodeAttempts) and s.wideClearAt ~= s.episodeAttempts
@@ -21016,7 +21025,7 @@ local function stepFollow(s, vehicle, playerNum, now)
             requestRecover(s, "blocked-retry")
         end
         if s.softGiveUp and postAction == nil then postAction = "animal" end -- 動物爬行到上限仍擋著
-        Drive.noWayHint(s, playerNum, vehicle, now, blockedStop and avProgress < 1 and postAction == nil)
+        Drive.noWayHint(s, playerNum, vehicle, now, (blockedStop or s.currentBlocked and not reached) and avProgress < 1 and postAction == nil)
 
         local skipProgressCompare = false
         if s.verifyArmPending then
@@ -22308,6 +22317,7 @@ local function onPlayerUpdate(player, viaTick)
     -- （沒油）也要把車停好，不能半路放手。isStopped＝|速度|<0.8 且沒踩油門
     -- （BaseVehicle.java:4259-4260；原版同門檻 ISStopVehicle.lua:12）
     if s.mode == "arrive" then
+        Drive.noWayClear(s, playerNum, "arrive")
         if s.summon then
             -- 召喚：沒有駕駛，強制煞車沒有作用；推力已歸零（park() 煞住）。直接收尾，停穩後才交還（Drive.summonTick 的欠帳）
             s.summon.code = "ARRIVED"
