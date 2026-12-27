@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228m"
+Drive.REV = "1228p"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -551,6 +551,12 @@ TUNE.GATE_NEAR_LEAD_S = 1.0
 -- 才開始」的掃描仍看到門關著才提示。涵蓋伺服器開門延遲（Knox Pass 掃描 250ms、開不了 3 秒後重試）與停點寬帶輪
 --（約 1.1 秒）；要短於 BLOCK_RETRY_MS 減一輪，提示才會在 blocked-retry 倒車前出來。
 TUNE.GATE_SHUT_MS = 3000
+-- 「目前找不到安全的走法」提前提示（卡 #693，Drive.noWayHint）：條件要連續成立這麼久。上一輪 178 次停等：問完沒有別條路、之後 0.5 秒
+-- 沒有再倒車的 75 次，只有 2 次後來自己開走（只看「問完沒有別條路」是 178 次裡 77 次）。
+TUNE.NO_WAY_MS = 500
+TUNE.DETOUR_UNASKED = { ["not-blocked"] = true, api = true, target = true, ["pend-timeout"] = true } -- 改道沒真的問到答案
+TUNE.NO_WAY_NEAR_M = 8         -- 離上次提示、問改道時的堵點這麼近＝同一處
+TUNE.NO_WAY_LEFT_M = 3         -- 離提示處這麼遠＝車自己開走了，收掉通知
 TUNE.WAIT_TIMEOUT_MS = 15000   -- 停等總上限：紅字請玩家接手（2026-09-01 20s→15s）
 TUNE.BLOCK_RETRY_MS = 5000     -- blocked 停等此時長仍無縫→主動倒退重掃換視角找路
 TUNE.BLOCK_STEEP_RETRY_MS = 500 -- 全滅含大側移 steep（跑道不夠＝靜態幾何）：停穩即倒車，不等 5 秒
@@ -727,6 +733,8 @@ TUNE.CORNER_STOP_DIST = 8      -- corner 下的煞停線（普通 blocked 10m）
 -- ——折點往內側移（兩臂各平移 l_in／l_out）、圓角寬改照實際淨空，世界掃掠驗過才 cutover 成新路線（pendingRouteWhy="cut"）。
 -- 區長由 rMin×KIN_PROOF_RMIN_K 的切線長＋bodyReach 推（不設常數）；以下只有角度、格網與重套容差。
 TUNE.CORNER_CUT_MIN_RAD = math.pi / 4 -- 路線頂點折角 ≥ 此值（且 < 髮夾上限）才算轉角
+TUNE.CORNER_ZONE_R0_M = 3             -- 判「錨在不在轉角區」時迴轉半徑的下限（m，約一般轎車；卡 #693）：路口的燈柱離轉角多遠和車的大小
+                                      -- 無關，SmallCar（rMin 2.21）的區只有 7.3m，漏掉出臂上 7.5m 的燈柱，停不到能改線的位置
 TUNE.CORNER_CUT_STEP_M = 0.5          -- 兩臂平移格網步長
 -- 送世界掃掠的候選上限（實際掃了才算；同一硬點已打掉的近似候選不算，見 CORNER_CUT_SAME_M）。1114g 只收 plan 檔後 4→8：
 -- rc-prod-1114 R1 停點 (5231.0,15402.4)、CarNormal 實測車身，成本最低的 lout 0 幾條都在 plan 檔撞入臂燈柱，第 5–6 條才過（smoke (rc-plan)）
@@ -1226,6 +1234,8 @@ Drive.KEY_OVERTURNED = "UI_MinidoracatAutoDrive_VehicleOverturned"
 Drive.KEY_BRAKE = "UI_MinidoracatAutoDrive_BrakeFault"
 -- 終點到不了（1218，Drive.endLoopKey）：終點窗內的調頭迴圈照原預算交還時換用的原因（上傳仍歸 stuck）
 Drive.KEY_END_STOP = "UI_MinidoracatAutoDrive_StopEndUnreachable"
+-- 交還前的提前提示（Drive.noWayHint；不是停止原因）
+Drive.KEY_NO_WAY = "UI_MinidoracatAutoDrive_NoWayYet"
 
 -- 診斷輸出（只在 getDebug() 為真時存在）。實機回報「按了關閉但車還在跑」時，唯一能
 -- 分辨「session 沒關」與「只是慣性滑行」的證據就是這幾行；跟線那行必須節流，每幀
@@ -2523,6 +2533,7 @@ function Drive.stop(playerNum, reasonKey, voiceEvent, diagWhy)
         Drive.uturnDone(s, playerNum, getTimestampMs(), "stop", reasonKey or diagWhy or voiceEvent or "manual")
     end
     if s.detourWait then Drive.detourEnd(s, playerNum, "drop", "stop") end -- 等主 MOD 分幀改道中停止自駕（Drive.detourWaitTick）
+    Drive.noWayClear(s, playerNum, "stop")
     if not relook then
         diagStop(s, playerNum, reasonKey or diagWhy
             or (voiceEvent == "manual" and "takeover") or "manual")
@@ -3742,6 +3753,10 @@ function Drive.requestDetour(playerNum, stuck, src)
         lvl = s.wideArmed and Drive.wideLevelOf(s) or nil, len = len, avoidN = s.detourAvoidN,
         ax = s.detourAx, ay = s.detourAy, tt = s.detourTT }, rej, vx, vy, cos(vh), sin(vh)))
     s.detourRej, s.detourTT = nil, nil
+    -- 問過、沒有別條路（Drive.noWayHint）：記是哪個堵點。沒真的問到（不在判堵、主 MOD 沒這功能、逾時沒答案）不算
+    local none = not ok and not TUNE.DETOUR_UNASKED[why] and s.blocked
+    s.noRoadX, s.noRoadY = none and s.blockHitX or nil, none and s.blockHitY or nil
+    s.noRoadCX, s.noRoadCY = none and vx or nil, none and vy or nil -- 車那時在哪
     return ok, why
 end
 
@@ -9871,7 +9886,8 @@ local function clearEpisode(s)
     s.waitAccumMs, s.waitTickMs = 0, 0
     s.waitAnchorS, s.waitAnchorLat, s.waitAnchorErr = 0, 0, 0
     s.blockRetryDone = false
-    s.detourTried = false
+    s.detourTried, s.noRoadX, s.noRoadY = false, nil, nil
+    s.noWayX, s.noWayY = nil, nil -- 新目標或已前進 10 m：再堵可以再說
     s.recoverWhy, s.recoverPulse = nil, false
 end
 
@@ -9911,6 +9927,7 @@ local function requestRecover(s, why, pulse)
     end
     s.recoverWhy = why
     s.recoverPulse = pulse == true
+    s.noWaySince = nil -- 倒車期間不跑 Drive.noWayHint，回來要重新計
 end
 
 local function beginEpisode(s, reason, x, y)
@@ -10061,6 +10078,7 @@ local function banRecoveryLane(s, latSigned, anchorS)
     if not finite(anchorS) or anchorS < minAnchor then anchorS = minAnchor end
     s.pushBanL, s.pushBanS = lane, anchorS
     s.banFromRecovery = true
+    s.rearX = nil
 end
 
 -- Project a retained world hit directly onto a newly-built route. This does not depend
@@ -10251,7 +10269,7 @@ local function footprintSnapshot(s, vehicle, playerNum, out, heading, vx, vy, la
     remapEpisodeBan(s)
     Drive.towFootprint(s, vehicle, playerNum, vx, vy, heading, latSigned) -- 掛車實際車身（1013e；先算，牽引車接觸事件帶掛車淨距）
 
-    local blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front
+    local blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front, frontX, frontY
     local bx, by = bodyCenter(s, vehicle, out)
     local idx = s.fstate.idx or 1
     local routeH = s.profile.segH[idx]
@@ -10261,7 +10279,7 @@ local function footprintSnapshot(s, vehicle, playerNum, out, heading, vx, vy, la
     elseif type(MDADCorridor) == "table"
             and type(MDADCorridor.currentFootprintHit) == "function" then
         local pad = Drive.footprintPad(s)
-        blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front =
+        blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front, frontX, frontY =
             MDADCorridor.currentFootprintHit(
                 sen.hardS, sen.hardL, sen.hardX, sen.hardY, sen.hardR, sen.hardN,
                 bx, by, heading, s.vehicleProfile.halfW, s.vehicleProfile.halfL,
@@ -10280,6 +10298,7 @@ local function footprintSnapshot(s, vehicle, playerNum, out, heading, vx, vy, la
     end
     -- 前半車身最近硬物淨距＋量測時的車位（起步近物限速逐幀扣掉之後開過的距離；Drive.startGuardApply）
     s.frontClearance, s.frontClearX, s.frontClearY = front, vx, vy
+    s.frontHitX, s.frontHitY = frontX, frontY -- 那個硬物在哪（Drive.blockerDriven）
     -- 接觸上升緣（命中硬點才算；bx 讀不到的 fail-closed 判擋不是接觸）
     if blocked == true and hitI and hitI > 0 and not s.footprintBlocked then
         Drive.contactNote(s, vehicle, playerNum, hitI, hitS, hitL, hitX, hitY)
@@ -10589,6 +10608,7 @@ local function startRecoveryAttempt(s, vehicle, playerNum, now, vx, vy, softFail
     end
     BaseVehicle.releaseVector3f(out)
     s.rearStatus = status
+    s.rearX, s.rearY = status ~= "clear" and vx or nil, vy -- 在哪裡一寸都退不了（Drive.noWayHint；新的接觸要重探，banRecoveryLane 清掉）
     if status ~= "clear" then
         noteProbeError(s, "rear-start", status, kind, detail)
         diagEvent(s, playerNum, "unstick", {
@@ -14371,6 +14391,109 @@ function Drive.gateShutRetry(s, playerNum, vehicle, now)
         since and now - since or nil, "retry")
 end
 
+-- 車頭近處有東西，起步近物限速把車按住滿 START_NEAR_STALL_MS（和 Drive.startNearStall 請求倒車同一個起算點；倒完車輪子還鎖著的時間
+-- 不算：倒車前就起算的不會自己歸零）
+function Drive.nearHeld(s, now)
+    local t0 = s.startNearSince
+    return t0 > 0 and now - math.max(t0, s.forceBrakeWhy == "unstick-stop" and s.forceBrakeUntil or 0) >= TUNE.START_NEAR_STALL_MS
+end
+
+-- 擋路的那台車有人駕駛：對方多半會開走，不算「找不到走法」。只在要提示的那一刻查：判堵錨（沒判堵＝車身接觸點）和按住車頭的那個近物
+function Drive.blockerDriven(s, vehicle)
+    return Drive.drivenAt(s, vehicle, s.blockHitX or s.footprintHitX, s.blockHitY or s.footprintHitY)
+        or s.startNearSince > 0 and Drive.drivenAt(s, vehicle, s.frontHitX, s.frontHitY)
+end
+
+-- 那一格與周圍 8 格有沒有別人正在開的車
+function Drive.drivenAt(s, vehicle, bx, by)
+    if not (finite(bx) and finite(by)) then return false end
+    bx, by = bx - bx % 1, by - by % 1
+    local cell, z = getCell(), vehicle:getZ()
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            local sq = cell:getGridSquare(bx + dx, by + dy, z)
+            local cv = sq and sq:getVehicleContainer()
+            if cv and cv ~= vehicle and not (s.tow and cv == s.tow.trailer) and MDADSensor.driven(cv) then return true end
+        end
+    end
+    return false
+end
+
+-- 提前提示（卡 #693，使用者 2026-12-27 裁定）：判堵停住、這次停等問過改道但沒有別條路，也不會再倒車（倒不了、額度用完、
+-- 或倒了也沒用），連續 TUNE.NO_WAY_MS 就先說一聲「請準備接手」。純通知：只出文字（頭上＋Toast）、不配語音，停等預算、
+-- 交還時點、掃描與改道都不變。同一處只說一次；車自己開走、玩家接手或交還就收掉通知（Drive.noWayClear）。
+-- 不說的情況：會車停等（followHold）、行駛線上有動物或玩家（softHoldKind）、等區域載入、回線停等、等 Knox Pass 開門（它有自己的
+-- 提示）、擋路的車有人駕駛、改線待命、寬帶或轉角外圈（cornerCutTried.due）還沒判完、改道還在分幀算、召喚（車上沒有駕駛）。
+-- 改道選項關著、或改道收下後在別處又堵（自動改道這一趟不再問）＝這個堵點沒問過，不說。車還在問的地方附近、只是換成被更近的東西
+-- 擋住（倒車後常見，渡鴉溪空路小車實機 kx1 第 4 趟），從這裡出去的路都問過了，算問過。
+-- 「不會再倒車」：倒車額度用完；或倒不了，而且不是碰撞後的恢復（banFromRecovery 時進度監督會一直再試）；或碰撞後就在這裡（1 m 內）
+-- 探過、後方確定堵住（s.rearStatus，沒載入不算），停滿 TUNE.BLOCK_RETRY_MS。
+-- 車身貼著東西（currentBlocked、意圖 STOP）時不會問改道，停滿 TUNE.BLOCK_RETRY_MS 就不等問（渡鴉溪小車實機 2 趟，1227v）。
+-- 起步近物限速把車按住（Drive.nearHeld）也算停住，不必停在判堵停止線上：判堵在更遠處、問過改道就說（同一處小車實機 kv1 第 3 趟、
+-- kw3 第 7 趟）；沒判堵＝有找到路線、只是車頭貼太近起步不了，不會問改道，停滿 TUNE.BLOCK_RETRY_MS 就說（kw1 第 4 趟）。
+function Drive.noWayHint(s, playerNum, vehicle, now, stopped)
+    local hx, hy = s.noWayX, s.noWayY
+    local d2 = hx and (vehicle:getX() - hx) * (vehicle:getX() - hx) + (vehicle:getY() - hy) * (vehicle:getY() - hy)
+    if s.noWayOn and (not (s.blocked or s.currentBlocked or s.intentShadow == "WAIT") or d2 == nil or d2 > TUNE.NO_WAY_LEFT_M * TUNE.NO_WAY_LEFT_M) then
+        Drive.noWayClear(s, playerNum, "moved")
+    end
+    local near2 = TUNE.NO_WAY_NEAR_M * TUNE.NO_WAY_NEAR_M
+    if d2 and d2 <= near2 then return end
+    local nx, ny, bx, by, tr = s.noRoadX, s.noRoadY, s.blockHitX, s.blockHitY, s.cornerCutTried
+    local asked = s.blocked and s.intentShadow == "WAIT" and nx and finite(bx)
+        and ((bx - nx) * (bx - nx) + (by - ny) * (by - ny) <= near2 or finite(s.noRoadCX)
+            and (vehicle:getX() - s.noRoadCX) * (vehicle:getX() - s.noRoadCX) + (vehicle:getY() - s.noRoadCY) * (vehicle:getY() - s.noRoadCY) <= near2)
+    local rx, ry, rear = s.rearX, s.rearY, s.rearStatus
+    local shut = rx and rear and rear ~= "clear" and rear ~= "unloaded"
+        and (vehicle:getX() - rx) * (vehicle:getX() - rx) + (vehicle:getY() - ry) * (vehicle:getY() - ry) <= 1
+    local noRear = s.episodeAttempts >= UNSTICK_MAX or (s.blockRetryDone or s.blockFixed) and not s.banFromRecovery
+        or shut and s.waitAccumMs >= TUNE.BLOCK_RETRY_MS
+    local pinned = (s.currentBlocked and s.intentShadow == "STOP" or s.intentShadow == "WAIT" and not s.blocked and Drive.nearHeld(s, now))
+        and s.waitAccumMs >= TUNE.BLOCK_RETRY_MS
+    if not (stopped and noRear and (asked or pinned) and s.recoverWhy == nil
+            and not s.followHold and s.softHoldKind == nil and not s.areaWaitActive and not s.returnHold and not s.summon
+            and s.pendingRouteWhy == nil and not s.pendingDetour and s.detourWait == nil
+            and (not s.wideArmed or s.wideJudged == s.episodeAttempts) and s.wideClearAt ~= s.episodeAttempts
+            and not (tr and tr.wait and tr.due and now - tr.due < TUNE.WIDE_JUDGE_GRACE_MS)
+            and not Drive.thinBusy(s) and Drive.gateShutCell(s) == nil) then
+        s.noWaySince = nil
+        return
+    end
+    if s.noWaySince == nil then s.noWaySince = now end
+    if now - s.noWaySince < TUNE.NO_WAY_MS then return end
+    if Drive.blockerDriven(s, vehicle) then
+        s.noWaySince = nil
+        return
+    end
+    local vx, vy = vehicle:getX(), vehicle:getY()
+    s.noWaySince, s.noWayX, s.noWayY, s.noWayOn = nil, vx, vy, true
+    local playerObj = getSpecificPlayer(playerNum)
+    if playerObj then
+        local text = getText(Drive.KEY_NO_WAY)
+        HaloTextHelper.addBadText(playerObj, text)
+        if MDADDiagnostics and MDADDiagnostics.toastNow then -- 右上通知留到交還為止（Drive.stop 收掉）
+            s.noWayToast = MDADDiagnostics.toastNow(text, "bad", TUNE.WAIT_TIMEOUT_MS)
+        end
+    end
+    diagEvent(s, playerNum, "noway", { phase = "hint", x = vx, y = vy, s = s.lastSNow, hitX = s.blockHitX or s.footprintHitX,
+        hitY = s.blockHitY or s.footprintHitY, ms = s.waitAccumMs, attempt = s.episodeAttempts })
+    if getDebug() then
+        print(string.format("%spn=%d no way hint wait=%.0f attempt=%d at %.1f,%.1f", LOG, playerNum, s.waitAccumMs,
+            s.episodeAttempts, vx, vy))
+    end
+end
+
+-- 收掉提前提示的通知（why：moved＝車自己開走／不再判堵、yield＝玩家接手、stop＝交還或停止，其餘＝離開跟線時的 mode：
+-- build 換線、unstick／settle 倒車或側推…）；沒有掛著的提示就什麼都不做。
+function Drive.noWayClear(s, playerNum, why)
+    if not s.noWayOn then return end
+    s.noWayOn = false
+    if s.noWayToast and MDADDiagnostics and MDADDiagnostics.toastDismiss then MDADDiagnostics.toastDismiss(s.noWayToast) end
+    s.noWayToast = nil
+    diagEvent(s, playerNum, "noway", { phase = "clear", why = why, ms = s.waitAccumMs, attempt = s.episodeAttempts })
+    if getDebug() then print(string.format("%spn=%d no way hint cleared why=%s", LOG, playerNum, why)) end
+end
+
 -- 請求範圍只在輪首重算；同一群的許多點取最遠需求，不把每個點各加一次距離。
 -- 畫面幀率的負擔控制在Sensor，這裡不把「想看更遠」誤當成「已經看見」。
 function Drive.updatePerception(s, speedKmh)
@@ -16016,7 +16139,8 @@ function Drive.cornerZoneOf(pts, hx, hy, vx, vy, R0, reach, lat)
             local sz, lz = 0, d
             if u1 <= 0 then sz, lz = u1, v1 end
             if u2 >= 0 and (u1 > 0 or v2 < v1) then sz, lz = u2, v2 end
-            local inZone = sz >= -zarm and sz <= zarm and lz <= lat
+            local zone = R0 < TUNE.CORNER_ZONE_R0_M and Drive.cutArm(TUNE.CORNER_ZONE_R0_M, adh, reach) or zarm
+            local inZone = sz >= -zone and sz <= zone and lz <= lat
             local carIn = (vx - kx) * ix + (vy - ky) * iy < -0.5
             if inZone and carIn then
                 if bd == nil or d < bd then bi, bd, bdh, barm = i, d, dh, zarm end
@@ -16559,10 +16683,12 @@ function Drive.cornerCutTry(s, g, lin, lout, win, wout, uB0, uM0)
     end
     -- 掃掠線：局部折線上從車的垂足到出臂窗尾（T 後一個臂長）再加 bodyReach，OV_STEP 取樣（sweepLine 的線格式）。窗尾之後
     -- 是改線後的直路：那裡的障礙（例：門後的崗亭）交給 cutover 後新剖面的單一偏移鏈／停留鏈，下面只擋整寬牆。
-    -- 看出口的那種（g.uNeed）整段出口都要掃：掃到 uNeed，或過了第二個彎一個臂長
-    local uW = math.max(upt + zarm, g.uNeed or 0)
-    c.uW = uW
-    local wEx, wEy = g.kx + uW * g.ox + lout * nox, g.ky + uW * g.oy + lout * noy
+    -- 小車的臂比轉角區短（TUNE.CORNER_ZONE_R0_M），外圈的窗又往 K 縮：車開到窗尾＋bodyReach 時車頭還碰不到擋住它的那個點
+    -- （出臂座標 g.uH），窗尾就延到車心開得到它。看出口的那種（g.uNeed）整段出口都要掃：掃到 uNeed，或過了第二個彎一個臂長
+    local uE = math.max(upt + zarm, g.uNeed or 0)
+    if (g.uH or 0) > uE + s.bodyReach + vp.halfL then uE = g.uH - s.bodyReach end
+    c.uW = uE
+    local wEx, wEy = g.kx + uE * g.ox + lout * nox, g.ky + uE * g.oy + lout * noy
     if hop then wEx, wEy = cx[m] + zarm * hop.px, cy[m] + zarm * hop.py end
     local cum, sCar, sB, dCar, dB, aS, aE = 0, 0, 0, nil, nil, nil, nil
     for k = 1, on - 1 do
@@ -17800,12 +17926,13 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     local pts, vx, vy = route.pts, vehicle:getX(), vehicle:getY()
     local R0 = vp.rMin * TUNE.KIN_PROOF_RMIN_K
     local lat = sen.corridorHalf or MDADSensor.CORRIDOR_HALF
-    local iK, dh, kd, arm, zwhy = Drive.cornerZoneOf(pts, th and th.x or hx, th and th.y or hy, vx, vy, R0, s.bodyReach, lat)
+    local ax, ay = th and th.x or hx, th and th.y or hy
+    local iK, dh, kd, arm, zwhy = Drive.cornerZoneOf(pts, ax, ay, vx, vy, R0, s.bodyReach, lat)
     -- 轉角版 chainAhead 攔下的判堵：錨（最近擋線點）可能在轉角區外，改用攔下時的候選出口點找轉角（同一次嘗試）
     local cd = s.cutDefer
     if (not iK or zwhy) and cd and cd.att == s.episodeAttempts then
         local i2, dh2, kd2, arm2, zw2 = Drive.cornerZoneOf(pts, cd.x, cd.y, vx, vy, R0, s.bodyReach, lat)
-        if i2 and (not zw2 or not iK) then iK, dh, kd, arm, zwhy = i2, dh2, kd2, arm2, zw2 end
+        if i2 and (not zw2 or not iK) then iK, dh, kd, arm, zwhy, ax, ay = i2, dh2, kd2, arm2, zw2, cd.x, cd.y end
     end
     local far = false
     if (not iK or zwhy) and not th and cd and cd.thru and cd.att == s.episodeAttempts then -- 為了看出口停的：就看那個轉角
@@ -17858,7 +17985,9 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
         return
     end
     local sw = route.segWidth
+    local ox, oy = pts[2 * iK + 1] - kx, pts[2 * iK + 2] - ky
     local g = { kx = kx, ky = ky, vx = vx, vy = vy, R0 = R0, lvl = lvl, att = att,
+        uH = not far and ((ax - kx) * ox + (ay - ky) * oy) / sqrt(ox * ox + oy * oy) or nil, -- 擋點在轉角區外的只試看出口，掃 uNeed
         inW = finite(sw and sw[iK - 1]) and sw[iK - 1] or 0, outW = finite(sw and sw[iK]) and sw[iK] or 0 }
     local side, r = nil, nil
     if not again and not only then r = Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_MAX, nil) end
@@ -19647,7 +19776,7 @@ local function stepUnstick(s, vehicle, playerNum, now)
                 commandForceBrake(s, vehicle, now, kind == "swing" and "unstick-swing" or "contact-settle")
             else
                 if kind == "swing" then commandForceBrake(s, vehicle, now, "unstick-swing") end
-                s.blockRetryDone = true
+                s.blockRetryDone, s.rearX, s.rearY = true, vx, vy -- 起步前探得過、一動就探到：一樣退不了（Drive.noWayHint）
                 s.mode = s.profile.ready == true and "follow" or "build"
                 s.progressState = "disarmed"
                 s.progressSince = 0
@@ -21407,6 +21536,8 @@ local function stepFollow(s, vehicle, playerNum, now)
             requestRecover(s, "blocked-retry")
         end
         if s.softGiveUp and postAction == nil then postAction = "animal" end -- 動物爬行到上限仍擋著
+        Drive.noWayHint(s, playerNum, vehicle, now, (blockedStop or (s.currentBlocked or Drive.nearHeld(s, now)) and not reached)
+            and avProgress < 1 and postAction == nil)
 
         local skipProgressCompare = false
         if s.verifyArmPending then
@@ -22532,6 +22663,7 @@ function Drive.handleManual(s, vehicle, playerNum, player, now)
         end
         s.mode = "yield"
         if s.detourWait then Drive.detourEnd(s, playerNum, "drop", "yield") end -- 玩家接手：恢復時從頭判堵、改道
+        Drive.noWayClear(s, playerNum, "yield")
         -- 背景換窗的候選是照讓位前的車位建的：玩家可能開到它的錨點之前（1108g 複審），恢復後照車位重來
         s.slide, s.rewindow = nil, s.rewindow and {} or nil
         s.yieldResumeMs = resumeMs
@@ -22698,6 +22830,7 @@ local function onPlayerUpdate(player, viaTick)
     -- （沒油）也要把車停好，不能半路放手。isStopped＝|速度|<0.8 且沒踩油門
     -- （BaseVehicle.java:4259-4260；原版同門檻 ISStopVehicle.lua:12）
     if s.mode == "arrive" then
+        Drive.noWayClear(s, playerNum, "arrive")
         if s.summon then
             -- 召喚：沒有駕駛，強制煞車沒有作用；推力已歸零（park() 煞住）。直接收尾，停穩後才交還（Drive.summonTick 的欠帳）
             s.summon.code = "ARRIVED"
@@ -23335,6 +23468,7 @@ local function onPlayerUpdate(player, viaTick)
         return
     end
 
+    if s.noWayOn and s.mode ~= "follow" then Drive.noWayClear(s, playerNum, s.mode) end -- 換線、倒車不跑 Drive.noWayHint
     -- 終點窗調頭迴圈的實測最小距離（Drive.endLoopKey）：建表、倒車、settle、讓位幀也量，不只跟線幀
     if s.uturnLoopEnd then Drive.endLoopTrack(s, vehicle:getX(), vehicle:getY()) end
 
@@ -23671,6 +23805,7 @@ Drive.PAUSE_KEYS = {
     "cleanSinceMs", "yieldSinceMs", -- 讓位放手後的恢復倒數
     "returnHoldSince", "returnUnloadedSince", "returnBlockUntil", -- 回線停等、交還與冷卻
     "startGuardOkMs", "rotSettleMs", "alignSince", "visFrontSince", -- 起步近物限速、轉穩、對正、可視前緣停住
+    "noWaySince", -- 提前提示的連續成立起點
     "zombiePushSince", "zombieLaneMs", "trafficLaneMs", "trafficHoldUntil", -- 推殭屍、軟縫與會車側移（步長）、會車保持
     "trfKnownT", "trfFlipT", "trfGuardT", "trfSideT", "lowFpsSince", -- 認得的前車、倒車保護、旁車跟車；低幀判定
 }

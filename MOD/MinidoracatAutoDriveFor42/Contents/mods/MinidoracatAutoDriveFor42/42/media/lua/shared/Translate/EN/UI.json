@@ -259,6 +259,7 @@
     "UI_MinidoracatAutoDrive_TrailerSyncLostShort": "Trailer out of sync. Back up and it re-hitches on its own.",
     "UI_MinidoracatAutoDrive_Detour": "Alternative route found, rerouting",
     "UI_MinidoracatAutoDrive_NoDetour": "No usable alternative route",
+    "UI_MinidoracatAutoDrive_NoWayYet": "No safe way through yet. Get ready to take over; Autodrive is still trying.",
     "UI_MinidoracatAutoDrive_KnoxGateNo": "The Knox Pass gate won't open for this vehicle: %1",
     "UI_MinidoracatAutoDrive_KnoxGateNoGeneric": "The Knox Pass gate won't open for this vehicle.",
     "UI_MinidoracatAutoDrive_KnoxGateShut": "The Knox Pass gate didn't open.",

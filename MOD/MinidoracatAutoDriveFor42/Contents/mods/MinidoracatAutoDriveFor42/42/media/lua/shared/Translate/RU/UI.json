@@ -259,6 +259,7 @@
     "UI_MinidoracatAutoDrive_TrailerSyncLostShort": "Рассинхрон прицепа. Сдайте назад - прицепится сам.",
     "UI_MinidoracatAutoDrive_Detour": "Найден объездной путь, маршрут перестроен",
     "UI_MinidoracatAutoDrive_NoDetour": "Подходящего объездного пути нет",
+    "UI_MinidoracatAutoDrive_NoWayYet": "Безопасного проезда пока нет. Приготовьтесь взять управление; автопилот ещё пробует.",
     "UI_MinidoracatAutoDrive_KnoxGateNo": "Ворота Knox Pass не откроются для этой машины: %1",
     "UI_MinidoracatAutoDrive_KnoxGateNoGeneric": "Ворота Knox Pass не откроются для этой машины.",
     "UI_MinidoracatAutoDrive_KnoxGateShut": "Ворота Knox Pass не открылись.",

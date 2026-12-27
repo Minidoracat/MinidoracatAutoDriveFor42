@@ -259,6 +259,7 @@
     "UI_MinidoracatAutoDrive_TrailerSyncLostShort": "Römork senkronu koptu. Geri gidin, kendiliğinden bağlanır.",
     "UI_MinidoracatAutoDrive_Detour": "Alternatif rota bulundu, rota değiştiriliyor",
     "UI_MinidoracatAutoDrive_NoDetour": "Kullanılabilir alternatif rota yok",
+    "UI_MinidoracatAutoDrive_NoWayYet": "Henüz güvenli bir geçiş yok. Kontrolü almaya hazırlanın; Otomatik Sürüş hâlâ deniyor.",
     "UI_MinidoracatAutoDrive_KnoxGateNo": "Knox Pass kapısı bu araç için açılmıyor: %1",
     "UI_MinidoracatAutoDrive_KnoxGateNoGeneric": "Knox Pass kapısı bu araç için açılmıyor.",
     "UI_MinidoracatAutoDrive_KnoxGateShut": "Knox Pass kapısı açılmadı.",

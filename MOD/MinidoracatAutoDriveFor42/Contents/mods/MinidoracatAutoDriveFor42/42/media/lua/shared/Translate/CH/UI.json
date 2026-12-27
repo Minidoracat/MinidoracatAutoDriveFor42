@@ -259,6 +259,7 @@
     "UI_MinidoracatAutoDrive_TrailerSyncLostShort": "掛車同步中斷，倒車回去會自動掛回",
     "UI_MinidoracatAutoDrive_Detour": "找到替代路線，改道中",
     "UI_MinidoracatAutoDrive_NoDetour": "找不到可行的替代路線",
+    "UI_MinidoracatAutoDrive_NoWayYet": "目前找不到安全的走法，請準備接手，自動駕駛還在試。",
     "UI_MinidoracatAutoDrive_KnoxGateNo": "Knox Pass 大門不會替這台車打開：%1",
     "UI_MinidoracatAutoDrive_KnoxGateNoGeneric": "Knox Pass 大門不會替這台車打開。",
     "UI_MinidoracatAutoDrive_KnoxGateShut": "Knox Pass 大門沒有打開。",
