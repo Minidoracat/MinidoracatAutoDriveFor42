@@ -42201,11 +42201,20 @@ function drive.scenarioCutThru()
             and Dr.cutLookZone(near(5243.9), RAVEN.route, 2, 125, 5218, 15409) == false
             and Dr.cutLookZone(near(5243.9), RAVEN.route, 2, 125, 5220, 15409) == false
             and Dr.cutLookZone(near(5243.9), RAVEN.route, 2, 125, 5216, 15409) == false, "(thru-exit) 已經過彎就不看，靠左靠右開都一樣")
-    -- (thru-prev) 連兩彎，車還在第一個彎前面那段路上（離第二個彎 50 m）：投影到第二個彎的入臂只差 22 m，但不在那條臂上，不停。
+    -- (thru-prev) 連兩彎，車還在第一個彎前面那段路上（離第二個彎 50 m）：投影到第二個彎的入臂只差 22 m，但不在那條臂上，不停；
+    --   離第一個彎只剩 13 m（在入臂左右 14 m 內）、第一個彎是 45°、入臂只有 10 m 也一樣（1228m）。違規證明：不比較前一段路＝紅
     --   實機檢查站往北 dcn：隔著第一個彎就停下來看，停 1.5–6 秒又放行。違規證明：只看投影＝紅
     local zig = { 5240, 15330, 5240, 15405, 5218, 15405, 5217.95, 15478 }
     checkTrue(Dr.cutLookZone(near(5243.9), zig, 3, 125, 5240, 15360) == false
             and Dr.cutLookZone(near(5243.9), zig, 3, 125, 5236, 15405) == true, "(thru-prev) 還在前一段路上：不為下一個彎停")
+    local prevs = {}
+    for i, q in ipairs({ { zig, 5240, 15392 }, { zig, 5240, 15403 }, { { 5264, 15373, 5236, 15405, 5218, 15405, 5217.95, 15478 }, 5248, 15391.3 },
+        { { 5228, 15330, 5228, 15405, 5218, 15405, 5217.95, 15478 }, 5228, 15393 }, { zig, 5236, 15402 },
+        { { 5329.84, 15404.95, 5240, 15405, 5218, 15405, 5217.95, 15478 }, 5243.9, 15408.5 } }) do
+        prevs[i] = tostring(Dr.cutLookZone(near(5243.9), q[1], 3, 125, q[2], q[3]))
+    end
+    checkEq(table.concat(prevs, " "), "false false false false true true",
+        "(thru-prev) 彎前 13 m／彎前 2 m／45° 彎前／入臂 10 m：不停；已經轉進入臂、入臂中間只是多一個共線點：照看")
     local keepR = RAVEN.route
     RAVEN.route = { 5329.84, 15404.95, 5218, 15405, 5218, 15415, 5210, 15428.9, 5190, 15463.5 }
     RAVEN.width = { 15, 9, 9, 9 }
@@ -42290,9 +42299,9 @@ function drive.scenarioCutThru()
     -- (thru-resume) 接手或車身歪停後恢復，照車現在在剖面上的弧長看：還沒開過第二個彎＝改線與速度帽都留著（車倒回第一個彎前也一樣）；已經開過
     --   去＝放帽（第三個彎朝南，車頭不會再朝第二個彎的方向）；開回原路線＝丟掉。違規證明：放了就記住、恢復時不看橫偏＝各自紅
     local at = { { 6870, 2702, math.pi, true }, { 6863, 2707, math.pi / 2 }, { 6862, 2711.3, math.pi * 0.7 }, { 6853, 2719, math.pi / 2 },
-        { 6880, 2702, math.pi } } -- 第一個彎前的改線上／兩個彎之間／第二個彎轉到一半／開過第三個彎／原路線上
+        { 6880, 2702, math.pi }, { 6868, 2702, math.pi } } -- 第一個彎前的改線上／兩個彎之間／第二個彎轉到一半／開過第三個彎／原路線上（兩處）
     -- 第二組：開過第三個彎後直接倒回原路線（上一幀還記著「過完了」）；第三組：沒有交回這件事，照樣要放帽
-    for _, w in ipairs({ { 1, 2, 3, 4, 1, 5, want = "true true true false true false true" }, { 4, 5, want = "false false true" },
+    for _, w in ipairs({ { 1, 2, 3, 4, 1, 5, want = "true true true false true false true" }, { 4, 5, want = "false false true" }, { 4, 6, want = "false false true" },
         { 2, 4, own = true, want = "true false nil" } }) do
         cut = swap({ 6985, 2702, 6863, 2702, 6863, 2712.6, 6853, 2712.6, 6853, 2749.5 }, { 10, 2, 10, 10 })
         local held = {}
@@ -42339,13 +42348,16 @@ function drive.scenarioCutThru()
             -- 讓位後恢復：在改線上或旁邊繞開＝照舊；開回原路線（平行段、斜回到一半都算）＝換回原路線，不會被拉回路外
             local got2, tried, mid = {}, st.cornerCutTried, 15405 + (cut.uB + cut.uM) / 2
             for k, p2 in ipairs({ { 5230.4, 15441 }, { 5225.4, 15441 }, { 5242.4, 15441 }, { 5217.98, 15441 }, { 5217.98, mid },
-                { 5217.98, 15405 + cut.uM - 8 } }) do
+                { 5217.98, 15405 + cut.uM - 8 }, { 5217.98, 15428 }, { 5217.98, 15428, true } }) do
                 cut.back, st.pendingRouteWhy, st.cornerCutTried = nil, nil, {}
-                Dr.cutAstray(st, p2[1], p2[2], 0, 1)
+                local ou, od = cut.outU, cut.outDone
+                if p2[3] then cut.outU, cut.outDone = cut.uM + 2, true end
+                Dr.cutAstray(st, p2[1], p2[2])
+                cut.outU, cut.outDone = ou, od
                 got2[k] = tostring(st.pendingRouteWhy) .. (cut.back and "＋丟" or "") .. (st.cornerCutTried and "" or "＋可重試")
             end
-            checkEq(table.concat(got2, " "), "nil nil nil cut＋丟＋可重試 cut＋丟＋可重試 nil",
-                "(thru-astray) 交回：改線上／旁邊 5 m／更外面 12 m／原路線（平行段）／原路線（斜回到一半）／快併回（離改線不到 4 m）")
+            checkEq(table.concat(got2, " "), "nil nil nil cut＋丟＋可重試 cut＋丟＋可重試 nil cut＋丟＋可重試 cut＋丟＋可重試",
+                "(thru-astray) 交回：改線上／旁邊 5 m／更外面 12 m／原路線（平行段）／原路線（斜回到一半）／快併回（離改線不到 4 m）／退回重算後的路線起點之前／外圈舊的「過完」記號")
             cut.back, st.pendingRouteWhy, st.cornerCutTried = nil, nil, tried
         end
     end
