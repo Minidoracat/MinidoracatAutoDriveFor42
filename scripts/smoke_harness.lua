@@ -13513,6 +13513,24 @@ function drive.scenarioNoWay()
         checkEq(says(), c[1], "(nw-shut) " .. c[10])
         s.noWayOn, s.noWayX, s.noWayY, s.noWaySince = false, nil, nil, nil
     end
+    -- (nw-near-not) 起步近物限速按住的狀態逐一改一件事。違規證明：Drive.nearHeld 拿掉判堵或停滯時間、blockerDriven 拿掉車頭前那格＝紅
+    s.intentShadow, s.currentBlocked, s.rearStatus, s.rearX, s.rearY, s.noRoadX = "WAIT", false, "hard", dveh._x, dveh._y, nil
+    s.episodeAttempts, s.wideJudged, s.waitAccumMs = 1, 1, 6000
+    local function near(blocked, ms)
+        s.blocked, s.startNearSince = blocked, nowMs - ms
+        local r = says()
+        s.noWayOn, s.noWayX, s.noWayY, s.noWaySince = false, nil, nil, nil
+        return r
+    end
+    checkTrue(not near(true, 3000), "(nw-near-not) 已經判堵、還沒問過改道：10 秒時才會問，不搶先說")
+    checkTrue(not near(false, 300), "(nw-near-not) 剛倒完車、停滯還沒滿 1 秒：不說")
+    local fx = math.floor(dveh._x + s.vehicleProfile.halfL + 1)
+    local fv = drive.putVehicle(fx, math.floor(dveh._y), true)
+    fv.getDriver = function() return {} end
+    checkTrue(not near(false, 3000), "(nw-near-not) 車頭前那台有人駕駛：不說")
+    drive.clearVehicle(fx, math.floor(dveh._y))
+    checkTrue(near(false, 3000), "(nw-near-not) 都還原：會說")
+    s.startNearSince = 0
     s.noRoadX, s.rearStatus, s.waitAccumMs, s.intentShadow, s.currentBlocked, s.blocked = keepRoad, rear0, keepWait, "WAIT", false, true
     s.blockRetryDone, s.banFromRecovery, s.episodeAttempts, s.wideJudged = true, false, 0, 0
     local realGate, bx, by = D.gateShutCell, s.blockHitX, s.blockHitY
@@ -13563,23 +13581,45 @@ function drive.scenarioNoWay()
             "(nw-touch) 停等滿 15 秒照舊交還、通知收掉（" .. tag .. "／" .. tostring(last.why) .. "／" .. tostring(last.ms) .. " ms）")
         drive.clearCell(13, 0)
     end
-    -- (nw-near) 判堵了，但車不是停在判堵停止線上（渡鴉溪小車實機 kv1 第 3 趟：倒車後車頭近處有東西，起步近物限速把車按住，沒提示；
-    -- 這裡用視距帽按住），車尾也堵住：一樣說一次、15 秒照舊交還。違規證明：呼叫端限定車停在判堵停止線＝紅
-    s = arm(true)
-    local realStop, held = D.blockedAtStop, 0
-    D.blockedAtStop = function() return false end
-    for _ = 1, 40 do
-        if not D.isActive(0) then break end
-        driveReset(dveh)
-        drive.scanRound(true)
-        step(500)
-        if s.blocked and s.intentShadow == "WAIT" and s.lastCapReason ~= "blocked" and not s.currentBlocked then held = held + 1 end
+    -- (nw-near) 有路線、沒判堵，但斜著停、車頭 1 m 多有東西，起步近物限速把車按住（渡鴉溪小車實機 kv1 第 3 趟、kw1 第 4 趟都沒提示）：
+    -- 車尾也堵＝說一次、15 秒照舊交還；車尾空＝自己倒車、不說。違規證明：Drive.noWayHint 拿掉 nearHeld、呼叫端只傳 blockedStop＝紅
+    for _, rear in ipairs({ true, false }) do
+        s = arm(rear)
+        for _, y in ipairs(WALL) do drive.clearCell(20, y) end
+        for _, c in ipairs({ { 7, -2 }, { 7, -3 }, { 8, -3 }, { 8, -2 } }) do
+            if rear then drive.putSolid(c[1], c[2], "harness_near_rear") end
+        end
+        setHeading(dveh, 0.6)
+        drive.putSolid(14, 2, "harness_near")
+        D.stop(0, nil)
+        checkTrue(armDrive(), "(nw-near) 啟動")
+        s = D.debugSession(0)
+        s.diag = true
+        dveh._x, dveh._y, dveh._speed = 11, 0, 0
+        ev, shown = {}, {}
+        local held, backed = 0, false
+        for _ = 1, 60 do
+            if not D.isActive(0) or backed then break end
+            driveReset(dveh)
+            drive.scanRound(true)
+            step(50)
+            backed = s.mode == "unstick"
+            if not s.blocked and not s.currentBlocked and s.startNearCap and s.intentShadow == "WAIT" then held = held + 1 end
+        end
+        local nl = ev[#ev] or {}
+        checkTrue(held > 2, "(nw-near) 前提：沒判堵、沒接觸，被起步近物限速按住（" .. held .. " 次，" .. tostring(s.lastCapReason) .. "／" .. tostring(s.intentShadow) .. "）")
+        if rear then
+            checkTrue(#shown == 1 and #ev == 2 and ev[1].ms >= 5000 and ev[1].ms < 7000 and nl.why == "stop"
+                and nl.ms >= 15000 and nl.ms <= 15500, string.format(
+                "(nw-near) 車頭貼太近起步不了、車尾也堵：說一次、15 秒交還（提示 %d 次、已等 %s ms、收掉 %s／%s）", #shown,
+                tostring(ev[1] and ev[1].ms), tostring(nl.why), tostring(nl.ms)))
+        else
+            checkTrue(backed and #shown == 0, "(nw-near) 車尾空：自己倒車、不說（" .. tostring(s.mode) .. "／" .. #shown .. "）")
+        end
+        D.stop(0, nil)
+        for _, c in ipairs({ { 7, -2 }, { 7, -3 }, { 8, -3 }, { 8, -2 }, { 14, 2 } }) do drive.clearCell(c[1], c[2]) end
+        setHeading(dveh, 0)
     end
-    D.blockedAtStop = realStop
-    local nl = ev[#ev] or {}
-    checkTrue(held > 10 and #shown == 1 and #ev == 2 and ev[1].ms >= 5000 and ev[1].ms < 13500 and nl.why == "stop" and nl.ms >= 15000 and nl.ms <= 15500,
-        string.format("(nw-near) 沒停在停止線上、前後都走不了：說一次、15 秒交還（按住 %d 次、提示 %d 次、已等 %s ms、收掉 %s／%s）", held, #shown,
-            tostring(ev[1] and ev[1].ms), tostring(nl.why), tostring(nl.ms)))
     -- (nw-stale) 停等時倒車失敗（後方堵）記下位置；後車開走、車頭才碰到東西＝新的接觸，要重新探過後方才算
     --   違規證明：banRecoveryLane 不清 s.rearX＝紅；倒車起手探清楚還留著位置＝紅
     s = arm(true)

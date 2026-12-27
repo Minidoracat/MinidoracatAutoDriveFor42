@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1227w"
+Drive.REV = "1228f"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -14379,9 +14379,18 @@ function Drive.gateShutRetry(s, playerNum, vehicle, now)
         since and now - since or nil, "retry")
 end
 
+-- 沒判堵，但車頭近處有東西，起步近物限速把車按住滿 START_NEAR_STALL_MS（和 Drive.startNearStall 請求倒車同一個起算點）
+function Drive.nearHeld(s, now)
+    return not s.blocked and s.startNearSince > 0 and now - s.startNearSince >= TUNE.START_NEAR_STALL_MS
+end
+
 -- 擋路的那台車有人駕駛（判堵錨所在格與周圍 8 格）：對方多半會開走，不算「找不到走法」。只在要提示的那一刻查。
 function Drive.blockerDriven(s, vehicle)
     local bx, by = s.blockHitX or s.footprintHitX, s.blockHitY or s.footprintHitY -- 沒判堵、只有車身貼著＝看接觸點
+    if not s.blocked and not s.currentBlocked then -- 起步近物限速按住：看車頭正前方 1 m
+        local h, d = Drive.headingOf(vehicle), s.vehicleProfile.halfL + 1
+        if h then bx, by = vehicle:getX() + cos(h) * d, vehicle:getY() + sin(h) * d end
+    end
     if not (finite(bx) and finite(by)) then return false end
     bx, by = bx - bx % 1, by - by % 1
     local cell, z = getCell(), vehicle:getZ()
@@ -14404,11 +14413,11 @@ end
 -- 「不會再倒車」：倒車額度用完；或倒不了，而且不是碰撞後的恢復（banFromRecovery 時進度監督會一直再試）；或碰撞後就在這裡（1 m 內）
 -- 探過、後方確定堵住（s.rearStatus，沒載入不算），停滿 TUNE.BLOCK_RETRY_MS。
 -- 車身貼著東西（currentBlocked、意圖 STOP）時不會問改道，停滿 TUNE.BLOCK_RETRY_MS 就不等問（渡鴉溪小車實機 2 趟，1227v）。
--- 停住不限於停在判堵停止線：倒車後被起步近物限速按在半路也算（同一處小車實機 kv1 第 3 趟，1227w）。
+-- 沒判堵、起步近物限速把車按住（Drive.nearHeld）也一樣：有找到路線，但車頭貼太近起步不了（同一處小車實機 kv1 第 3 趟、kw1 第 4 趟）。
 function Drive.noWayHint(s, playerNum, vehicle, now, stopped)
     local hx, hy = s.noWayX, s.noWayY
     local d2 = hx and (vehicle:getX() - hx) * (vehicle:getX() - hx) + (vehicle:getY() - hy) * (vehicle:getY() - hy)
-    if s.noWayOn and (not (s.blocked or s.currentBlocked) or d2 == nil or d2 > TUNE.NO_WAY_LEFT_M * TUNE.NO_WAY_LEFT_M) then
+    if s.noWayOn and (not (s.blocked or s.currentBlocked or s.intentShadow == "WAIT") or d2 == nil or d2 > TUNE.NO_WAY_LEFT_M * TUNE.NO_WAY_LEFT_M) then
         Drive.noWayClear(s, playerNum, "moved")
     end
     local near2 = TUNE.NO_WAY_NEAR_M * TUNE.NO_WAY_NEAR_M
@@ -14421,8 +14430,9 @@ function Drive.noWayHint(s, playerNum, vehicle, now, stopped)
         and (vehicle:getX() - rx) * (vehicle:getX() - rx) + (vehicle:getY() - ry) * (vehicle:getY() - ry) <= 1
     local noRear = s.episodeAttempts >= UNSTICK_MAX or (s.blockRetryDone or s.blockFixed) and not s.banFromRecovery
         or shut and s.waitAccumMs >= TUNE.BLOCK_RETRY_MS
-    local touching = s.currentBlocked and s.intentShadow == "STOP" and s.waitAccumMs >= TUNE.BLOCK_RETRY_MS
-    if not (stopped and noRear and (asked or touching) and s.recoverWhy == nil
+    local pinned = (s.currentBlocked and s.intentShadow == "STOP" or s.intentShadow == "WAIT" and Drive.nearHeld(s, now))
+        and s.waitAccumMs >= TUNE.BLOCK_RETRY_MS
+    if not (stopped and noRear and (asked or pinned) and s.recoverWhy == nil
             and not s.followHold and s.softHoldKind == nil and not s.areaWaitActive and not s.returnHold and not s.summon
             and s.pendingRouteWhy == nil and not s.pendingDetour and s.detourWait == nil
             and (not s.wideArmed or s.wideJudged == s.episodeAttempts) and s.wideClearAt ~= s.episodeAttempts
@@ -21027,7 +21037,8 @@ local function stepFollow(s, vehicle, playerNum, now)
             requestRecover(s, "blocked-retry")
         end
         if s.softGiveUp and postAction == nil then postAction = "animal" end -- 動物爬行到上限仍擋著
-        Drive.noWayHint(s, playerNum, vehicle, now, not reached and avProgress < 1 and postAction == nil)
+        Drive.noWayHint(s, playerNum, vehicle, now, (blockedStop or (s.currentBlocked or Drive.nearHeld(s, now)) and not reached)
+            and avProgress < 1 and postAction == nil)
 
         local skipProgressCompare = false
         if s.verifyArmPending then
