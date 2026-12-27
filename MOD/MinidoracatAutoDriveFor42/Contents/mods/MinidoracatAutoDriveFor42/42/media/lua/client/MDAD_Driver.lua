@@ -16904,7 +16904,7 @@ end
 --   "blocked"＝已判堵、或已停在延後停點（停點帽 < MIN_EXEC 且車速 < WIDE_SCAN_KMH）：判堵（detail=cut、blockS＝b），判堵階梯
 --     照常——開到停止線武裝寬帶，寬帶那一輪 replan 結尾試改線（判堵錨不在轉角區時，cornerCutPlan 退用這裡記的出口點 s.cutDefer）。
 -- 出口（不攔＝照承諾）：這次嘗試已在 K 試過改線（cornerCutTried，任一寬帶級）；車頭到 b 小於目前車速的煞停距（煞不住）；
--- 下一群整寬牆（blocked，照 10-13 裁定不管）、淨空或塞得進；持有改線且還沒過完（過完的就地 drop passed，1114m）；轉角結構上
+-- 鏈上到轉角區為止都淨空或塞得進、整寬牆在轉角區外（照 10-13 裁定不管；區內的 1227x 起也攔＝thru，格網改問看出口的那種）；持有改線且還沒過完（過完的就地 drop passed，1114m）；轉角結構上
 -- 拼不上（Drive.cutArmsWhy）。連續每輪都攔：延後只到車停住（之後轉判堵），判堵後最多到 cornerCutPlan 試過一次，之後照承諾或
 -- 判堵階梯（倒車、改道、交還）。
 -- 早退（不攔）在出口點附近有轉角時記 cut skip kind=defer：held／Drive.cutFreeWhy 的理由／overflow／next-clear／next-blocked
