@@ -32463,6 +32463,16 @@ function drive.scenario0929p()
                 and not hold("tow", {}) and not hold("dodgeWide", false) and not hold("dodging", false)
                 and not hold("pendingDetour", true) and not hold("pendingRouteWhy", "detour"),
             "(wide-route) 只延後同目標同版本的偏航重算；拖車、一般帶繞行、換目標、改道請求照收")
+        -- (cut-route) 1228r：走在路外的轉角改線還沒併回原路＝同樣先不收。違規證明：拿掉 cut 那段＝紅
+        local function cutHold(k, v, offA)
+            local t = { lastSNow = 39, routeFarSince = 0, cornerCut = { joinS = 40 }, dodging = offA ~= nil, fstate = { offA = offA } }
+            if k == "rev" or k == "joinS" then t.cornerCut[k] = v elseif k then t[k] = v end
+            return MDAD.Drive.holdWideReroute(t, true, true)
+        end
+        checkTrue(cutHold() and not cutHold("rev", true) and not cutHold("joinS", nil) and not cutHold("mode", "yield")
+                and not cutHold("tow", {}) and not cutHold("pendingDetour", true) and not cutHold("lastSNow", 40) and not cutHold("routeFarSince", 1),
+            "(cut-route) 併回原路前不收偏航重算；倒過車、一般帶內的改線、玩家接手、拖車、改道、已經併回、車離線太遠照收")
+        checkTrue(cutHold("lastSNow", 45, 38) and not cutHold("lastSNow", 45, 41), "(cut-route) 併回前開始的繞行走完才收，併回後才開始的不擋")
     end
     MDAD.Drive.stop(0, nil)
     for x = 40, 42 do for y = -6, 6 do drive.clearCell(x, y) end end
@@ -33706,10 +33716,14 @@ function drive.scenario1004e()
             and not s.blocked and not s.dodging,
         "(near) start-near 帽 < MIN_EXEC：意圖 WAIT、不抬回 8（cap=" .. tostring(nearCap) .. " intent="
         .. tostring(nearIntent) .. " reg=" .. tostring(nearReg) .. " reason=" .. tostring(s.lastCapReason) .. "）")
+    local cut = { kx = -100, ky = 0, ix = 1, iy = 0, ox = 1, oy = 0, uB = 900, uM = 1000, passU = 0, keepU = 1000 }
+    s.cornerCut = cut
     drive.stallFrames(MDAD.Drive.debugTune().START_NEAR_STALL_MS + 300)
     driveReset(dveh)
     driveTick(dp, dveh)
     driveTick(dp, dveh)
+    s.cornerCut = nil
+    checkTrue(cut.rev == true, "(near) 持有改線時倒車：記下走不完（偏航重算照收）")
     local recEv = lastEvent("progress", "recover")
     checkTrue(s.mode == "unstick" and recEv ~= nil and recEv.why == "start-near",
         "(near) 停住 START_NEAR_STALL_MS：請求倒車讓空間（mode=" .. tostring(s.mode) .. " why="
@@ -42770,13 +42784,15 @@ function drive.scenarioCutThru()
         "(thru-resume) 讓位中重算路線：改線照套")
     drive.resumeMs = rms
     -- (thru-reroute) 出臂線在路外 11.5–12.5 m：車轉過去後主 MOD 偏航重算，新路線從兩臂中間起（離改線很遠）、或已經沒有 K（實機 x1）。
-    --   併回原路線前都照舊套同一條改線；過了併回點才丟。違規證明：新路線沒有 K 就丟、過了 passU 就丟＝紅
+    --   併回原路線前新路線先不收（1228r）；倒過車才收，收了也照舊套同一條改線；過了併回點才丟。
+    --   違規證明：不壓住、新路線沒有 K 就丟、過了 passU 就丟＝紅
     RAVEN.route = { 5329.84, 15404.95, 5218, 15405, 5217.95, 15530 } -- 終點往後挪，過了併回點還沒到站
     st = start(RAVEN, 5240.6, 15407.9, 187)
     cut = look(st, RAVEN, 5235.01, 15405.88)
     local got = {}
-    for _, q in ipairs({ { 5230.4, 15412, 5230.4, 15405 }, { 5230.4, 15417.3, 5217.99, 15417.3 }, { 5230.4, 15441, 5217.98, 15441 },
-        { 5218, 15474, 5217.96, 15474 } }) do
+    for i, q in ipairs({ { 5230.4, 15417.3, 5217.99, 15417.3 }, { 5230.4, 15412, 5230.4, 15405 }, { 5230.4, 15417.3, 5217.99, 15417.3 },
+        { 5230.4, 15441, 5217.98, 15441 }, { 5218, 15474, 5217.96, 15474 } }) do
+        if cut and i == 2 then cut.rev = true end
         nowMs = nowMs + 50
         driveTick(dp, dveh)
         dveh._x, dveh._y = q[1], q[2]
@@ -42836,7 +42852,7 @@ function drive.scenarioCutThru()
     end
     RAVEN.route = keepR
     checkTrue(cut ~= nil and cut.uM > 60, "(thru-reroute) 線要斜回到轉角後 " .. string.format("%.1f", cut and cut.uM or 0) .. " m")
-    checkEq(table.concat(got, " | "), "deviation+T | deviation+T | deviation+T | drop passed", "(thru-reroute) 偏航重算後還是同一條改線")
+    checkEq(table.concat(got, " | "), "none+T | deviation+T | deviation+T | deviation+T | drop passed", "(thru-reroute) 併回前不收偏航重算；倒過車後收，還是同一條改線")
     -- (thru-obtuse) 第二個彎 99°、門到它中間多三個共線點（兩個就在它前面 2 m 內）：一樣拼得上。違規證明：還沒到第二個彎就照下一臂量＝紅
     local a99 = math.rad(99)
     local r99 = { pts = { 0, -80, 0, 0 }, segSurface = {}, segWidth = {} }

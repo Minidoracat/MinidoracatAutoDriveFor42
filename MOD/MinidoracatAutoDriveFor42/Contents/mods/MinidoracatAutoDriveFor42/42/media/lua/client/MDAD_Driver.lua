@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228q"
+Drive.REV = "1228r"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -10639,6 +10639,7 @@ local function startRecoveryAttempt(s, vehicle, playerNum, now, vx, vy, softFail
     -- 再吃掉（2026-09-04 st174,596-616：退 3／7／11m 三次，entry 恆 5.6＝c 到縫口，唯一的
     -- +2.0 縫 ratio 1.7 永遠拒 → StopStuck）。從退後的位置重規劃，A 由掃掠把關。
     s.stayHoldEndS = nil
+    if s.cornerCut then s.cornerCut.rev = true end -- 改線走不完，偏航重算照收（Drive.holdWideReroute）
     Drive.transitionRelease(s, playerNum, "recover", nil) -- 倒車後從新位置重判斜切帶
     Drive.armStartGuard(s, vx, vy) -- 倒完又是從障礙旁起步（TUNE.START_GUARD_*）
     s.rotateStallSince = 0
@@ -14281,9 +14282,15 @@ end
 -- 交接停住（dodgeHandoffHold：舊線剛在群前交出、下一群還沒有線）同樣先不收（1006；正式服 1005h clip：寬帶路外爬行
 -- release next-group 後 0.05 秒偏航重算換線，車離新線 7.5m 起 RETURN、回線帶被擋 hold 到玩家接手）——交接停住後走
 -- 判堵停點寬帶重判，舊線仍是這次判堵的基準；一般帶交接離線遠不到偏航門檻，實際只擋路外交接。
+-- 走在路外的轉角改線還沒併回原路（c.joinS，剖面弧長）也一樣（1228r）：離原路 12.5 m、每 3 秒重算一次，換線會丟掉改線上正在繞的那條，
+-- 小車以 18 km/h 擦到路燈（渡鴉溪廢車全留）。併回前開始的繞行走完才收。倒過車（c.rev）、玩家接手、車離線太遠（routeFarWatch）照收。
 function Drive.holdWideReroute(s, sameTarget, sameVersion)
-    return sameTarget and sameVersion and s.pendingRouteWhy == nil and not s.pendingDetour
-        and (s.dodging == true and s.dodgeWide == true or s.dodgeHandoffHold == true) and type(s.tow) ~= "table"
+    if not (sameTarget and sameVersion and s.pendingRouteWhy == nil and not s.pendingDetour) or type(s.tow) == "table" then return false end
+    if s.dodging == true and s.dodgeWide == true or s.dodgeHandoffHold == true then return true end
+    local c, at = s.cornerCut, s.lastSNow
+    if not c or not c.joinS or c.rev or s.mode == "yield" or s.routeFarSince ~= 0 then return false end
+    if s.dodging and finite(s.fstate.offA) then at = math.min(at, s.fstate.offA) end
+    return at < c.joinS
 end
 
 -- Knox Pass 大門（1005c，Sensor gateCell）的 telemetry：本輪快照有會替這台車開的關門時記 `gate` 事件——
@@ -18125,7 +18132,7 @@ end
 -- T 的圓角（最近 T 的弧段所在的連續弧段）在新剖面的弧長範圍記在候選上（u.compA／compB；剖面 s 還沒建，照 pts 弦長從 s0 累加＝
 -- stepBuild 的同一個 s），cutover 後 Drive.cutCompApply 用它套追線落後前饋（1114k）。
 -- 接到下一臂的（u.hop，1228b）：u.outS＝第二個彎（併回點 M）的圓角尾加半個車長，車過了這個弧長才算過完（route＝剖面的來源路線）。不看座標和車頭：連兩個彎時
--- 車在第一個彎前就可能算過完，後面馬上再轉彎時又永遠等不到。
+-- 車在第一個彎前就可能算過完，後面馬上再轉彎時又永遠等不到。走在路外的（u.keepU）記 u.joinS＝併回點的弧長（Drive.holdWideReroute）。
 function Drive.cornerCutNote(s, playerNum, profile, why, route)
     local u = Drive.cutUsed
     Drive.cutUsed = nil
@@ -18158,16 +18165,15 @@ function Drive.cornerCutNote(s, playerNum, profile, why, route)
         end
         u.compB = acc
     end
-    if u.hop then
+    u.outS, u.joinS = nil, nil -- 上一條剖面的弧長
+    if u.hop or u.keepU then
         local acc, iM = finite(profile.s0) and profile.s0 or 0, #route.pts / 2 - u.tailN
         for k = 1, n - 1 do
             if profile.segSourceA[k] >= iM and kind[k] ~= MDADDynamics.SEG_ARC then break end
             local dx, dy = pp[2 * k + 1] - pp[2 * k - 1], pp[2 * k + 2] - pp[2 * k]
             acc = acc + sqrt(dx * dx + dy * dy)
         end
-        u.outS = acc + s.vehicleProfile.halfL
-    else
-        u.outS = nil -- 上一條剖面的弧長
+        if u.hop then u.outS = acc + s.vehicleProfile.halfL else u.joinS = acc end
     end
     diagEvent(s, playerNum, "cut", { phase = "apply", why = why, kx = u.kx, ky = u.ky, r = r,
         rd = r and u.r and math.abs(r - u.r) or nil })
