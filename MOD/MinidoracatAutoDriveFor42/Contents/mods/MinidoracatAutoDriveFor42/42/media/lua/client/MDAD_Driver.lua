@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1227o"
+Drive.REV = "1227p"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -7480,7 +7480,7 @@ end
 -- ±(R＋舒適餘裕) 內＝閃不開或側移來不及：記最近一個給每幀的 Drive.softStopCap。目標讀 Sensor 另存的停等目標
 -- （stopS…，不受殭屍點陣溢出影響）；停等目標本身也收不下（stopOverflow）時，收不下的那段起點之後證明不了淨空，
 -- 照停等處理。動物照生效檔位分級、玩家永遠算；殭屍／屍體不在這裡（照既有裁定：閃不過就撞）。調頭中不判。
--- 玩家在走、或畫面位置還沒追上時，用最新封包的橫向位置；正往車道走的（Sensor stopGo）固定往前看 ZOMBIE_PREDICT_S，不猜「車會先過」：位置晚到、車又在加速，
+-- 玩家用 Sensor stopTl 的橫向位置（站定＝畫面，其他＝最新封包）；正往車道走的（Sensor stopGo）固定往前看 ZOMBIE_PREDICT_S，不猜「車會先過」：位置晚到、車又在加速，
 -- 猜錯就是撞到人（issue #17）。往外走的只看他現在的位置。
 function Drive.softStopScan(s, speedKmh)
     s.softStopS, s.softStopL, s.softStopKind, s.softStopLane = nil, nil, nil, nil
@@ -7513,9 +7513,7 @@ function Drive.softStopScan(s, speedKmh)
                 and (s.softStopS == nil or zs < s.softStopS) then
             local vl, go = sen.stopVl[i], 0
             if kind == "player" then
-                go = sen.stopGo[i]
-                -- 站定的人和選線（zombieLaneOf）看同一個位置：界線夾在兩個位置中間時，會一邊說不用讓、一邊說不能走，車就停到交還
-                if go ~= 0 or math.abs(sen.stopTl[i] - zl) > MDADSensor.PED_ARRIVE_M then zl = sen.stopTl[i] end
+                zl, go = sen.stopTl[i], sen.stopGo[i]
                 local v = go * TUNE.WALKIN_MPS
                 if go ~= 0 and (vl * v <= 0 or math.abs(vl) < math.abs(v)) then vl = v end
             end
@@ -7538,6 +7536,11 @@ function Drive.softStopScan(s, speedKmh)
                 if d > reach then lane = latNow + reach elseif d < -reach then lane = latNow - reach end
             end
             local Rk = R + Drive.softPad(kind)
+            if kind == "player" and sen.stopStill[i] and go == 0 and zlp == zl then
+                -- 掃描帶外的人選線看不到、不會讓出舒適距離，只看會不會擦到。帶內：選線要側移不到 ZOMBIE_LANE_SETTLE_M 就直接走常駐線，
+                -- 這裡少算這一截（多 1 公分給捨入），否則同一條界線兩邊各說各話
+                Rk = sen.stopStill[i] == "out" and R or Rk - TUNE.ZOMBIE_LANE_SETTLE_M - 0.01
+            end
             if math.max(zl, zlp) > lane - Rk and math.min(zl, zlp) < lane + Rk then
                 s.softStopS, s.softStopL, s.softStopLane = zs, zl, lane
                 s.softStopMo, s.softStopGo = sen.stopMo[i], go ~= 0 and go or nil
@@ -7607,15 +7610,15 @@ function Drive.walkinFrame(s, now, speedKmh)
     if again then Drive.softStopScan(s, speedKmh) end
 end
 
--- 點 (x, y) 是不是在車頭前：車身寬加人的半徑、車頭前 SOFT_STOP_GAP_M 以內。
-function Drive.atHood(v, vp, x, y)
+-- 點 (x, y) 是不是在車頭前：車身寬加人的半徑加 margin、車頭前 ahead 公尺以內。
+function Drive.atHood(v, vp, x, y, margin, ahead)
     local f = BaseVehicle.allocVector3f()
     v:getForwardVector(f)
     local dx, dy, fx, fy = x - v:getX(), y - v:getY(), f:x(), f:z()
     BaseVehicle.releaseVector3f(f)
     local along, off = dx * fx + dy * fy, dx * fy - dy * fx
-    local R = vp.halfW + MDADCorridor.ZOMBIE_R + MDADCorridor.ZOMBIE_MARGIN
-    return along > 0 and along < vp.halfL + TUNE.SOFT_STOP_GAP_M and off > -R and off < R
+    local R = vp.halfW + MDADCorridor.ZOMBIE_R + margin
+    return along > 0 and along < vp.halfL + ahead and off > -R and off < R
 end
 
 -- 停在弧長 zs 的目標前 SOFT_STOP_GAP_M，現在最多能開多快；低於 MIN_EXEC_KMH＝該停住等。
@@ -7639,11 +7642,18 @@ function Drive.walkinHold(s, now, zs, kind)
             local wait = false
             if not s.fstate.rotating and Drive.walkinValid(mo, v) then
                 local tx, ty, rx, ry = MDADSensor.playerNow(mo)
-                local seen = false
+                local dx, dy = tx - mo:getX(), ty - mo:getY()
+                local seen, still, hood = false, false, nil
                 for i = 1, s.sensor.stopN do
-                    if s.sensor.stopMo[i] == mo then seen = true end
+                    if s.sensor.stopMo[i] == mo then seen, still = true, s.sensor.stopStill[i] and s.sensor.stopGo[i] == 0 end
                 end
-                local hood = Drive.atHood(v, vp, tx, ty) or not seen and Drive.atHood(v, vp, rx, ry)
+                if still and dx * dx + dy * dy <= MDADSensor.PED_ARRIVE_M2 then -- 掃過之後封包又跑開＝剛起步，不算站定
+                    -- 站定的人 softStopScan 已照路線判過讓得開，這裡只攔車頭歪著正對他的（歪著量比沿路線量遠，多看 1 公尺）
+                    hood = Drive.atHood(v, vp, mo:getX(), mo:getY(), 0, TUNE.SOFT_STOP_GAP_M + 1)
+                else
+                    local m, ahead = MDADCorridor.ZOMBIE_MARGIN, TUNE.SOFT_STOP_GAP_M
+                    hood = Drive.atHood(v, vp, tx, ty, m, ahead) or not seen and Drive.atHood(v, vp, rx, ry, m, ahead)
+                end
                 if hood or now < at then held[mo], at = now, now end -- now < at：系統時間往回調，重新計時
                 wait = hood or not seen and now - at <= TUNE.WALKIN_HOLD_MS
             end

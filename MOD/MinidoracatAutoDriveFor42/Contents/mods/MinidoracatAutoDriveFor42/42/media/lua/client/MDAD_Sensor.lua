@@ -50,7 +50,8 @@
 --     state.animalN／smallN／playerN  走廊內（±SLOW_BAND_HALF）大型動物／小型動物／其他玩家數；
 --                      animalNearS／smallNearS／playerNearS 各類帶內最近弧長（同 zombieNearS；nil＝無）
 --     state.stopN      停等目標（動物、車外玩家）另存筆數，±4.5 內上限 STOP_MAX、以外（只收玩家）另加一半：stopS/stopL/stopKind/stopVl 同 zom 座標語意，
---                      玩家收整條掃描帶（±PED_BAND_HALF，動物仍是 ±4.5），另帶 stopMo＝物件（動物 nil）、stopTl＝最新橫向位置、
+--                      玩家收整條掃描帶（±PED_BAND_HALF，動物仍是 ±4.5），另帶 stopMo＝物件（動物 nil）、stopTl＝判停用的橫向位置
+--                      （站定 stopStill＝畫面位置 stopL，其他＝最新封包；stopStill 是 "out"＝站在 ±4.5 外）、
 --                      stopGo＝往哪邊走（MDADSensor.playerGo）、stopNx/stopNy/stopNc＝那一步的路線法向與中心投影（橫向＝x*nx+y*ny−nc）；
 --                      不受 zomOverflow 影響；stopOverflow＝收不下，stopOverS／stopOverKind＝第一個收不下的弧長與種類
 --     state.movingVeh  走廊內有**行進中**的別台車（跟車情境，不是靜態障礙）
@@ -284,7 +285,7 @@ end
 -- 一直差同一段，那不算新動作。走著的人畫面一定落後封包；封包跳到畫面上他本來就站著的地方＝下車後的第一個封包，也不算走
 -- （實測 1051 個走路封包，後面還在走的 99% 差 0.32 公尺以上）。方向存世界座標：彎道上每一步的路線方向不同。
 MDADSensor.PED_BAND_HALF = 6.5
-MDADSensor.PED_ARRIVE_M = 0.25 -- 引擎讓畫面位置追到離封包 0.2 公尺內就停（IsoPlayer.java:6879-6880）：差這麼多以內＝站定了
+MDADSensor.PED_ARRIVE_M2 = 0.0625 -- 畫面追上封包了（0.25 公尺的平方）：引擎追到 0.2 公尺內就停（IsoPlayer.java:6879-6880）
 MDADSensor.PED_GO_MIN, MDADSensor.PED_KEEP_MS, MDADSensor.PED_MOVE_MIN_M = 0.35, 1000, 0.005 -- 0.35＝偏離路線方向約 20 度
 function MDADSensor.playerGo(state, mo, nx, ny, now)
     local tx, ty, rx, ry, net = MDADSensor.playerNow(mo)
@@ -307,7 +308,7 @@ function MDADSensor.playerGo(state, mo, nx, ny, now)
         dx, dy = sx, sy
         if net and step > 0.5 then
             local ex, ey = mo:getX() - rx, mo:getY() - ry
-            moved = ex * ex + ey * ey > 0.0625
+            moved = ex * ex + ey * ey > MDADSensor.PED_ARRIVE_M2
         end
     end
     p.tx, p.ty = tx, ty
@@ -1460,7 +1461,11 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
                             local nx, ny = state.nx, state.ny
                             local go, px, py = MDADSensor.playerGo(state, mo, nx, ny, state.nowMs)
                             local nc = state.cx * nx + state.cy * ny
-                            state.wStopTl[sn] = px * nx + py * ny - nc
+                            -- 站定（沒在走、畫面也追上了）＝照畫面，和選線看同一個位置：兩者差約 0.1 公尺，界線夾在中間時
+                            -- 會一邊說不用讓、一邊說不能走，車就停到交還（issue #17）
+                            local still = go == 0 and (px - wx) * (px - wx) + (py - wy) * (py - wy) <= MDADSensor.PED_ARRIVE_M2
+                            state.wStopStill[sn] = still and (pedBand and "out" or true)
+                            state.wStopTl[sn] = still and state.wStopL[sn] or px * nx + py * ny - nc
                             state.wStopGo[sn], state.wStopMo[sn] = go, mo
                             state.wStopNx[sn], state.wStopNy[sn], state.wStopNc[sn] = nx, ny, nc
                             local jump = state.ped[mo].jump -- 傳送的位移不是走路的速度
@@ -1752,6 +1757,7 @@ local function finishRound(state, now)
     state.stopVl, state.wStopVl = state.wStopVl, state.stopVl
     state.stopTl, state.wStopTl = state.wStopTl, state.stopTl
     state.stopGo, state.wStopGo = state.wStopGo, state.stopGo
+    state.stopStill, state.wStopStill = state.wStopStill, state.stopStill
     state.stopMo, state.wStopMo = state.wStopMo, state.stopMo
     state.stopNx, state.wStopNx = state.wStopNx, state.stopNx
     state.stopNy, state.wStopNy = state.wStopNy, state.stopNy
@@ -1906,7 +1912,7 @@ function MDADSensor.newState()
         wZomKind = {}, -- 每槽種類（"zombie"／"corpse"／"animal"／"small"／"player"）
         wStopS = {}, wStopL = {}, wStopKind = {}, wStopVl = {}, wStopN = 0, wStopOutN = 0, -- 停等目標（動物／玩家）working，上限 STOP_MAX
         wStopOverflow = false, wStopOverS = nil, wStopOverKind = nil,
-        wStopTl = {}, wStopGo = {}, wStopMo = {}, wStopNx = {}, wStopNy = {}, wStopNc = {}, -- 停等目標是玩家時才有（見檔頭）
+        wStopTl = {}, wStopGo = {}, wStopStill = {}, wStopMo = {}, wStopNx = {}, wStopNy = {}, wStopNc = {}, -- 停等目標是玩家時才有（見檔頭）
         ped = {}, -- 看過的玩家（物件為鍵）：上次封包位置、走向與看到的時間（playerGo）；reset 清
         wZomVl = {}, -- 殭屍橫向速度（右為正 m/s；屍體 0）
         wZomCurX = {}, wZomCurY = {}, wZomCurT = {}, -- 本輪殭屍位置（物件為鍵）
@@ -1962,7 +1968,7 @@ function MDADSensor.newState()
         zomKind = {},
         stopS = {}, stopL = {}, stopKind = {}, stopVl = {}, stopN = 0, -- 停等目標完成輪快照（不受 zomOverflow 影響）
         stopOverflow = false, stopOverS = nil, stopOverKind = nil,
-        stopTl = {}, stopGo = {}, stopMo = {}, stopNx = {}, stopNy = {}, stopNc = {},
+        stopTl = {}, stopGo = {}, stopStill = {}, stopMo = {}, stopNx = {}, stopNy = {}, stopNc = {},
         zomVl = {},
         corpseN = 0,
         animalN = 0, smallN = 0, playerN = 0,
