@@ -13524,6 +13524,9 @@ function drive.scenarioNoWay()
     cv.getDriver = function() return cv._driver end
     cv._driver = {}
     checkTrue(D.blockerDriven(s, dveh) and not says(), "(nw-not) 擋路的車有人駕駛：不說")
+    s.blockHitX, s.blockHitY, s.footprintHitX, s.footprintHitY = nil, nil, bx, by
+    checkTrue(D.blockerDriven(s, dveh), "(nw-not) 沒判堵、只有車身貼著有人開的車：也認得")
+    s.blockHitX, s.blockHitY, s.footprintHitX, s.footprintHitY = bx, by, nil, nil
     cv._driver = nil
     checkTrue(not D.blockerDriven(s, dveh) and says(), "(nw-not) 同一台車沒人＝廢車：會說")
     drive.clearVehicle(cx + 1, cy)
@@ -13560,6 +13563,27 @@ function drive.scenarioNoWay()
             "(nw-touch) 停等滿 15 秒照舊交還、通知收掉（" .. tag .. "／" .. tostring(last.why) .. "／" .. tostring(last.ms) .. " ms）")
         drive.clearCell(13, 0)
     end
+    -- (nw-stale) 停等時倒車失敗（後方堵）記下位置；後車開走、車頭才碰到東西＝新的接觸，要重新探過後方才算
+    --   違規證明：banRecoveryLane 不清 s.rearX＝紅；倒車起手探清楚還留著位置＝紅
+    s = arm(true)
+    step(6000)
+    checkTrue(s.rearX ~= nil and s.banFromRecovery == false, "(nw-stale) 前提：停等時倒車失敗，記下位置（" .. tostring(s.rearStatus) .. "）")
+    drive.putSolid(13, 0, "harness_touch")
+    for _, y in ipairs({ -1, 0, 1 }) do drive.clearCell(7, y) end
+    driveReset(dveh)
+    drive.scanRound(true)
+    checkTrue(s.currentBlocked == true and s.banFromRecovery == true and s.rearX == nil, "(nw-stale) 新的接觸：舊位置作廢（"
+        .. tostring(s.currentBlocked) .. "／" .. tostring(s.rearX) .. "）")
+    s.rearX = dveh._x
+    for _ = 1, 8 do
+        driveReset(dveh)
+        if s.mode == "unstick" then break end
+        step(500)
+    end
+    checkTrue(s.mode == "unstick" and s.rearX == nil and #shown == 0, "(nw-stale) 後方空了：自己倒車、不說（" .. tostring(s.mode) .. "／"
+        .. tostring(s.rearX) .. "／" .. #shown .. "）")
+    drive.clearCell(13, 0)
+    D.stop(0, nil)
     -- (nw-arrive) 掛著提示時到站：收掉
     s = arm(true)
     s.noWayOn, s.mode = true, "arrive"

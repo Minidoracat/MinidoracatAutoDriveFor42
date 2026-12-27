@@ -10067,6 +10067,7 @@ local function banRecoveryLane(s, latSigned, anchorS)
     if not finite(anchorS) or anchorS < minAnchor then anchorS = minAnchor end
     s.pushBanL, s.pushBanS = lane, anchorS
     s.banFromRecovery = true
+    s.rearX = nil
 end
 
 -- Project a retained world hit directly onto a newly-built route. This does not depend
@@ -10595,7 +10596,7 @@ local function startRecoveryAttempt(s, vehicle, playerNum, now, vx, vy, softFail
     end
     BaseVehicle.releaseVector3f(out)
     s.rearStatus = status
-    s.rearX, s.rearY = vx, vy -- rearStatus 是在哪裡探的（Drive.noWayHint）
+    s.rearX, s.rearY = status ~= "clear" and vx or nil, vy -- 在哪裡一寸都退不了（Drive.noWayHint；新的接觸要重探，banRecoveryLane 清掉）
     if status ~= "clear" then
         noteProbeError(s, "rear-start", status, kind, detail)
         diagEvent(s, playerNum, "unstick", {
@@ -14380,7 +14381,7 @@ end
 
 -- 擋路的那台車有人駕駛（判堵錨所在格與周圍 8 格）：對方多半會開走，不算「找不到走法」。只在要提示的那一刻查。
 function Drive.blockerDriven(s, vehicle)
-    local bx, by = s.blockHitX, s.blockHitY
+    local bx, by = s.blockHitX or s.footprintHitX, s.blockHitY or s.footprintHitY -- 沒判堵、只有車身貼著＝看接觸點
     if not (finite(bx) and finite(by)) then return false end
     bx, by = bx - bx % 1, by - by % 1
     local cell, z = getCell(), vehicle:getZ()
@@ -14445,8 +14446,8 @@ function Drive.noWayHint(s, playerNum, vehicle, now, stopped)
             s.noWayToast = MDADDiagnostics.toastNow(text, "bad", TUNE.WAIT_TIMEOUT_MS)
         end
     end
-    diagEvent(s, playerNum, "noway", { phase = "hint", x = vx, y = vy, s = s.lastSNow, hitX = s.blockHitX, hitY = s.blockHitY,
-        ms = s.waitAccumMs, attempt = s.episodeAttempts })
+    diagEvent(s, playerNum, "noway", { phase = "hint", x = vx, y = vy, s = s.lastSNow, hitX = s.blockHitX or s.footprintHitX,
+        hitY = s.blockHitY or s.footprintHitY, ms = s.waitAccumMs, attempt = s.episodeAttempts })
     if getDebug() then
         print(string.format("%spn=%d no way hint wait=%.0f attempt=%d at %.1f,%.1f", LOG, playerNum, s.waitAccumMs,
             s.episodeAttempts, vx, vy))
