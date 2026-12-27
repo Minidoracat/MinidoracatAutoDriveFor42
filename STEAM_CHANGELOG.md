@@ -1,15 +1,21 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.44.4[/h1]
-[i]2026-12-27[/i]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.45.0[/h1]
+[i]2026-12-28[/i]
 [b]English summary[/b]
 [list]
-[*] When a gap at a corner leaves less than about 30 cm to spare, the car now stops first and looks for a wider way, including the outside of the corner, instead of squeezing past and bumping wrecks or guardrails.
-[*] After backing up at a narrow gate just past a corner, such as a checkpoint, it now tries to line up again and creep through. It may still hand control back at times.
-[*] In single-player, rolling slowly over traffic cones no longer makes Autopilot think the car has stopped and drift into the side of the gap.
+[*] While Autopilot is driving, you can now read and treat your own wounds from the driver's seat, the usual way: right-click a book, or use the health panel. (GitHub #18)
+[*] Touch the steering, throttle or brake and you take over. The game's own rules apply again: while the car is moving, whatever you were doing normally stops right away.
+[*] When Autopilot ends and the car has already stopped, you can finish what you were doing. If the car is still rolling, it is interrupted.
+[*] Nothing changes when you drive yourself. Researching recipes, writing in books and treating other people also work as before.
+[*] Server owners can turn this off with the sandbox option "Read and treat wounds during auto-drive" (on by default).
 [/list]
 
-[h3]🔧 修正[/h3]
+[h3]✨ 新增[/h3]
 [list]
-[*] 轉角旁的車縫只剩不到 30 公分餘裕時，之前會直接擠過去，常常輕碰到廢車或護欄。現在會先停下來找更寬的路；內側太窄、外側比較寬時，也會改走外側，以不超過 10 km/h 慢慢繞過。找不到更寬的，就照原本的縫慢慢開過去。拖車時照舊。
-[*] 轉彎後緊接著一道窄門（例如檢查哨），擦到東西倒車退回來時，之前車頭明明對著門還是一直說過不去，最後把控制交還給你。現在會試著照轉彎後那條路重新對位，對得上就慢慢開過去；有時還是對不上，仍會交還給你。拖車時照舊。
-[*] 單人遊戲裡慢慢開過窄縫、車輪壓到交通錐時，之前自駕會以為車停著、不再修正方向，車子慢慢偏掉擦到旁邊。現在照實際移動的速度修正。
+[*] [b]自動駕駛開著車時，坐在駕駛座的你可以看書、處理自己的傷口[/b]（GitHub #18）：以前車一動，看書和包紮就會被取消。現在照平常的方式在背包對書按右鍵閱讀，或開健康面板包紮、消毒、縫合、上夾板、取出碎玻璃和子彈、敷藥草，車照樣往前開。
+[list]
+[*] 你碰方向盤、油門或煞車，車就交給你開，回到遊戲原本的規則：一般行駛中，手上的事會馬上中斷。
+[*] 到站或自動駕駛結束時，車已經停下就讓你做完；還在行駛就照遊戲原本的規則中斷。
+[*] 自己開車時跟以前一樣，行駛中不能做。研究配方、在書上寫字、幫別人治療也跟以前一樣。
+[*] 服主可以在沙盒關掉「自動駕駛時可以看書、治療」（預設開）。
+[/list]
 [/list]

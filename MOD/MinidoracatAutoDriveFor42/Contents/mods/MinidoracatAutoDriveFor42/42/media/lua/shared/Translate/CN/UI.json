@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "自动驾驶 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "显示在原版车辆仪表上方。主题与布局更改会立即生效。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat 自动驾驶",
-    "UI_MinidoracatAutoDrive_WhatsNew": "转角缝隙太窄时，会先停下来找更宽的路。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "自动驾驶时可以看书、处理自己的伤口；碰方向盘、油门或刹车就换你开，手上的事会中断。",
     "UI_MinidoracatAutoDrive_Section": "自动驾驶",
     "UI_MinidoracatAutoDrive_SectionDrive": "自驾：驾驶",
     "UI_MinidoracatAutoDrive_SectionVoice": "自驾：语音与暂停",

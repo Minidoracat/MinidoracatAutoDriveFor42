@@ -29,7 +29,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3792675881
 [list]
 [*] [b]In the vehicle[/b]: the GPS and the Autopilot Module each have a part slot on supported vehicles; install or remove them by right-clicking the vehicle or in Vehicle Mechanics.
 [*] [b]Vehicles without the slots[/b]: those with no battery, no usable installation area or more than 253 parts of their own.
-[*] [b]Very long vehicles[/b]: for example, the ANCHOR mobile base mod (about 10 m) can be fitted and driven, but it may scrape or get stuck in right-angle turns, so keep an eye on it.
+[*] [b]Very long vehicles[/b]: for example, the ANCHOR mobile base mod (about 10 m) can be fitted and driven. It slows down and turns in early at a right-angle turn into a narrow road, but it may still hit lampposts or signs at right-angle turns between wide roads or when turning around on a narrow road, so keep an eye on it.
 [*] [b]Removal[/b]: keeps charge and data.
 [*] [b]Handheld GPS[/b]: also works from your inventory with a battery; it drains only its own battery but still adds the GPS fuel cost.
 [*] [b]Sandbox toggles[/b]: separate ones for crafting and loot spawns.
@@ -197,6 +197,7 @@ Plus a screwdriver.
 [*] [b]Default[/b]: steering, throttle or brake stops autodrive; the trip is kept.
 [*] [b]Auto-resume[/b]: "After manual input" can resume 2 / 3 / 5 / 10 s after letting go, with a HUD countdown.
 [*] [b]Far off the route[/b]: if you have driven far off the route by then, autodrive simply ends and keeps the navigation target.
+[*] [b]Reading and treating wounds[/b]: while autodrive has the wheel, the driver can read and treat their own wounds; touching the steering, throttle or brake brings back the game's own rules, which normally interrupt it while the car is moving. Manual driving, treating other people and researching recipes follow the game's own rules. Server owners can turn off the sandbox option "Read and treat wounds during auto-drive" (on by default).
 [/list]
 [h3]U-turn style[/h3]
 [list]
@@ -233,6 +234,7 @@ Plus a screwdriver.
 [*] [b]Whole road blocked, shoulders included[/b]: goes around across grass or open ground, driving straight over bushes.
 [*] [b]Automatic reroute[/b]: if it still can't pass, it takes a route around the blockage ("Reroute automatically when blocked", can be turned off).
 [*] [b]Manual reroute[/b]: when it brakes to a stop for a blockage, a [b]Reroute[/b] button appears on the HUD.
+[*] [b]Stuck in a right-angle turn[/b]: before handing back, it searches once more for a route that avoids that turn (not while towing).
 [*] [b]Hand back[/b]: only with no route.
 [/list]
 [h3]Towing a trailer[/h3]
@@ -259,7 +261,8 @@ Plus a screwdriver.
 [h3]Zombies, corpses and other players[/h3]
 [list]
 [*] [b]Avoid zombies and corpses[/b] (default on): dodges when there is a safe gap. Without one it slows down according to the slowdown settings but does not stop, so it may hit them.
-[*] [b]Other players[/b] (multiplayer): steers around players walking on the road; with no room it stops and waits, and hands back control after too long. It never pushes through.
+[*] [b]Other players[/b] (multiplayer): steers around players walking on the road; with no room it stops and waits, and hands back control after too long.
+[*] [b]Someone walking into the lane[/b] (multiplayer): the car stops early for them. If they stop again after a few steps close to the car, it still stops first and then drives on, which costs about 2 to 5 seconds. Someone who steps out within about 7 meters of the front may still get bumped, so keep an eye on the road.
 [/list]
 [h3]Avoid animals (player option)[/h3]
 [list]

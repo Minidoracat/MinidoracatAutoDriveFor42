@@ -95,6 +95,7 @@ local EK = {
     -- route cutover：原始路線快照 src／srcW／srcS（離線重跑 fillet／band 用）。
     "filletN", "filletFallbackN", "filletBandValid", "filletReason",
     "oversize", -- route ready（1209d）：車寬 > MDADFollower.OVERSIZE_W_M，fallback 頂點壓到最低速
+    "longTurnR", -- route ready（1226g）：特長車（ANCHOR）直角彎提早起彎、一路打滿時的 ESC 轉彎半徑 m；其他車省略
     "src", "srcW", "srcS", "approach",
     -- route slide（1108c 長路線圓角滑動窗，Drive.filletSlide）：新窗起點的 route source 索引、新窗尾弧長、剖面索引平移量
     "fitFrom", "fitEnd", "shift",
@@ -259,6 +260,9 @@ local EK = {
     -- 1026d detour why=back／back-turn／towturn 與 tow turn 拒收（Driver Drive.rejectFields）：被拒改道線前 2 點、第一段長度 m
     -- 與對車頭夾角（度，0＝正前）；snapDist 沿用上面的鍵。detour 的 tt＝接拖車調頭繞路（Drive.towTurnaround）的結果
     "r1x", "r1y", "r2x", "r2y", "blen", "bdeg", "tt",
+    -- 1226f（issue #15）detour phase=stuck（Driver Drive.cornerAvoid）：第一問被拒 through 後，直角彎換圈再問的結果——asked＝問了第二次（why、
+    -- ax／ay 是第二問的，ax0／ay0 是第一問的圈心），其他＝沒問的原因（tow uturn summon no-corner aligned short target）
+    "alt", "ax0", "ay0",
     -- 1108d dpend（Driver Drive.detourNote，主 MOD nav v14 改道分幀）：開查詢當下的起點（召喚＝車位；交付的線從這裡起）
     "qx", "qy",
     -- 1110a tow rh-*（Driver Drive.rehitchNote）：倒車掛回時引擎把牽引車物理關著（42.22 等待重接）、本 MOD 打開的次數
@@ -279,6 +283,8 @@ local EK = {
     "scanS",
     -- 1222b blocked：拖車原線證明（Driver Drive.towLineClear）不放的原因、照原線的實體淨距 m、改寫弧弧尾弧長
     "tlw", "tlm", "arcE",
+    -- 1226z soft start：停等的玩家往旁邊走的橫向分量（Driver Drive.softStopScan；右為正，沒有這欄＝沒在往旁邊走、人已經在線上）
+    "go",
 }
 
 local function logOnce(msg)
@@ -1289,6 +1295,7 @@ local function envStamp(playerNum)
     put("maxKmh", sandbox, "AutoDriveMaxSpeed")
     put("laneBias", sandbox, "RightLaneBias")
     put("aslow", sandbox, "AnimalSlowdown") -- 動物停等 1 關／2 大型／3 全部（1005 soft）
+    put("readheal", sandbox, "AllowReadAndHeal") -- 行進中看書、治療自己（GH#18）；不影響行駛，「看不了書」的回報先看它
     if n > 0 then
         bits = bits .. ',"opts":' .. jstr(table.concat(parts, ";", 1, n))
     end
@@ -1373,6 +1380,7 @@ local function encodePhys(phys)
     addStr("softHoldKind", "shk")
     addNum("softHoldMs", "shm")
     addBool("softCrawl", "scr")
+    addBool("walkinUnseen", "swu") -- 1226z：停等的玩家從掃描消失、還在等（Driver Drive.walkinHold；有才寫）
     -- 1005 soft4：sgc＝只在減速名單的動物（gentle）接近帽 km/h；scm＝動物爬行累計 ms（皆有才寫）
     addNum("softGentleCap", "sgc")
     addNum("softCrawlMs", "scm")

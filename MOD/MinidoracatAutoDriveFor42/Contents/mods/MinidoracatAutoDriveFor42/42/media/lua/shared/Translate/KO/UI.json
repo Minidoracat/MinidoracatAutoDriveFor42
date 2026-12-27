@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "자율주행 HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "기본 차량 계기판 위에 표시됩니다. 테마와 레이아웃 변경은 즉시 적용됩니다.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "모퉁이 틈이 좁으면 먼저 멈춰 더 넓은 길을 찾습니다.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "자율주행 중에 책을 읽거나 자신의 상처를 치료할 수 있습니다. 직접 운전하면 중단됩니다.",
     "UI_MinidoracatAutoDrive_Section": "자율주행",
     "UI_MinidoracatAutoDrive_SectionDrive": "자율주행: 주행",
     "UI_MinidoracatAutoDrive_SectionVoice": "자율주행: 음성과 일시정지",
