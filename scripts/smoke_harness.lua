@@ -13524,11 +13524,18 @@ function drive.scenarioNoWay()
     end
     checkTrue(not near(true, 3000), "(nw-near-not) 已經判堵、還沒問過改道：10 秒時才會問，不搶先說")
     checkTrue(not near(false, 300), "(nw-near-not) 剛倒完車、停滯還沒滿 1 秒：不說")
-    local fx = math.floor(dveh._x + s.vehicleProfile.halfL + 1)
-    local fv = drive.putVehicle(fx, math.floor(dveh._y), true)
+    s.forceBrakeWhy, s.forceBrakeUntil = "unstick-stop", nowMs + 500
+    checkTrue(not near(false, 3000), "(nw-near-not) 倒車前就起算、倒完輪子還鎖著：不說")
+    s.forceBrakeWhy, s.forceBrakeUntil = nil, 0
+    local fv = drive.putVehicle(14, 3, true) -- 斜前方：不在判堵點旁邊，也不在車頭正前方
     fv.getDriver = function() return {} end
-    checkTrue(not near(false, 3000), "(nw-near-not) 車頭前那台有人駕駛：不說")
-    drive.clearVehicle(fx, math.floor(dveh._y))
+    s.frontHitX, s.frontHitY = 14.5, 2.5
+    checkTrue(not near(false, 3000), "(nw-near-not) 按住車頭的那台有人駕駛：不說")
+    s.noRoadX = keepRoad
+    checkTrue(not near(true, 3000), "(nw-near-not) 遠處判堵也問過改道，但按住車頭的那台有人駕駛：不說")
+    drive.clearVehicle(14, 3)
+    checkTrue(near(true, 3000), "(nw-near-not) 同上、那台沒人：會說")
+    s.noRoadX = nil
     checkTrue(near(false, 3000), "(nw-near-not) 都還原：會說")
     s.startNearSince = 0
     s.noRoadX, s.rearStatus, s.waitAccumMs, s.intentShadow, s.currentBlocked, s.blocked = keepRoad, rear0, keepWait, "WAIT", false, true
@@ -13594,10 +13601,9 @@ function drive.scenarioNoWay()
         for _, c in ipairs({ { 7, -2 }, { 7, -3 }, { 8, -3 }, { 8, -2 } }) do
             if rear then drive.putSolid(c[1], c[2], "harness_near_rear") end
         end
-        setHeading(dveh, 0.6)
         drive.putSolid(14, 2, "harness_near")
         D.stop(0, nil)
-        checkTrue(armDrive(), "(nw-near) 啟動")
+        checkTrue(armDrive(0.6), "(nw-near) 啟動")
         s = D.debugSession(0)
         s.diag = true
         dveh._x, dveh._y, dveh._speed = 11, 0, 0
@@ -13612,6 +13618,7 @@ function drive.scenarioNoWay()
             if s.blocked == (far == true) and not (far and D.blockedAtStop(s, 11, 0)) and not s.currentBlocked and s.startNearCap and s.intentShadow == "WAIT" then held = held + 1 end
         end
         local nl = ev[#ev] or {}
+        checkTrue(s.frontHitX == 14.5 and s.frontHitY == 2.5, "(nw-near) 記下按住車頭的那個東西在哪（" .. tostring(s.frontHitX) .. "）")
         checkTrue(held > 2, "(nw-near) 前提：沒接觸、沒停在停止線，被起步近物限速按住（遠處擋死 " .. tostring(far) .. "，" .. held .. " 次，" .. tostring(s.lastCapReason) .. "／" .. tostring(s.intentShadow) .. "）")
         if rear then
             checkTrue(#shown == 1 and #ev == 2 and ev[1].ms >= (far and 10000 or 5000) and ev[1].ms < (far and 12000 or 7000) and nl.why == "stop"

@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228h"
+Drive.REV = "1228i"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -10258,7 +10258,7 @@ local function footprintSnapshot(s, vehicle, playerNum, out, heading, vx, vy, la
     remapEpisodeBan(s)
     Drive.towFootprint(s, vehicle, playerNum, vx, vy, heading, latSigned) -- 掛車實際車身（1013e；先算，牽引車接觸事件帶掛車淨距）
 
-    local blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front
+    local blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front, frontX, frontY
     local bx, by = bodyCenter(s, vehicle, out)
     local idx = s.fstate.idx or 1
     local routeH = s.profile.segH[idx]
@@ -10268,7 +10268,7 @@ local function footprintSnapshot(s, vehicle, playerNum, out, heading, vx, vy, la
     elseif type(MDADCorridor) == "table"
             and type(MDADCorridor.currentFootprintHit) == "function" then
         local pad = Drive.footprintPad(s)
-        blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front =
+        blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front, frontX, frontY =
             MDADCorridor.currentFootprintHit(
                 sen.hardS, sen.hardL, sen.hardX, sen.hardY, sen.hardR, sen.hardN,
                 bx, by, heading, s.vehicleProfile.halfW, s.vehicleProfile.halfL,
@@ -10287,6 +10287,7 @@ local function footprintSnapshot(s, vehicle, playerNum, out, heading, vx, vy, la
     end
     -- 前半車身最近硬物淨距＋量測時的車位（起步近物限速逐幀扣掉之後開過的距離；Drive.startGuardApply）
     s.frontClearance, s.frontClearX, s.frontClearY = front, vx, vy
+    s.frontHitX, s.frontHitY = frontX, frontY -- 那個硬物在哪（Drive.blockerDriven）
     -- 接觸上升緣（命中硬點才算；bx 讀不到的 fail-closed 判擋不是接觸）
     if blocked == true and hitI and hitI > 0 and not s.footprintBlocked then
         Drive.contactNote(s, vehicle, playerNum, hitI, hitS, hitL, hitX, hitY)
@@ -14379,18 +14380,21 @@ function Drive.gateShutRetry(s, playerNum, vehicle, now)
         since and now - since or nil, "retry")
 end
 
--- 車頭近處有東西，起步近物限速把車按住滿 START_NEAR_STALL_MS（和 Drive.startNearStall 請求倒車同一個起算點）
+-- 車頭近處有東西，起步近物限速把車按住滿 START_NEAR_STALL_MS（和 Drive.startNearStall 請求倒車同一個起算點；倒完車輪子還鎖著的時間
+-- 不算：倒車前就起算的不會自己歸零）
 function Drive.nearHeld(s, now)
-    return s.startNearSince > 0 and now - s.startNearSince >= TUNE.START_NEAR_STALL_MS
+    local t0 = s.startNearSince
+    return t0 > 0 and now - math.max(t0, s.forceBrakeWhy == "unstick-stop" and s.forceBrakeUntil or 0) >= TUNE.START_NEAR_STALL_MS
 end
 
--- 擋路的那台車有人駕駛（判堵錨所在格與周圍 8 格）：對方多半會開走，不算「找不到走法」。只在要提示的那一刻查。
+-- 擋路的那台車有人駕駛：對方多半會開走，不算「找不到走法」。只在要提示的那一刻查：判堵錨（沒判堵＝車身接觸點）和按住車頭的那個近物
 function Drive.blockerDriven(s, vehicle)
-    local bx, by = s.blockHitX or s.footprintHitX, s.blockHitY or s.footprintHitY -- 沒判堵、只有車身貼著＝看接觸點
-    if not s.blocked and not s.currentBlocked then -- 起步近物限速按住：看車頭正前方 1 m
-        local h, d = Drive.headingOf(vehicle), s.vehicleProfile.halfL + 1
-        if h then bx, by = vehicle:getX() + cos(h) * d, vehicle:getY() + sin(h) * d end
-    end
+    return Drive.drivenAt(s, vehicle, s.blockHitX or s.footprintHitX, s.blockHitY or s.footprintHitY)
+        or s.startNearSince > 0 and Drive.drivenAt(s, vehicle, s.frontHitX, s.frontHitY)
+end
+
+-- 那一格與周圍 8 格有沒有別人正在開的車
+function Drive.drivenAt(s, vehicle, bx, by)
     if not (finite(bx) and finite(by)) then return false end
     bx, by = bx - bx % 1, by - by % 1
     local cell, z = getCell(), vehicle:getZ()

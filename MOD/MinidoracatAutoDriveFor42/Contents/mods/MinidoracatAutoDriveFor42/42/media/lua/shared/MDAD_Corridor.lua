@@ -232,7 +232,7 @@ function MDADCorridor.currentFootprintHit(hardS, hardL, hardX, hardY, hardR, har
     local boxK = (cv < 0 and -cv or cv) + (sv < 0 and -sv or sv) -- 軸對齊方塊投影到車身兩軸的外框倍率
     local bestClear, bestPlanned = 0, 0
     local bestI, bestS, bestL, bestX, bestY = 0, 0, 0, 0, 0
-    local bestFront = nil
+    local bestFront, frontX, frontY = nil, nil, nil
     for i = 1, hardN do
         local hs, hl, r = hardS[i], hardL[i], hardR[i]
         if type(hs) ~= "number" or hs * 0 ~= 0
@@ -287,14 +287,16 @@ function MDADCorridor.currentFootprintHit(hardS, hardL, hardX, hardY, hardR, har
                 bestClear, bestPlanned = actual, planned
                 bestI, bestS, bestL, bestX, bestY = i, hs, hl, hx, hy
             end
-            if u >= 0 and dv - ra <= FRONT_STRIP_PAD and (bestFront == nil or actual < bestFront) then bestFront = actual end
+            if u >= 0 and dv - ra <= FRONT_STRIP_PAD and (bestFront == nil or actual < bestFront) then
+                bestFront, frontX, frontY = actual, hx, hy
+            end
         end
     end
 
     if bestI == 0 then return false, 0, 0, 0, 0, 0, 0, 0, false, nil end
     local blocked = bestClear <= 0
     return blocked, bestClear, bestPlanned, bestI, bestS, bestL, bestX, bestY,
-        blocked and bestPlanned > 0, bestFront
+        blocked and bestPlanned > 0, bestFront, frontX, frontY
 end
 
 -- 候選 lane l 是否與 [sLo, sHi] 內每個硬障礙都保持「該點半徑＋needHalf」的
