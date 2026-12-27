@@ -14686,6 +14686,7 @@ local function scenarioChain()
     checkEq(haloKey(), DKEY.DODGE, "(c9) 回線段撞 A：停留承諾＝Dodge（實得 " .. tostring(haloKey()) .. "）")
     checkEq(st.dodgeTier, "plan-stay", "(c9) tier 標 stay（實得 " .. tostring(st.dodgeTier) .. "）")
     checkTrue(st.dodgeStay == true and st.laneChained == true, "(c9) dodgeStay＋laneChained 同時立起")
+    checkTrue(st.fstate.offStay == true, "(c9) 停留線的旗標有帶進 Follower（特長車急折照線走）")
     -- 0905g：commit 當下 laneBias 不切（車還在原 lane，切了期望線跳 4m → RETURN 殺承諾）；
     --        記 stayLanePending、過 b 才切
     checkEq(st.stayLanePending, st.fstate.offL, "(c9) commit 記下待切的停留 lane")
@@ -14950,6 +14951,7 @@ local function scenarioChain()
         st = release()
         checkTrue(st.laneChained == true, "(c9d-side) 鏈仍在（−側）")
         checkTrue(st.dodgeStay ~= true, "(c9d-side) 非回家的對側縫不得 stay（實得 dodgeStay=" .. tostring(st.dodgeStay) .. "）")
+        checkTrue(st.fstate.offStay ~= true, "(c9d-side) 一般繞行不帶停留旗標")
         MDAD.Drive.debugTune().STAY_HOME_M = keep
     end
     drive.clearVehicleGeom(cD)
@@ -29459,6 +29461,298 @@ function drive.scenarioStuckDetour()
     drive.frameMs(wasMs)
 end
 drive.scenarioStuckDetour()
+
+-- 直角彎的第二個避讓圈（1226f，issue #15；Drive.cornerAvoid）：交還前那次改道被拒 through、車卡在約 90° 的彎，把圈移到轉彎後
+-- 那段路再問一次。假主 MOD 照真的軟封鎖：每條候選線算穿不穿圈，挑第一條不穿的，都穿就回第一條帶 avoidPenalty。
+-- 違規證明（鏡像）：拿掉第二問＝(ca-ok)／(ca-pend) 紅；第一問就用新圈＝(ca-first) 紅；拿掉 tow／uturn／summon 閘＝(ca-skip) 紅；
+-- 拿掉折角閘＝(ca-straight)／(ca-bend) 紅；拿掉 approach＝(ca-approach) 紅；拿掉 target＝(ca-target) 紅；拿掉折點驗收＝(ca-miss) 紅；
+-- 第二問重入時當成第一問＝(ca-pend) 紅；第二問照帶沒幫上忙的圈／一律不帶舊圈／只比一個方向＝(ca-old) 紅；detourWaitTick 不認 alt＝(ca-pend-hold) 紅。
+function drive.scenarioCornerDetour()
+    scenario("交還前改道卡在直角彎：第一問被拒才把避讓圈移到轉彎後那段路再問一次，其他情況照舊")
+    local nav, Dr = drive.nav, MDAD.Drive
+    local oldSandbox, oldGet, oldApi = SandboxVars, getSpecificPlayer, MinidoracatMiniMapAPI
+    local oldRoute, oldTx, oldTy, oldState = nav.route, nav.tx, nav.ty, nav.state
+    local oldAuto, oldEvent, oldSample = MDAD.HUD.autoDetour, MDADDiagnostics.event, MDADDiagnostics.sample
+    local wasMs = drive.frameMs(20)
+    local ev, calls, build, roads, commits = {}, {}, 0, {}, 0
+    Dr.stop(0, nil)
+    getSpecificPlayer = function(n) if n == 0 then return dp end end
+    MDADDiagnostics.event = function(_, name, a) if name == "detour" then ev[#ev + 1] = a end end
+    MDADDiagnostics.sample = function() return true end
+    MDAD.HUD.autoDetour = function() return true end
+    installNavApi(14)
+    MinidoracatMiniMapAPI.requestDetour = function(...)
+        local a = drive.argsOf(...)
+        calls[#calls + 1] = a
+        if build > 0 then
+            build = build - 1
+            return nil, "building"
+        end
+        for _, r in ipairs(roads) do
+            local hit = false
+            for i = 1, #r.pts - 3, 2 do
+                if MDADDynamics.distanceToSegmentSq(a[4], a[5], r.pts[i], r.pts[i + 1], r.pts[i + 2], r.pts[i + 3])
+                        <= a[6] * a[6] then hit = true end
+            end
+            r.avoidPenalty = hit and 100000 or 0
+            if not hit then return r, "ok" end
+        end
+        return roads[1], "ok"
+    end
+    MinidoracatMiniMapAPI.commitDetour = function(_, r)
+        commits = commits + 1
+        nav.route = r
+        return true, "ok"
+    end
+    local function road(...)
+        local r = { pts = { ... }, segSurface = {}, segWidth = {}, avoidPenalty = 0, snapDist = 0, len = 0 }
+        for i = 1, #r.pts - 3, 2 do
+            r.segSurface[#r.segSurface + 1], r.segWidth[#r.segWidth + 1] = "paved", 8
+            r.len = r.len + math.abs(r.pts[i + 2] - r.pts[i]) + math.abs(r.pts[i + 3] - r.pts[i + 1])
+        end
+        r.cost = r.len
+        return r
+    end
+    local HEAD = 0.5 -- 車頭已往出彎方向（+y）轉了 29°
+    local function arm(base, x, y, ty, head)
+        Dr.stop(0, nil)
+        drive.fillWorld(-90, 40, -12, 40)
+        drive.putRoad(-90, 40, -4, 4)
+        setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 60, RightLaneBias = 0 })
+        dveh._x, dveh._y = x or -10, y or 0
+        setHeading(dveh, head or HEAD)
+        dveh._speed, dveh._steering, dveh._stopped = 0, 0, true
+        dveh._engine, dveh._driver = true, dp
+        dp._vehicle, dp._dead, dp._local = dveh, false, true
+        nav.route = base or road(-60, 0, 0, 0, 0, ty or 100)
+        nav.tx, nav.ty, nav.state = nav.route.pts[#nav.route.pts - 1], nav.route.pts[#nav.route.pts], "ok"
+        clearList(ev)
+        clearList(calls)
+        build, commits = 0, 0
+        local ok = Dr.start(dp)
+        for _ = 1, 4 do driveTick(dp, dveh) end
+        local s = Dr.debugSession(0)
+        if s then s.diag, s.blockHitX, s.blockHitY = true, nil, nil end
+        clearList(ev)
+        return ok and s
+    end
+    local function giveUp(s) -- 停等預算用完＝交還前的最後一次改道
+        s.waitAccumMs = 20000
+        s.diag = true
+        driveTick(dp, dveh)
+        return ev[1] or {}
+    end
+    local function near(a, b) return type(a) == "number" and math.abs(a - b) < 1e-6 end
+    local ax = road(-10, 0, 0, 0, 0, 100)            -- 原路：進彎 → +y
+    local north = road(-10, 0, 120, 0, 120, 100, 0, 100) -- 直走穿過路口再繞回來
+    local back = road(-15, 0, -120, 0, -120, 100, 0, 100) -- 往回走、不經過路口
+
+    -- (ca-ok) 沒有堵點錨：第一問沿路段切線（+x 40m）把直走的路也蓋住 → 被拒；換圈後直走的路問得到
+    roads = { ax, north }
+    local s = arm()
+    local e = giveUp(s)
+    local hl = s.vehicleProfile.halfL
+    local cx, cy = -10 + hl * math.cos(HEAD), hl * math.sin(HEAD) + 45
+    checkTrue(Dr.isActive(0) and #calls == 2 and s.route ~= nil and commits == 1 and nav.route == north,
+        "(ca-ok) 第一問被拒、第二問拿到直走的路：不交還（calls=" .. #calls .. " commit=" .. commits .. "）")
+    checkTrue(near(s.avoidX, cx) and near(s.avoidY, cy) and near(calls[2] and calls[2][4], cx),
+        "(ca-ok) 收下的避讓圈＝車頭沿出彎方向 45 m（sticky 重問同一圈；" .. tostring(s.avoidX) .. "," .. tostring(s.avoidY) .. "）")
+    checkTrue(e.phase == "stuck" and e.why == "ok" and e.alt == "asked" and near(e.ax, cx) and near(e.ay, cy)
+            and near(e.ax0, 30) and near(e.ay0, 0) and #ev == 1 and s.stuckDetourN == 1,
+        "(ca-ok) 事件一筆：why=ok alt=asked、兩個圈心都在，額度只扣一次（alt=" .. tostring(e.alt) .. " ax0=" .. tostring(e.ax0) .. "）")
+    -- 車心剛過折點、車身還跨在彎上（最近的是出彎段）：也算卡在這個彎。擋在右前方的錨讓第一問的圈斜著蓋住直走的路
+    roads = { ax, north }
+    s = arm(nil, 0, 1.5, nil, 0.9)
+    s.blockHitX, s.blockHitY = 1, 3.5
+    giveUp(s)
+    checkTrue(Dr.isActive(0) and #calls == 2 and commits == 1, "(ca-ok) 車心剛過折點 1.5 m：照樣換圈（calls=" .. #calls .. "）")
+
+    -- (ca-fail) 換圈後仍沒有路：照舊交還，不收穿圈的線
+    roads = { ax }
+    s = arm()
+    e = giveUp(s)
+    checkTrue(not Dr.isActive(0) and haloKey(#halos) == DKEY.STUCK and #calls == 2 and commits == 0 and e.why == "through"
+            and e.alt == "asked",
+        "(ca-fail) 兩問都被拒：照舊受困交還（calls=" .. #calls .. " why=" .. tostring(e.why) .. "）")
+
+    -- (ca-old) 先前自動改道過一次、再卡在這個彎。堵點在路口外側時改到的還是同一個彎：那圈蓋住直走的路，第二問不帶它、收下後也不記；
+    -- 真的改走別條路（直走 10 m 處堵住，改成轉彎）的圈照帶，不然會折回堵點
+    local function again(base, hx, hy)
+        roads = { ax, north }
+        s = arm(base)
+        s.blocked, s.blockHitX, s.blockHitY = true, hx, hy
+        checkTrue(Dr.requestDetour(0) == true and nav.route == ax and commits == 1, "(ca-old) 前提：自動改道收下轉彎那條")
+        for _ = 1, 4 do driveTick(dp, dveh) end
+        checkTrue(s.route == ax and s.avoidX ~= nil, "(ca-old) 前提：已換線、記著那圈")
+        s.blockHitX, s.blockHitY = nil, nil
+        clearList(ev)
+        clearList(calls)
+        return giveUp(s)
+    end
+    e = again(nil, 1, -5)
+    checkTrue(Dr.isActive(0) and #calls == 2 and nav.route == north and s.avoidHist == nil,
+        "(ca-old) 上次改到的還是同一個彎：第二問照樣直走離開（why=" .. tostring(e.why) .. "）")
+    for _, base in ipairs({ road(-60, 0, 120, 0, 120, 100, 0, 100), road(-60, 0, 20, 0, 20, 50, 0, 50, 0, 100) }) do
+        e = again(base, 10, 0) -- 第二條：直走繞一個街廓再接回轉彎那條，新線的轉折點全在舊線上
+        checkTrue(not Dr.isActive(0) and commits == 1 and e.why == "again",
+            "(ca-old) 上次是從直走改成轉彎：不折回直走的堵點（why=" .. tostring(e.why) .. "）")
+    end
+
+    checkTrue(not Dr.sameRoad(road(-10, 0, 0, 0, 0, 120, 120, 0, 180, 180), road(-60, 0, 120, 0, 0, 120, 180, 180), -10, 0),
+        "(ca-old) 經過同樣的路口、順序不同＝不是同一條路，那圈照帶")
+    checkTrue(not Dr.sameRoad(road(-10, 0, 0, 0, 0, 10, -40, 10, -40, 90, 0, 90, 0, 100), road(-60, 0, 0, 0, 0, 100), -10, 0),
+        "(ca-old) 過彎後繞一個街廓再接回來＝有幫上忙，那圈照帶")
+
+    -- (ca-first) 第一問就有路：結果與現行相同、不問第二次
+    roads = { ax, back }
+    s = arm()
+    e = giveUp(s)
+    checkTrue(Dr.isActive(0) and #calls == 1 and nav.route == back and near(s.avoidX, 30) and near(s.avoidY, 0) and e.alt == nil,
+        "(ca-first) 第一問問得到路：不換圈（calls=" .. #calls .. " avoid=" .. tostring(s.avoidX) .. "）")
+
+    -- (ca-miss) 換圈後拿到的線不經過這個路口（丁字路口只能往回走）：不收，拒收有自己的名字
+    local side = road(-10, 0, -5, 0, -5, -60, -120, -60, -120, 100, 0, 100) -- 離折點 5 m 就從旁路離開（在第一問的圈內）
+    roads = { ax, side }
+    s = arm()
+    e = giveUp(s)
+    checkTrue(not Dr.isActive(0) and #calls == 2 and commits == 0 and e.why == "corner-miss" and e.alt == "asked",
+        "(ca-miss) 第二問的線沒穿過路口：拒收 corner-miss、照舊交還（why=" .. tostring(e.why) .. "）")
+
+    -- (ca-back) 車心剛過折點／離折點 2 m：沿進彎那段往回走的線起點就在折點旁，也不收
+    for _, at in ipairs({ { 0, 1.5, 0.9 }, { -2, 0, 0.5 } }) do
+        roads = { ax, road(at[1], at[2], 0, 0, -120, 0, -120, 100, 0, 100) }
+        s = arm(nil, at[1], at[2], nil, at[3])
+        e = giveUp(s)
+        checkTrue(not Dr.isActive(0) and #calls == 2 and commits == 0 and e.why == "corner-exit",
+            "(ca-back) 車在 (" .. at[1] .. "," .. at[2] .. ")：往車後開的線拒收 corner-exit（calls=" .. #calls .. " why=" .. tostring(e.why) .. "）")
+    end
+    -- 離開方向：直走、對向出口（車頭 29° 時差 119°）收；原出口、進彎方向折返、離車頭 135° 外不收
+    local at = { kx = 0, ky = 0, bx = 1, by = 0, ex = 0, ey = 1 }
+    local function exit(h, ...) return Dr.cornerExit(s, road(...), at, math.cos(h), math.sin(h)) end
+    local function leaves(x, y, h) return exit(h, -10, 0, 0, 0, x, y) end
+    checkTrue(leaves(50, 0, HEAD) == nil and leaves(0, -50, HEAD) == nil and leaves(0, 50, HEAD) == "corner-exit"
+            and leaves(-50, 0, HEAD) == "corner-exit" and leaves(0, -50, 1) == "corner-exit",
+        "(ca-exit) 第二問只收從別的出口離開、不必調頭的線")
+    checkTrue(exit(HEAD, 0, 0, -4, 0, -4, -100) == "corner-exit", "(ca-exit) 先往回開 4 m 再轉進旁路：仍算往回走")
+    checkTrue(exit(0.7, -10, 0, -2, 0, -2, -100) == nil and exit(0.7, -10, 0, -2, 0, -2, -5, -2, -100) == nil,
+        "(ca-exit) 出口偏折點 2 m：直線上多一個分割點，結果不變")
+    -- 擋住車的那個堵點：新線壓過去的不收，離得開的照收；離折點 30 m 外的舊堵點不管
+    s.blockHitX, s.blockHitY = -2, -3
+    checkTrue(leaves(-40, -60, HEAD) == "corner-block" and leaves(50, 0, HEAD) == nil,
+        "(ca-block) 堵點在另一側出口：往那邊的線不收，直走照收")
+    s.blockHitX, s.blockHitY = 45, 0
+    checkTrue(leaves(50, 0, HEAD) == nil, "(ca-block) 離折點 45 m 的舊堵點不影響")
+    s.blockHitX, s.blockHitY = nil, nil
+
+    -- (ca-split) 折點前後的直線上有分割點（路寬變化、300 格邊界）：照樣認得這個彎
+    roads = { ax, north }
+    s = arm(road(-60, 0, -5, 0, 0, 0, 0, 1, 0, 100))
+    giveUp(s)
+    checkTrue(Dr.isActive(0) and #calls == 2 and commits == 1, "(ca-split) 直線上有分割點：照樣換圈（calls=" .. #calls .. "）")
+
+    -- 不換圈的情況：只問一次、照舊交還，事件 alt 寫原因
+    local function once(tag, want, base, x, y, ty, prep)
+        roads = { base or road(-10, 0, 0, 0, 0, ty or 100), ty and road(-10, 0, 120, 0, 120, ty, 0, ty) or north }
+        s = arm(base, x, y, ty)
+        if prep then prep(s) end
+        s.lastVehicleHeading = HEAD
+        local ok = Dr.requestDetour(0, true)
+        e = ev[1] or {}
+        checkTrue(ok == false and #calls == 1 and commits == 0 and e.why == "through" and e.alt == want and e.ax0 == nil,
+            tag .. "：只問一次、照舊被拒（calls=" .. #calls .. " why=" .. tostring(e.why) .. " alt=" .. tostring(e.alt) .. "）")
+    end
+    once("(ca-straight) 直路塞車", "no-corner", road(-60, 0, 200, 0))
+    once("(ca-straight) 離折點 25 m（半車長＋12 m 外）還在直路上", "no-corner", nil, -25)
+    once("(ca-bend) 45° 緩彎", "no-corner", road(-60, 0, 0, 0, 80, 80))
+    once("(ca-skip) 拖車", "tow", nil, nil, nil, nil, function(st) st.rehitch = {} end)
+    s.rehitch = nil
+    once("(ca-skip) 調頭中", "uturn", nil, nil, nil, nil, function(st) st.uturn = {} end)
+    s.uturn = nil
+    Dr.summons[0] = {}
+    local sx, swhy = Dr.cornerAvoid(s, 0)
+    Dr.summons[0] = nil
+    checkTrue(sx == nil and swhy == "summon", "(ca-skip) 召喚：不換圈（" .. tostring(swhy) .. "）")
+    once("(ca-target) 目標就在轉彎後 60 m（新圈內）", "target", nil, nil, nil, 60)
+    once("(ca-short) 出彎 4 m 又轉直、再過 30 m 才轉進圈內", "aligned", road(-60, 0, 0, 0, 0, 4, 30, 4, 30, 200), nil, nil, nil, function() setHeading(dveh, 0) end)
+    -- 五段各 1 m、每次轉 18° 又轉回直向：每個折角都小，但整條原路都在圈外
+    local wave, wx, wy = { -60, 0, 0, 0 }, 0, 0
+    for i = 0, 4 do
+        local h = math.rad(90 - 18 * i)
+        wx, wy = wx + math.cos(h), wy + math.sin(h)
+        wave[#wave + 1], wave[#wave + 2] = wx, wy
+    end
+    wave[#wave + 1], wave[#wave + 2] = wx + 200, wy
+    once("(ca-short) 連續小轉折又轉回直向", "short", road(table.unpack(wave)))
+    once("(ca-short) 目標在轉彎後 6 m：圈蓋不到原路", "short", road(-60, 0, 0, 0, 0, 6))
+    once("(ca-short) 直路上錯位 4 m 的小轉折", "aligned", road(-60, 0, 0, 0, 0, 4, 200, 4), nil, nil, nil, function() setHeading(dveh, 0) end)
+    -- 直走那條線上有堵點（進彎前、路口正中）：換圈後的線壓過它，不收
+    for _, b in ipairs({ { -5, 1 }, { -2, 0 } }) do
+        roads = { ax, north }
+        s = arm()
+        s.blockHitX, s.blockHitY = b[1], b[2]
+        checkTrue(Dr.requestDetour(0, true) == false and #calls == 2 and commits == 0 and (ev[1] or {}).why == "corner-block",
+            "(ca-block) 堵點 (" .. b[1] .. "," .. b[2] .. ") 在直走那條線上：不收（why=" .. tostring((ev[1] or {}).why) .. "）")
+    end
+    -- 同一段旁邊、路面外的物件（實機：轉角路邊物在車側）不算堵住直走
+    roads = { ax, north }
+    s = arm()
+    s.blockHitX, s.blockHitY = -5, 5
+    checkTrue(Dr.requestDetour(0, true) == true and #calls == 2, "(ca-block) 路面外的堵點：照樣換圈（calls=" .. #calls .. "）")
+    -- 車頭已轉進出彎方向：那是出彎後的直路堵住
+    roads = { ax, north }
+    s = arm(nil, 0, 1.5, nil, 0.9)
+    s.blockHitX, s.blockHitY = 1, 3.5
+    setHeading(dveh, math.pi / 2 - 0.3)
+    checkTrue(Dr.requestDetour(0, true) == false and #calls == 1 and (ev[1] or {}).alt == "aligned",
+        "(ca-aligned) 車頭離出彎方向 17°：不換圈（alt=" .. tostring((ev[1] or {}).alt) .. "）")
+    -- 一般改道（HUD 鈕、停等自動改道）被拒：不走這段
+    roads = { ax, north }
+    s = arm()
+    s.blocked = true
+    checkTrue(Dr.requestDetour(0, false, "auto") == false and #calls == 1 and (ev[1] or {}).alt == nil,
+        "(ca-auto) 停等自動改道被拒：只問一次，換圈留給交還前")
+
+    -- (ca-pend) 主 MOD 分幀：兩問各等一次 building，中途不交還、額度只扣一次、同一問同參數
+    roads = { ax, north }
+    s = arm()
+    build = 1
+    giveUp(s)
+    checkTrue(Dr.isActive(0) and #calls == 1 and s.detourWait ~= nil and s.detourWait.alt == nil and #ev == 0,
+        "(ca-pend) 第一問還在算：停住等（calls=" .. #calls .. "）")
+    local realNow, step = nowMs, 0
+    build = 0
+    local realReq = MinidoracatMiniMapAPI.requestDetour
+    MinidoracatMiniMapAPI.requestDetour = function(...) -- 第一問這次回答，第二問第一次又回 building
+        if #calls == 2 then build = 1 end
+        return realReq(...)
+    end
+    nowMs = realNow + 100
+    setHeading(dveh, 0.7) -- 等待中車頭又轉了一點：第二問的圈用現在的車頭
+    driveTick(dp, dveh)
+    local w = s.detourWait
+    cx = -10 + hl * math.cos(0.7)
+    checkTrue(Dr.isActive(0) and #calls == 3 and w ~= nil and w.alt ~= nil and w.stuck == true and near(w.ax, cx) and #ev == 0,
+        "(ca-pend) 第一問被拒、第二問還在算：仍不交還（calls=" .. #calls .. "）")
+    checkTrue(s.commandControlState == "HOLD", "(ca-pend-hold) 換到第二問那幀也停住等，不跑控制（" .. tostring(s.commandControlState) .. "）")
+    nowMs = realNow + 200
+    local hok, hwhy = Dr.requestDetour(0) -- 等待中按 HUD 改道
+    checkTrue(hok == false and hwhy == "pending" and #calls == 3 and s.detourWait == w and w.stuck == true,
+        "(ca-pend-hud) 等待中按 HUD 改道：不接手這次等待（calls=" .. #calls .. " " .. tostring(hwhy) .. "）")
+    driveTick(dp, dveh)
+    e = ev[1] or {}
+    checkTrue(Dr.isActive(0) and #calls == 4 and calls[3][4] == calls[4][4] and calls[3][5] == calls[4][5] and nav.route == north
+            and s.detourWait == nil and s.stuckDetourN == 1 and #ev == 1 and e.why == "ok" and e.alt == "asked"
+            and near(e.ax0, 30) and near(s.avoidX, cx),
+        "(ca-pend) 第二問算完照收：四次呼叫、一筆事件、額度一次（calls=" .. #calls .. " why=" .. tostring(e.why) .. "）")
+
+    Dr.stop(0, nil)
+    MDAD.HUD.autoDetour, MDADDiagnostics.event, MDADDiagnostics.sample = oldAuto, oldEvent, oldSample
+    MinidoracatMiniMapAPI = oldApi
+    nav.route, nav.tx, nav.ty, nav.state = oldRoute, oldTx, oldTy, oldState
+    SandboxVars, getSpecificPlayer = oldSandbox, oldGet
+    drive.frameMs(wasMs)
+end
+drive.scenarioCornerDetour()
 
 -- 0928a 正式服 0.13.1 片段修正（各段違規證明寫在段首）：
 --   (aw)          前方區域未載入的引擎煞車：不判卡死、不倒車、HUD 顯示等待、等滿上限才以專屬理由交還。
@@ -46819,6 +47113,29 @@ function drive.scenarioSwingHairpinSlip()
     SandboxVars = oldSand
 end
 drive.scenarioSwingHairpinSlip()
+
+-- 特長車急折（1226g，issue #16）不套拖車：提早起彎會讓掛車更切內。Drive.beginAt 在建表前清掉 longTurnR，頂點速度與放行距才會照舊。
+-- 違規證明（鏡像）：拿掉 beginAt 那行＝(lt-tow) 紅；把召喚當拖車＝(lt-summon) 紅。幾何行為在 test_follower「1226g」。
+function drive.scenarioLongTurnTow()
+    scenario("特長車急折：單獨開才提早起彎，拖車照舊")
+    local route = { pts = { 0, 0, 60, 0, 60, 60 }, segSurface = { "paved", "paved" }, segWidth = { 8, 5 }, len = 120 }
+    local vp = { valid = true, geometryValid = true, halfW = 1.5, halfL = 5, rMin = 8.61, wheelbase = 7.55, delta0Safe = 0.72,
+        deltaVSafe = 0.152, maxSpeed = 70 }
+    local function low(tow, summon)
+        local p = MDAD.Drive.beginAt(route, 70, 14, vp, nil, tow, summon, 0, 0)
+        while not MDADFollower.stepBuild(p, 4096) do end
+        local v = 99
+        for i = 1, p.n - 1 do v = math.min(v, p.curveV[i] * 3.6) end
+        return v, p.longTurnR
+    end
+    local v0, r0 = low(nil)
+    checkTrue(r0 ~= nil and math.abs(v0 - 12) < 1e-6, string.format("(lt-solo) 單獨開：頂點 %.1f km/h", v0))
+    local v1, r1 = low(true)
+    checkTrue(r1 == nil and v1 > 25, string.format("(lt-tow) 拖車：頂點照舊 %.1f km/h", v1))
+    local v2, r2 = low(nil, {})
+    checkTrue(r2 ~= nil and math.abs(v2 - 12) < 1e-6, string.format("(lt-summon) 召喚的車沒有掛車：和單獨開一樣 %.1f km/h", v2))
+end
+drive.scenarioLongTurnTow()
 
 -- =====================================================================
 -- 總結
