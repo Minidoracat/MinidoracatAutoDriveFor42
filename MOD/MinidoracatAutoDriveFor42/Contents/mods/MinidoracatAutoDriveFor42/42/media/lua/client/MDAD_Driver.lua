@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228i"
+Drive.REV = "1228j"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -3746,6 +3746,7 @@ function Drive.requestDetour(playerNum, stuck, src)
     -- 問過、沒有別條路（Drive.noWayHint）：記是哪個堵點。沒真的問到（不在判堵、主 MOD 沒這功能、逾時沒答案）不算
     local none = not ok and not TUNE.DETOUR_UNASKED[why] and s.blocked
     s.noRoadX, s.noRoadY = none and s.blockHitX or nil, none and s.blockHitY or nil
+    s.noRoadCX, s.noRoadCY = none and vx or nil, none and vy or nil -- 車那時在哪
     return ok, why
 end
 
@@ -14413,7 +14414,8 @@ end
 -- 交還時點、掃描與改道都不變。同一處只說一次；車自己開走、玩家接手或交還就收掉通知（Drive.noWayClear）。
 -- 不說的情況：會車停等（followHold）、行駛線上有動物或玩家（softHoldKind）、等區域載入、回線停等、等 Knox Pass 開門（它有自己的
 -- 提示）、擋路的車有人駕駛、改線待命、寬帶或轉角外圈（cornerCutTried.due）還沒判完、改道還在分幀算、召喚（車上沒有駕駛）。
--- 改道選項關著、或改道收下後在別處又堵（自動改道這一趟不再問）＝這個堵點沒問過，不說。
+-- 改道選項關著、或改道收下後在別處又堵（自動改道這一趟不再問）＝這個堵點沒問過，不說。車還在問的地方附近、只是換成被更近的東西
+-- 擋住（倒車後常見，渡鴉溪空路小車實機 kx1 第 4 趟），從這裡出去的路都問過了，算問過。
 -- 「不會再倒車」：倒車額度用完；或倒不了，而且不是碰撞後的恢復（banFromRecovery 時進度監督會一直再試）；或碰撞後就在這裡（1 m 內）
 -- 探過、後方確定堵住（s.rearStatus，沒載入不算），停滿 TUNE.BLOCK_RETRY_MS。
 -- 車身貼著東西（currentBlocked、意圖 STOP）時不會問改道，停滿 TUNE.BLOCK_RETRY_MS 就不等問（渡鴉溪小車實機 2 趟，1227v）。
@@ -14428,8 +14430,9 @@ function Drive.noWayHint(s, playerNum, vehicle, now, stopped)
     local near2 = TUNE.NO_WAY_NEAR_M * TUNE.NO_WAY_NEAR_M
     if d2 and d2 <= near2 then return end
     local nx, ny, bx, by, tr = s.noRoadX, s.noRoadY, s.blockHitX, s.blockHitY, s.cornerCutTried
-    local asked = s.blocked and s.intentShadow == "WAIT"
-        and nx and finite(bx) and (bx - nx) * (bx - nx) + (by - ny) * (by - ny) <= near2
+    local asked = s.blocked and s.intentShadow == "WAIT" and nx and finite(bx)
+        and ((bx - nx) * (bx - nx) + (by - ny) * (by - ny) <= near2 or finite(s.noRoadCX)
+            and (vehicle:getX() - s.noRoadCX) * (vehicle:getX() - s.noRoadCX) + (vehicle:getY() - s.noRoadCY) * (vehicle:getY() - s.noRoadCY) <= near2)
     local rx, ry, rear = s.rearX, s.rearY, s.rearStatus
     local shut = rx and rear and rear ~= "clear" and rear ~= "unloaded"
         and (vehicle:getX() - rx) * (vehicle:getX() - rx) + (vehicle:getY() - ry) * (vehicle:getY() - ry) <= 1

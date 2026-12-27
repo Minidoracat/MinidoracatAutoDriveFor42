@@ -13486,6 +13486,13 @@ function drive.scenarioNoWay()
         checkTrue(not says(), "(nw-not) " .. c[3] .. "（" .. c[1] .. "）：不說")
         s[c[1]] = was
     end
+    -- 倒車後換成被別的東西擋住：車還在問改道的地方＝問過；車和堵點都不在那裡＝沒問過
+    local bx0, cx0 = s.blockHitX, s.noRoadCX
+    s.blockHitX = bx0 - 12
+    checkTrue(says(), "(nw-not) 車還在問的地方、換成別的堵點：會說")
+    s.noWayOn, s.noWayX, s.noWayY, s.noWaySince, s.noRoadCX = false, nil, nil, nil, cx0 - 12
+    checkTrue(not says(), "(nw-not) 車和堵點都離開問的地方：不說")
+    s.blockHitX, s.noRoadCX = bx0, cx0
     s.blockRetryDone, s.banFromRecovery, s.episodeAttempts, s.wideJudged = false, true, 3, 3
     s.noWayX = nil
     checkTrue(says(), "(nw-not) 倒車額度用完：碰撞後的恢復也不會再倒，會說")
