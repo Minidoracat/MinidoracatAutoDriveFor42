@@ -42238,9 +42238,7 @@ function drive.scenarioCutThru()
         checkTrue(#q >= 10 and q[#q - 1] == 6841 and q[#q] == 2749.5 and q[#q - 3] == 6841 and q[#q - 2] == 2712.6,
             "(thru-dirk) 拼接後第三個彎與終點原樣保留")
         local cap = hold(st)
-        cut.compB, st.lastSNow = 1, 2 -- 換線後才量得到：已經過了第一個彎的圓角
-        checkTrue(cap(6863, 2706, 0, 1) == cut.cap and cap(6863, 2711, 0, 1) == cut.cap and cap(6846, 2712.6, -1, 0) == 40,
-            "(thru-dirk) 限速到車尾離開第二個彎才放（" .. cap(6863, 2706, 0, 1) .. "," .. cap(6863, 2711, 0, 1) .. "," .. cap(6846, 2712.6, -1, 0) .. "）")
+        checkEq(cap(6846, 2712.6, -1, 0), cut.cap, "(thru-dirk) 還沒換線（過完的弧長還沒量）就壓速")
     end
 
     -- (thru-same) 同一個現場改成連兩個左彎（門後往東）：承諾當下車就投影在第二個彎「後面」，不能當成過完；換線後照樣持有、限速。
@@ -42284,48 +42282,22 @@ function drive.scenarioCutThru()
             "(thru-equiv) 掃過的線＝換線後的剖面（最大差 " .. string.format("%.3f", worst) .. " m；掃到 "
                 .. string.format("%.1f／%.1f", cut and cut.swWin or 0, cut and cut.swCum or 0) .. "）")
     end
-    -- 接手或車身歪停輸出後恢復：還沒開過第二個彎＝改線與速度帽都留著（第一個彎前也一樣）；玩家已經開過去了＝放帽（第三個彎朝南，車頭不會再朝
-    --   第二個彎的方向，不記就整趟壓著）。違規證明：恢復就丟、恢復就當過完、不記＝各自紅
-    if cut then
-        local mx, my = cut.cx[cut.cn], cut.cy[cut.cn]
-        local out = {}
-        for k, q in ipairs({ { 6870, 2702 - cut.lin, -1, 0 }, { mx + 1, my - 4, 0, 1 }, { 6848, 2728, 0, 1 }, { mx - 15, my + 1, 0, 1 }, { mx - 1, my - 1.5, -0.7, 0.7 } }) do
-            cut.outDone, cut.hopOn, cut.back, st.pendingRouteWhy = nil, nil, nil, nil
-            dveh._x, dveh._y = q[1], q[2]
-            Dr.resumeReset(st, dveh)
-            out[k] = tostring(st.cornerCut == cut and Dr.cutCap(st, 40, q[1], q[2], q[3], q[4]) == cut.cap)
-        end
-        out[6] = tostring(Dr.cutCap(st, 40, mx - 6, my, -1, 0) == cut.cap) -- 第二個彎轉到一半交還，接著開出去
-        checkEq(table.concat(out, " "), "true true false false true false",
-            "(thru-equiv) 恢復後還壓速（第一個彎的圓角到 " .. tostring(cut.compB) .. "）：第一個彎前／兩個彎之間／早就開過第三個彎／正在轉第三個彎／第二個彎轉到一半／再開出去")
-        cut.back, st.pendingRouteWhy = nil, nil
+    -- (thru-resume) 接手或車身歪停後恢復，照車現在在剖面上的弧長看：還沒開過第二個彎＝改線與速度帽都留著（車倒回第一個彎前也一樣）；已經開過
+    --   去＝放帽（第三個彎朝南，車頭不會再朝第二個彎的方向）；開回原路線＝丟掉。違規證明：放了就記住、恢復時不看橫偏＝各自紅
+    cut = swap({ 6985, 2702, 6863, 2702, 6863, 2712.6, 6853, 2712.6, 6853, 2749.5 }, { 10, 2, 10, 10 })
+    local held = {}
+    for k, q in ipairs({ { 6870, 2702 - (cut and cut.lin or 0), math.pi }, { 6863, 2707, math.pi / 2 }, { 6862, 2711.3, math.pi * 0.7 },
+        { 6853, 2719, math.pi / 2 }, { 6870, 2702 - (cut and cut.lin or 0), math.pi }, { 6880, 2702, math.pi } }) do
+        dveh._x, dveh._y = q[1], q[2]
+        setHeading(dveh, q[3])
+        Dr.resumeReset(st, dveh)
+        st.resumeLogMs = 100 -- 玩家接手後交回（車身歪停恢復沒有這個）
+        nowMs = nowMs + 50
+        driveTick(dp, dveh)
+        held[k] = tostring(st.cornerCut == cut and st.cutHeld)
     end
-    -- (thru-hop56) 56° 接反向 99°：第一個彎前車頭已和第三臂差不到 45°、投影也過了車尾，不能算過完；要過了第一個彎的圓角（剖面弧長）。
-    --   (thru-hop145) 第二個彎 145°（沿出臂往回走）、長車：車尾過了第二個彎就放。違規證明：不看過了第一個彎沒＝紅
-    local a34, a99b, a145 = math.rad(34), math.rad(99), math.rad(145)
-    local ix56, iy56 = math.cos(a34), math.sin(a34)
-    local c56 = { kx = 0, ky = 0, ox = 0, oy = 1, uB = 36, uM = 36, outU = 36 + 2.37, lout = 0, cn = 3, cx = { -20 * ix56, 0, 0 }, cy = { -20 * iy56, 0, 36 },
-        compB = 30, cap = 10, r = 4, hop = { x = 0, y = 36, px = math.sin(a99b), py = math.cos(a99b), w = 0 } }
-    local c145 = { kx = 0, ky = 0, ox = 0, oy = 1, uB = 5, uM = 5, outU = 5 + 3.2, lout = 0, cn = 3, cx = { -20, 0, 0 }, cy = { 0, 0, 5 },
-        compB = 30, cap = 10, r = 4, hop = { x = 0, y = 5, px = -math.sin(a145), py = math.cos(a145), w = 0 } }
-    local keepC, keepS, o = st.cornerCut, st.lastSNow, {}
-    local function cap(c, sNow, x, y, fx, fy)
-        st.cornerCut, st.lastSNow = c, sNow
-        o[#o + 1] = tostring(Dr.cutCap(st, 40, x, y, fx, fy) == 10)
-    end
-    cap(c56, 25, -4 * ix56, -4 * iy56, ix56, iy56)
-    cap(c56, 66, 3 * c56.hop.px, 36 + 3 * c56.hop.py, c56.hop.px, c56.hop.py)
-    cap(c145, 31, c145.hop.px * 3, 5 + c145.hop.py * 3, c145.hop.px, c145.hop.py)
-    cap(c145, 32, c145.hop.px * 3.4, 5 + c145.hop.py * 3.4, c145.hop.px, c145.hop.py)
-    -- 下一臂往回穿過入臂（90° 接 135°）：在入臂上恢復不能算開過去了。違規證明：先看下一臂＝紅
-    local c135 = { kx = 0, ky = 0, ox = 0, oy = 1, uB = 12, uM = 12, outU = 12 + 2.37, lout = 0, cn = 3, cx = { 20, 0, 0 }, cy = { 0, 0, 12 },
-        compB = 30, cap = 10, r = 4, ix = -1, iy = 0, hop = { x = 0, y = 12, px = 0.7071, py = -0.7071, w = 0 } }
-    st.cornerCut = c135
-    Dr.cutResume(st, 12, 0.5)
-    cap(c135, 8, 12, 0.5, -1, 0)
-    st.cornerCut, st.lastSNow = keepC, keepS
-    checkEq(table.concat(o, " "), "true false true false true",
-        "(thru-hop56) 還壓速：56° 第一個彎前／過了第二個彎／145° 車尾還在彎裡／車尾出彎／下一臂穿過入臂時在入臂上恢復")
+    checkEq(table.concat(held, " ") .. " " .. tostring(cut and cut.back), "true true true false true false true",
+        "(thru-resume) 恢復後還壓速：第一個彎前／兩個彎之間／第二個彎轉到一半／開過第三個彎／倒回第一個彎前／開回原路線、判成開離")
     -- (thru-reroute) 出臂線在路外 11.5–12.5 m：車轉過去後主 MOD 偏航重算，新路線從兩臂中間起（離改線很遠）、或已經沒有 K（實機 x1）。
     --   併回原路線前都照舊套同一條改線；過了併回點才丟。違規證明：新路線沒有 K 就丟、過了 passU 就丟＝紅
     RAVEN.route = { 5329.84, 15404.95, 5218, 15405, 5217.95, 15530 } -- 終點往後挪，過了併回點還沒到站
@@ -42362,23 +42334,23 @@ function drive.scenarioCutThru()
         local f2 = Dr.cornerCutRoute(rt(5217.99, 15425, 5217.95, 15530), cut)
         -- 帶著原轉角的路線（承諾時）在併回點前緩緩彎開也一樣
         local _, w3 = Dr.cornerCutRoute(rt(5329.84, 15404.95, 5218, 15405, 5218, 15405 + cut.uM - 12, 5226, 15405 + cut.uM + 6, 5226, 15560), cut)
-        -- 出臂第一段就直接越過併回點、斜 7°
+        -- 出臂第一段就直接越過併回點、斜 7°；新路線的 K 往前 1.8 m、之後直直斜回原線（在併回點離原線不到 0.5 m）＝拼得上
         local _, w4 = Dr.cornerCutRoute(rt(5329.84, 15404.95, 5218, 15405, 5230, 15505), cut)
+        local f5 = Dr.cornerCutRoute(rt(5329.84, 15403.2, 5216.2, 15405, 5219.8, 15405 + 2 * cut.uM), cut)
         cut.back, st.pendingRouteWhy = nil, nil
         st.cornerCut = cut
         Dr.cutCap(st, 40, 5230.4, 15441, 0, 1)
-        checkTrue(st.cutHeld == true and w1 == "bend-out" and w3 == "bend-out" and w4 == "bend-out" and f2 ~= nil,
-            "(thru-astray) 岔開＝" .. tostring(w1) .. "／" .. tostring(w3) .. "／" .. tostring(w4) .. "、直走＝" .. tostring(f2 ~= nil)
+        checkTrue(st.cutHeld == true and w1 == "bend-out" and w3 == "bend-out" and w4 == "bend-out" and f2 ~= nil and f5 ~= nil,
+            "(thru-astray) 岔開＝" .. tostring(w1) .. "／" .. tostring(w3) .. "／" .. tostring(w4) .. "、直走＝" .. tostring(f2 ~= nil) .. "／" .. tostring(f5 ~= nil)
                 .. "、帽放了還釘在線上＝" .. tostring(st.cutHeld))
-        -- 讓位後恢復：還在線上、還沒到改線起點、快併回＝照舊；開回原路線（斜回段開始前後都一樣）＝換回原路線，不會被拉回路外
+        -- 讓位後恢復：還在線上＝照舊；開回原路線＝換回原路線，不會被拉回路外
         local got2 = {}
-        for k, q in ipairs({ { 5230.4, 15441 }, { cut.cx[1] + 9, cut.cy[1] }, { 5218.5, 15405 + cut.uM - 3 }, { 5218.5, 15431 },
-            { 5218.5, 15405 + cut.uB + 5 } }) do
+        for k, l in ipairs({ 5, -12, 12 }) do
             cut.back, st.pendingRouteWhy, st.cornerCutTried = nil, nil, {}
-            Dr.cutResume(st, q[1], q[2])
+            Dr.cutAstray(st, l, 5230.4, 15441)
             got2[k] = tostring(st.pendingRouteWhy) .. (Dr.cutDone(cut, 5230.4, 15441) and "＋丟" or "") .. (st.cornerCutTried and "" or "＋可重試")
         end
-        checkEq(table.concat(got2, " "), "nil nil nil cut＋丟＋可重試 cut＋丟＋可重試", "(thru-astray) 恢復：線上／起點前 9 m／快併回／開回原路／斜回段旁的原路")
+        checkEq(table.concat(got2, " "), "nil cut＋丟＋可重試 cut＋丟＋可重試", "(thru-astray) 交回：改線旁繞開 5 m（改線在路外 12.5 m）／開到左右 12 m 外")
         cut.back, st.pendingRouteWhy = nil, nil
     end
     RAVEN.route = keepR
