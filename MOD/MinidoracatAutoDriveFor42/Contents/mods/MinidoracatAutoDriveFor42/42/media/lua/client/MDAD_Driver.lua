@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228d"
+Drive.REV = "1228g"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -17131,7 +17131,7 @@ function Drive.cutLookZone(s, pts, iK, at, vx, vy)
     local ox, oy = pts[2 * iK + 1] - kx, pts[2 * iK + 2] - ky
     local li, lo = sqrt(ix * ix + iy * iy), sqrt(ox * ox + oy * oy)
     local uv = ((vx - kx) * ix + (vy - ky) * iy) / li
-    if uv < -TUNE.CUT_LOOK_FROM_M or uv >= -0.5 then return false end -- 太遠，或已經過彎
+    if uv >= -0.5 or not Drive.cutInArm(pts, iK, vx, vy, TUNE.CUT_LOOK_FROM_M, TUNE.CUT_LOOK_HALF) then return false end -- 已經過彎，或太遠、還在更前面那段路上
     if ((vx - kx) * ox + (vy - ky) * oy) > 0 and math.abs((vy - ky) * ox - (vx - kx) * oy) / lo
             < math.abs((vy - ky) * ix - (vx - kx) * iy) / li then return false end -- 靠左或靠右開在出臂上：比較靠近出臂
     local vi, vo = math.abs(-dx * iy + dy * ix) / li, math.abs(-dx * oy + dy * ox) / lo

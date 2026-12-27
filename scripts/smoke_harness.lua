@@ -42201,6 +42201,11 @@ function drive.scenarioCutThru()
             and Dr.cutLookZone(near(5243.9), RAVEN.route, 2, 125, 5218, 15409) == false
             and Dr.cutLookZone(near(5243.9), RAVEN.route, 2, 125, 5220, 15409) == false
             and Dr.cutLookZone(near(5243.9), RAVEN.route, 2, 125, 5216, 15409) == false, "(thru-exit) 已經過彎就不看，靠左靠右開都一樣")
+    -- (thru-prev) 連兩彎，車還在第一個彎前面那段路上（離第二個彎 50 m）：投影到第二個彎的入臂只差 22 m，但不在那條臂上，不停。
+    --   實機檢查站往北 dcn：隔著第一個彎就停下來看，停 1.5–6 秒又放行。違規證明：只看投影＝紅
+    local zig = { 5240, 15330, 5240, 15405, 5218, 15405, 5217.95, 15478 }
+    checkTrue(Dr.cutLookZone(near(5243.9), zig, 3, 125, 5240, 15360) == false
+            and Dr.cutLookZone(near(5243.9), zig, 3, 125, 5236, 15405) == true, "(thru-prev) 還在前一段路上：不為下一個彎停")
     local keepR = RAVEN.route
     RAVEN.route = { 5329.84, 15404.95, 5218, 15405, 5218, 15415, 5210, 15428.9, 5190, 15463.5 }
     RAVEN.width = { 15, 9, 9, 9 }
