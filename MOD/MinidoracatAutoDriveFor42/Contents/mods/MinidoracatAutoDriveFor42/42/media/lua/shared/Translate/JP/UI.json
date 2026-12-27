@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "オートドライブ HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "標準の車両ダッシュボード上部に表示します。テーマとレイアウトの変更はすぐに反映されます。",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat オートドライブ",
-    "UI_MinidoracatAutoDrive_WhatsNew": "仲間が車線に入ってくると、早めに停車します。すぐ手前で出てくると、接触することがあります。",
+    "UI_MinidoracatAutoDrive_WhatsNew": "自動運転中に本を読んだり、自分の傷を手当てしたりできます。運転を代わると中断します。",
     "UI_MinidoracatAutoDrive_Section": "オートドライブ",
     "UI_MinidoracatAutoDrive_SectionDrive": "オートドライブ：運転",
     "UI_MinidoracatAutoDrive_SectionVoice": "オートドライブ：音声と一時停止",

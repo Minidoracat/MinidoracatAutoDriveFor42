@@ -34,7 +34,7 @@
 [b]MOD 地图能用吗？[/b]要看地图有没有正确的道路数据，[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817840347]支持列表在这里[/url]。
 
 [h2]➕ 还有这些[/h2]
-11 款仪表板；11 种语言的语音；一键回家；用手机 App 叫车过来（要装兼容 MOD）；沙盒可调耗电、油耗和搜刮。
+11 款仪表板；11 种语言的语音；一键回家；自动驾驶时可以看书、处理自己的伤口；用手机 App 叫车过来（要装兼容 MOD）；沙盒可调耗电、油耗和搜刮。
 📖 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817845856]完整说明：材料、设置、开不快的原因[/url]（繁体中文）
 
 [h2]📦 选装与语言[/h2]
