@@ -40277,7 +40277,7 @@ drive.scenarioCutTail()
 --   (ea-again)   換過之後再倒 4 m：量位置仍在直線上（橫偏不變）、不再換第二次。
 --   (ea-once)    同一個轉角同一次嘗試只換一次；下一次嘗試才再試。
 --   (ea-not)     沒倒過車、拖車、車在動、承諾中、車頭還差 30°、離太遠、還在直路、髮夾、入臂上車頭沒轉：都不換。
---   (ea-chain)   1227v：停留鏈還在而且還偏著門，先不換；對著門、最後一次倒車後、或後方堵住倒不了才換。拿掉這一條、額度出口、
+--   (ea-chain)   1227v：停留鏈還在而且還偏著門，先不換；對著門、最後一次倒車後、或起步前就探到後方堵住才換。拿掉這一條、額度出口、
 --                後方堵住的出口、那次重判，各自紅。
 --   (ea-owner)   1227ra：先前繞行留下的停留鏈、已讓位的 RETURN 不擋換線（1226z 從遠處開來 16/19 次被 laneChained 擋掉）；真的有主人
 --                （回線中、繞行中、交接停住）照舊作廢，交接停住時連排都不排；拖車出彎照舊看停留鏈。
@@ -40492,6 +40492,10 @@ function drive.scenarioExitArm()
     checkTrue(not yes and s1.towExit == nil and s1.exitArmTried == nil and s1.recoverWhy == "blocked-retry" and s1.laneChained,
         "(ea-chain) 差 1.2 m、還倒得了車：不換，停留鏈與排好的倒車照舊")
     checkEq(sk2 and sk2.why, "chain", "(ea-chain) 記 cut skip kind=exit-arm why=chain")
+    s1.blockRetryDone, s1.exitArmRear = true, 1
+    checkFalse(Dr.exitArmTry(s1, dveh, 0), "(ea-chain) 倒到一半才碰到東西（或上一次才探不通）：還不算倒不了，照舊等")
+    s1.blockRetryDone, s1.exitArmRear = false, 2
+    checkFalse(Dr.exitArmTry(s1, dveh, 0), "(ea-chain) 前一個堵點探到的倒不了：車又走過（blockRetryDone 清掉）就不算，照舊等")
     s1.episodeAttempts = 3
     checkTrue(Dr.exitArmTry(s1, dveh, 0), "(ea-chain) 最後一次倒車後照樣換")
     _, s1 = ask(CAR, 4.8, -1.2, 6, 1, nil, chain)
