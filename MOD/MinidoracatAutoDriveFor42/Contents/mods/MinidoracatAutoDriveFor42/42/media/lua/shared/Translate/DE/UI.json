@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "Autopilot-HUD",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Wird über dem normalen Fahrzeug-Armaturenbrett angezeigt. Änderungen an Design und Layout gelten sofort.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Lesen oder eigene Wunden versorgen, während der Autopilot fährt. Eingreifen bricht es ab.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Ist der Weg nach der Kurve zu, hält das Auto kurz, schaut nach und weicht langsam aus, wenn es geht.",
     "UI_MinidoracatAutoDrive_Section": "Autopilot",
     "UI_MinidoracatAutoDrive_SectionDrive": "Autopilot: Fahren",
     "UI_MinidoracatAutoDrive_SectionVoice": "Autopilot: Sprache & Pausen",

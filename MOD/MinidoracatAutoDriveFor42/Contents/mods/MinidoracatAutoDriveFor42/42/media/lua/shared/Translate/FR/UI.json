@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD de conduite auto",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Affiché au-dessus du tableau de bord d'origine du véhicule. Les changements de thème et de disposition s'appliquent immédiatement.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Lisez un livre ou soignez vos blessures en conduite auto. Reprendre la main l'interrompt.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Si c'est bloqué après un virage, la voiture s'arrête 1–2 s, vérifie et passe doucement si possible.",
     "UI_MinidoracatAutoDrive_Section": "Conduite auto",
     "UI_MinidoracatAutoDrive_SectionDrive": "Conduite auto : conduite",
     "UI_MinidoracatAutoDrive_SectionVoice": "Conduite auto : voix et pauses",

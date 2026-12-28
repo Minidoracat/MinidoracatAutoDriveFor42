@@ -43,7 +43,7 @@
     "UI_MinidoracatAutoDrive_HUDOptions": "HUD autopilota",
     "UI_MinidoracatAutoDrive_HUDOptionsDescription": "Wyświetlany nad oryginalną deską rozdzielczą pojazdu. Zmiany motywu i układu działają od razu.",
     "UI_MinidoracatAutoDrive_Options": "Minidoracat Autodrive",
-    "UI_MinidoracatAutoDrive_WhatsNew": "Czytaj książki lub opatruj swoje rany, gdy prowadzi autopilot. Przejęcie sterowania to przerywa.",
+    "UI_MinidoracatAutoDrive_WhatsNew": "Gdy za zakrętem jest blokada, auto staje na 1–2 s, szuka przejazdu i powoli ją omija, jeśli się da.",
     "UI_MinidoracatAutoDrive_Section": "Autopilot",
     "UI_MinidoracatAutoDrive_SectionDrive": "Autopilot: jazda",
     "UI_MinidoracatAutoDrive_SectionVoice": "Autopilot: głos i pauzy",

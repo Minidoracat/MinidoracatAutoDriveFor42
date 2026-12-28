@@ -32,6 +32,7 @@ Steer, accelerate or brake and you are driving again. Your trip is kept, and aut
 [b]Can I still find these items if I add the mod mid-save?[/b] Yes. Look in containers that have not spawned their loot yet; places nobody has been to are your best bet.
 [b]Can I use it without the module?[/b] Turn off the sandbox option "Auto-drive requires an Autopilot Module" and supported cars can autodrive without one. Admins can also spawn one with the item code MinidoracatAutoDrive.AutopilotModule.
 [b]Does it work on map mods?[/b] Only where the map has correct road data. [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817840392]See the supported maps[/url].
+[b]It stops for a second or two before a corner. Is it frozen?[/b] No. When the road right after the corner is blocked, it looks for a way out first, then creeps around if it can. If not, it backs up, takes another road, or hands control back after about 15 seconds.
 
 [h2]➕ Also included[/h2]
 11 dashboard styles; voice prompts in 11 languages; one-click trip home; read a book or treat your own wounds while the car drives itself; call the car to you with a phone app (needs a compatible mod); sandbox options for power, fuel and loot.

@@ -1,21 +1,30 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.45.0[/h1]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.46.0[/h1]
 [i]2026-12-28[/i]
 [b]English summary[/b]
 [list]
-[*] While Autopilot is driving, you can now read and treat your own wounds from the driver's seat, the usual way: right-click a book, or use the health panel. (GitHub #18)
-[*] Touch the steering, throttle or brake and you take over. The game's own rules apply again: while the car is moving, whatever you were doing normally stops right away.
-[*] When Autopilot ends and the car has already stopped, you can finish what you were doing. If the car is still rolling, it is interrupted.
-[*] Nothing changes when you drive yourself. Researching recipes, writing in books and treating other people also work as before.
-[*] Server owners can turn this off with the sandbox option "Read and treat wounds during auto-drive" (on by default).
+[*] When wrecks, barriers or narrow gates block the road right after a corner, the car now stops for a second or two to look for a way out, then creeps around. It is not frozen.
+[*] Not every corner can be passed. With no way out, it still backs up, reroutes, or hands control back after 15 seconds, as before.
+[*] When it can't find a way, a message now tells you to get ready to take over while it keeps trying. Hand-back timing is unchanged.
+[*] Small cars now stop a little farther from corners with a lamp post or pillar, so they have room to turn.
+[*] Fixed the car waiting between two close rows of barriers, going off course on wide detours, and not lining up with a gate after backing up.
+[*] Single-player: slowly pushing past a traffic cone no longer counts as being stuck.
 [/list]
 
-[h3]✨ 新增[/h3]
+[h3]🔄 變更[/h3]
 [list]
-[*] [b]自動駕駛開著車時，坐在駕駛座的你可以看書、處理自己的傷口[/b]（GitHub #18）：以前車一動，看書和包紮就會被取消。現在照平常的方式在背包對書按右鍵閱讀，或開健康面板包紮、消毒、縫合、上夾板、取出碎玻璃和子彈、敷藥草，車照樣往前開。
+[*] [b]轉角後面被廢車、路障或窄門擋死時，車會先停一兩秒看出口，再慢慢繞過去[/b]：以前常常先開進轉角才發現出不去，來回倒車後把控制交還給你。
 [list]
-[*] 你碰方向盤、油門或煞車，車就交給你開，回到遊戲原本的規則：一般行駛中，手上的事會馬上中斷。
-[*] 到站或自動駕駛結束時，車已經停下就讓你做完；還在行駛就照遊戲原本的規則中斷。
-[*] 自己開車時跟以前一樣，行駛中不能做。研究配方、在書上寫字、幫別人治療也跟以前一樣。
-[*] 服主可以在沙盒關掉「自動駕駛時可以看書、治療」（預設開）。
+[*] 停一下是在看路，不是當掉。沒被擋的轉角照舊直接開過去。
+[*] 不是每個轉角都過得去。看了沒有路，還是會倒車、改道，15 秒後交還給你。拖車時照舊。
 [/list]
+[*] [b]找不到走法時，會先出一行字請你準備接手[/b]：以前要等到交還的那一刻才知道。出現之後車還在繼續試，自己找到路開走，那行字就會收掉。交還的時間不變。
+[/list]
+
+[h3]🔧 修正[/h3]
+[list]
+[*] [b]開小型車過轉角，旁邊有路燈或柱子時常常轉不過去[/b]：現在會停在離轉角遠一點的地方，留出空間再轉。
+[*] [b]兩排障礙靠得很近時（例如檢查哨左右交錯的護欄），車會停在兩排中間乾等[/b]：現在停穩就馬上找下一段的走法，找得到就慢慢開過去。
+[*] [b]從旁邊大繞一圈時（例如檢查哨旁的院子），常常繞到一半走錯，或開回馬路時撞上路邊的標誌[/b]：現在會先看好開回馬路的那一段，以不超過 10 km/h 走完。拖車時照舊。
+[*] [b]轉彎擦到東西、倒車退回來之後，常常沒有重新對準門[/b]（0.44.4 起）：現在車頭對著門就會馬上重新對準。門太窄時還是可能過不去，仍會交還給你。
+[*] [b]單人遊戲裡慢慢頂著交通錐開過窄縫，車還在前進卻被交還[/b]（小車最常遇到）：現在車還在動就不算停住。
 [/list]
