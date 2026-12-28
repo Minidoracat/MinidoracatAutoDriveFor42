@@ -202,7 +202,7 @@ local EK = {
     -- 1017j blocked：主命中點到最近 ≥45° 路線頂點的世界距離 kd、折角 ka（°）；cut（轉角改線 plan／none／commit／apply／drop）：
     -- 原轉角 kx／ky、新折點 tx／ty、兩臂平移 lin／lout、內側淨空 w、T 的圓角半徑 r、cutover 後新剖面與驗線的半徑差 rd、
     -- 格網試的對數 np 與篩出的候選數 nc（d／lvl／attempt／why／tier／sweeps／wms／ms 共用既有鍵）
-    "kd", "ka", "kx", "ky", "tx", "ty", "lin", "lout", "w", "r", "rd", "np", "nc", -- 1017j
+    "kd", "ka", "kx", "ky", "tx", "ty", "lin", "lout", "mb", "w", "r", "rd", "np", "nc", -- 1017j
     "r0", -- cut kind=tow-bend 換之前的彎半徑（1222c）
     "b2", "o2", -- 1114c：cut trap（轉角版 chainAhead）出口後下一群的偏到位弧長與縫 lane（kx ky nc np d l b rs 共用既有鍵）
     "arm", -- 1114d：cut skip 的轉角臂長（kind why kx ky kd lvl attempt 共用既有鍵）
@@ -215,6 +215,7 @@ local EK = {
     "comp", "mo", -- 1114k：cut commit 的圓角追線落後前饋（m，右正、往彎外；0＝前饋過頭那條掃不過）與前饋過頭那條線的掃掠淨距
     -- 1225a 轉角外圈改線：side＝out（cut plan／commit／none／stop 是外圈那一輪；內圈的不帶）；next＝內圈 cut none 之後外圈怎麼辦
     -- （out＝同一次停車接著試、room＝先倒車補進場長、wide＝先升寬帶級）
+    -- 1227x 看出口的改線：side＝thru（cut plan／commit／none，與 trap＝為了看出口停在轉角前）；skip kind=look why=wait＝停著等太久、照舊承諾
     "side", "next",
     "fresh", "rcv", -- 1114l：cut commit 這次把判堵階梯歸零了沒（同一個 K 第一次承諾＝true）、承諾當下作廢的恢復請求原因（Drive.cutLadderReset）
     "rw", -- 1114n：cut none why=route 的拼不上理由（Drive.cutArmsAt 結構預檢：bend-in／bend-out／end）
@@ -417,16 +418,32 @@ function D.toastHoldMs(text)
     return math.max(3000, math.min(12000, 2500 + 80 * string.len(text)))
 end
 function D.toast(text, kind)
-    if type(text) ~= "string" or text == "" then return end
+    if type(text) == "string" and text ~= "" then D.toastHold(text, kind, D.toastHoldMs(text)) end
+end
+-- 自訂停留 holdMs；回傳 Toast 物件給 toastDismiss（沒有框架、排隊中或被丟棄＝nil）。排隊中的收不掉、會晚出現——
+-- 過時就不該出的通知用 D.toastNow。
+function D.toastHold(text, kind, holdMs)
     local fw = frameworkToast()
-    if not fw then return end
-    pcall(fw.show, {
+    if not fw then return nil end
+    local ok, shown = pcall(fw.show, {
         title = localized("UI_MinidoracatAutoDrive_Section", "AutoDrive"),
         message = text,
         colors = TOAST_COLORS[kind],
-        holdMs = D.toastHoldMs(text),
+        holdMs = holdMs,
         maxLines = 4,
     })
+    return ok and shown or nil
+end
+-- 同上，但右上已經有通知時不排隊、直接不出（框架滿 3 則才排隊；MAX_VISIBLE 沒公開，這裡保守用 3）
+function D.toastNow(text, kind, holdMs)
+    local fw = frameworkToast()
+    if fw and type(fw.active) == "table" and #fw.active >= 3 then return nil end
+    return D.toastHold(text, kind, holdMs)
+end
+-- 提前收掉一則 Toast（已經自己消失的再收也沒事）
+function D.toastDismiss(toast)
+    local fw = frameworkToast()
+    if fw and type(fw.dismiss) == "function" then pcall(fw.dismiss, toast) end
 end
 
 -- 複製成功的唯一回饋出口（最新檔與資料夾共用）。Toast.show 回 nil 可能是 pending

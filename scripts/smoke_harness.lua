@@ -10077,6 +10077,21 @@ function drive.scenarioWalkin()
     tick(300)
     checkTrue(s.routeGen ~= gen and s.walkinHeld[W.mo] == nil and s.softStopMo == nil, "(walkin-cut) 換路線：清掉停等的人")
 
+    -- 停在原地換彎法（轉角改線）：人還在車頭前就照等，走開才放。違規證明：照樣清掉＝紅
+    parked()
+    W.x = dveh._x + 1.5
+    rounds(300)
+    gen, s.pendingRouteWhy = s.routeGen, "cut"
+    tick(300)
+    checkTrue(s.routeGen ~= gen and s.softStopMo == nil and s.walkinHeld[W.mo] ~= nil,
+        "(walkin-same) 前置：原地換了彎法、停等目標清掉、人還記著")
+    rounds(T.WALKIN_HOLD_MS + 1500)
+    checkTrue(s.softHoldKind == "player" and s.followHold and s.softStopCapKmh == 0,
+        "(walkin-same) 還在車頭前：照等（kind " .. tostring(s.softHoldKind) .. "）")
+    W.x, W.l = 22.5, 7.5
+    rounds(T.WALKIN_HOLD_MS + 600)
+    checkTrue(s.softHoldKind == nil and not s.followHold, "(walkin-same) 走開：放行")
+
     parked()
     W.x, W.l = 22.5, 7.5
     rounds(300)
@@ -13756,6 +13771,392 @@ local function scenarioDetour()
 end
 scenarioDetour()
 
+-- (nw) 卡 #693（使用者 2026-12-27 裁定）：問完沒有別條路、又不會再倒車，0.5 秒後先出一次文字提示「請準備接手」；交還時點不變。
+--   (nw)＝完整流程：只說一次、不配語音、交還時收掉通知；(nw-go)＝之後開得走就收掉、同一處不再說；(nw-back)＝還會倒車不說；
+--   (nw-off)＝改道選項關、沒問過不說；(nw-not)＝逐一列出不該說的停等；(nw-yield)＝玩家接手收掉。
+function drive.scenarioNoWay()
+    local D, KEY = MDAD.Drive, noteReason("UI_MinidoracatAutoDrive_NoWayYet")
+    local WALL = { -5, -4, -2, -1, 0, 1, 2, 4, 5 }
+    local realEvent, realSample, realToast, realDismiss, oldAuto =
+        MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.toastNow, MDADDiagnostics.toastDismiss, MDAD.HUD.autoDetour
+    local ev, shown, gone, auto = {}, {}, {}, true
+    MDADDiagnostics.sample = function() return true end
+    MDADDiagnostics.event = function(pn, name, a, ...)
+        if name == "noway" then ev[#ev + 1] = a end
+        return realEvent(pn, name, a, ...)
+    end
+    local lastHalo, realHalo = nil, HaloTextHelper.addBadText
+    HaloTextHelper.addBadText = function(p, text)
+        if text == KEY then lastHalo = { kind = "bad" } end
+        return realHalo(p, text)
+    end
+    MDADDiagnostics.toastNow = function(text, kind, holdMs)
+        if text ~= KEY then return nil end
+        shown[#shown + 1] = { kind = kind, holdMs = holdMs }
+        return shown[#shown]
+    end
+    MDADDiagnostics.toastDismiss = function(t) gone[#gone + 1] = t end
+    MDAD.HUD.autoDetour = function() return auto end
+    drive.nav.detour = nil -- 主 MOD 無路
+    local function step(ms)
+        nowMs = nowMs + ms
+        driveTick(dp, dveh)
+        return D.debugSession(0)
+    end
+    -- 停在牆前判堵；rear＝車後也堵。回 session
+    local function arm(rear)
+        ev, shown, gone = {}, {}, {}
+        checkTrue(armDrive(), "(nw) 啟動")
+        for _, y in ipairs(WALL) do drive.putSolid(20, y, "harness_wall_" .. y) end
+        for _, y in ipairs({ -1, 0, 1 }) do
+            if rear then drive.putSolid(7, y, "harness_rearwall_" .. y) else drive.clearCell(7, y) end
+        end
+        dveh._x, dveh._y = 11, 0
+        setHeading(dveh, 0)
+        driveTick(dp, dveh)
+        drive.scanRound()
+        dveh._speed = 0
+        driveReset(dveh)
+        driveTick(dp, dveh)
+        drive.wideRounds(true)
+        local s = D.debugSession(0)
+        s.diag = true
+        return s
+    end
+    -- 停等到問完改道、被拒
+    local function refused(rear)
+        local s = arm(rear)
+        local t12 = nowMs + 12000
+        step(6000) -- blocked-retry：後方堵＝倒不了（soft fail）
+        nowMs = t12
+        step(0)
+        return s
+    end
+
+    local s = refused(true)
+    checkTrue(s.noRoadX ~= nil and s.blockRetryDone == true and #ev == 0, "(nw) 剛問完沒有別條路：還沒說（"
+        .. tostring(s.noRoadX) .. "／" .. tostring(s.blockRetryDone) .. "）")
+    local v0 = #drive.voiceLog
+    step(200)
+    checkEq(#ev, 0, "(nw) 不到 0.5 秒不說")
+    step(400)
+    checkTrue(#ev == 1 and ev[1].phase == "hint" and #shown == 1 and shown[1].kind == "bad", "(nw) 0.5 秒後說一次（事件 "
+        .. #ev .. "、通知 " .. #shown .. "）")
+    checkTrue(ev[1] ~= nil and ev[1].ms >= 12000 and ev[1].ms < 13500 and shown[1].holdMs == 15000 and lastHalo ~= nil
+        and lastHalo.kind == "bad", "(nw) 頭上也有同一句、右上通知撐得到交還（已等 " .. tostring(ev[1] and ev[1].ms) .. " ms、停留 "
+        .. tostring(shown[1] and shown[1].holdMs) .. "）")
+    checkEq(#drive.voiceLog, v0, "(nw) 提示不配語音")
+    step(600)
+    step(600)
+    checkTrue(#shown == 1 and D.isActive(0), "(nw) 之後不重複、還在試（沒有提早交還）")
+    step(1500)
+    checkTrue(not D.isActive(0) and #ev == 2 and ev[2].phase == "clear" and ev[2].why == "stop" and gone[1] == shown[1],
+        "(nw) 15 秒照舊交還、通知收掉（" .. tostring(ev[2] and ev[2].why) .. "）")
+
+    -- (nw-go) 說完之後牆拆了：車開得走，收掉；再堵在同一處不重說；開到別處前後又堵（那裡沒問過改道）不拿舊答案來說
+    s = refused(true)
+    step(600)
+    checkEq(#shown, 1, "(nw-go) 前提：說過一次")
+    for _, y in ipairs(WALL) do drive.clearCell(20, y) end
+    for _ = 1, 3 do drive.scanRound(true) end -- 判淨空要連續幾輪
+    checkTrue(s.blocked == false and #ev == 2 and ev[2].why == "moved" and #gone == 1, "(nw-go) 開得走就收掉（"
+        .. tostring(ev[2] and ev[2].why) .. "）")
+    local function again(wallX, carX, rearX) -- 牆放在 wallX、車停 carX、後牆 rearX：等到倒不了、再多停 2 秒
+        for _, y in ipairs(WALL) do drive.putSolid(wallX, y, "harness_wall_" .. y) end
+        for _, y in ipairs({ -1, 0, 1 }) do
+            drive.clearCell(7, y)
+            drive.putSolid(rearX, y, "harness_rearwall_" .. y)
+        end
+        dveh._x = carX
+        dveh._speed = 0
+        s.waitAccumMs, s.waitTickMs, s.blockRetryDone = 0, 0, false -- 車真的前進過（waitProgressed 歸零的三個）
+        driveReset(dveh)
+        driveTick(dp, dveh)
+        drive.scanRound(true)
+        drive.wideRounds(true)
+        for _ = 1, 9 do step(1000) end
+        for _, y in ipairs(WALL) do drive.clearCell(wallX, y) end
+        for _, y in ipairs({ -1, 0, 1 }) do drive.clearCell(rearX, y) end
+        return D.isActive(0) and s.mode == "follow" and s.blocked and s.blockRetryDone and s.noRoadX ~= nil
+    end
+    checkTrue(again(20, 11, 7) and #ev == 2 and #shown == 1, "(nw-go) 同一處再堵：不重說（事件 " .. #ev .. "）")
+    for _ = 1, 3 do drive.scanRound(true) end
+    checkTrue(again(40, 31, 27) and #ev == 2 and #shown == 1, "(nw-go) 別處又堵、那裡沒問過改道：不說（事件 " .. #ev .. "）")
+    s.noRoadX = s.blockHitX
+    s.blocked, s.blockRetryDone, s.noWaySince = true, true, nil
+    D.noWayHint(s, 0, dveh, nowMs, true)
+    D.noWayHint(s, 0, dveh, nowMs + 600, true)
+    checkEq(#shown, 2, "(nw-go) 前提：別處如果也問過、沒有路，就會再說一次")
+    D.stop(0, nil)
+
+    -- (nw-ask) 沒真的問到＝不算問過；倒車或換線（離開跟線）就收掉
+    s = refused(true)
+    s.blocked = false
+    local okA, whyA = D.requestDetour(0)
+    checkTrue(okA == false and whyA == "not-blocked" and s.noRoadX == nil, "(nw-ask) 沒在判堵時按改道：不算問過（"
+        .. tostring(whyA) .. "）")
+    D.stop(0, nil)
+    s = refused(true)
+    step(600)
+    checkTrue(s.noWayOn == true, "(nw-ask) 前提：通知掛著")
+    s.mode, s.settleUntil = "settle", nowMs + 5000
+    step(10)
+    checkTrue(s.noWayOn == false and ev[#ev].why == "settle" and gone[#gone] == shown[#shown], "(nw-ask) 倒車、換線：收掉（"
+        .. tostring(ev[#ev].why) .. "）")
+    D.stop(0, nil)
+
+    -- (nw-back) 後方淨空：問完被拒的下一步是倒車，不說
+    s = arm(false)
+    step(11000)
+    checkTrue(s.noRoadX ~= nil and s.blockRetryDone ~= true, "(nw-back) 前提：問完沒有別條路、還能倒車")
+    step(100)
+    step(100)
+    checkTrue(s.mode ~= "follow" or s.recoverWhy ~= nil, "(nw-back) 真的接著倒車（" .. tostring(s.mode) .. "）")
+    for _ = 1, 4 do step(200) end
+    checkEq(#ev, 0, "(nw-back) 還要倒車：不說")
+    D.stop(0, nil)
+
+    -- (nw-off) 改道選項關：沒問過，不說
+    auto = false
+    refused(true)
+    step(600)
+    step(600)
+    checkEq(#ev, 0, "(nw-off) 沒問過別條路：不說")
+    D.stop(0, nil)
+    auto = true
+
+    -- (nw-not) 同一個停等狀態逐一改一件事：都不說；全部還原後會說（證明不是別的條件擋著）
+    s = refused(true)
+    s.noWaySince = nil
+    local function says(stopped)
+        local n0, t = #ev, nowMs
+        D.noWayHint(s, 0, dveh, t, stopped ~= false)
+        D.noWayHint(s, 0, dveh, t + 600, stopped ~= false)
+        s.noWaySince = nil
+        return #ev > n0
+    end
+    local rear0 = s.rearStatus
+    s.rearStatus = "clear" -- 後方堵住的另外驗（nw-shut）
+    checkTrue(not says(false), "(nw-not) 車還沒停住")
+    for _, c in ipairs({
+        { "followHold", true, "會車、動物、玩家停等" }, { "areaWaitActive", true, "等前方區域載入" },
+        { "returnHold", true, "回線停等" }, { "recoverWhy", "blocked-retry", "正要倒車" },
+        { "blockRetryDone", false, "還會再倒車" }, { "banFromRecovery", true, "碰撞後還會再試倒車" }, { "noRoadX", nil, "找到別條路" },
+        { "softHoldKind", "player", "前面有玩家" }, { "detourWait", { site = "sticky" }, "改道還在算" }, { "pendingDetour", true, "改道待換" },
+        { "cornerCutTried", { wait = "wide", due = nowMs }, "轉角外圈還沒判完" }, { "wideClearAt", s.episodeAttempts, "寬帶待確認" },
+        { "thinHold", { att = s.episodeAttempts }, "轉角窄線還沒放行" }, { "cutDefer", { thru = true }, "停下來看出口" },
+        { "pendingRouteWhy", "cut", "改線待換" }, { "intentShadow", "GO", "正要前進" },
+        { "wideJudged", -1, "寬帶還沒判完" }, { "blocked", false, "沒有判堵" }, { "summon", {}, "召喚" },
+    }) do
+        local was = s[c[1]]
+        s[c[1]] = c[2]
+        checkTrue(not says(), "(nw-not) " .. c[3] .. "（" .. c[1] .. "）：不說")
+        s[c[1]] = was
+    end
+    -- 倒車後換成被別的東西擋住：車還在問改道的地方＝問過；車和堵點都不在那裡＝沒問過
+    local bx0, cx0 = s.blockHitX, s.noRoadCX
+    s.blockHitX = bx0 - 12
+    checkTrue(says(), "(nw-not) 車還在問的地方、換成別的堵點：會說")
+    s.noWayOn, s.noWayX, s.noWayY, s.noWaySince, s.noRoadCX = false, nil, nil, nil, cx0 - 12
+    checkTrue(not says(), "(nw-not) 車和堵點都離開問的地方：不說")
+    s.blockHitX, s.noRoadCX = bx0, cx0
+    s.blockRetryDone, s.banFromRecovery, s.episodeAttempts, s.wideJudged = false, true, 3, 3
+    s.noWayX = nil
+    checkTrue(says(), "(nw-not) 倒車額度用完：碰撞後的恢復也不會再倒，會說")
+    s.noWayOn, s.noWayX, s.noWayY, s.noWaySince = false, nil, nil, nil
+    -- (nw-shut) 碰撞後的恢復：在這裡探過後方、確定堵住＝不會再倒車。貼著東西（STOP）不會問改道，停滿 5 秒就說；沒貼著要問過改道。
+    --   違規證明：每一列各對應 Drive.noWayHint 的一個條件，拿掉就紅
+    local keepRoad, keepWait = s.noRoadX, s.waitAccumMs
+    checkEq(rear0, "hard", "(nw-shut) 前提：這個情境後方真的堵住")
+    for _, c in ipairs({ -- 說不說、意圖、貼著、後方、探的位置差、倒車次數、已等、問過改道、判堵
+        { true, "STOP", true, "hard", 0, 1, 5000, false, true, "貼著東西、後方堵住：沒問過改道也說" },
+        { true, "STOP", true, "hard", 0, 1, 5000, false, false, "貼著東西但規劃沒判堵：照樣說" },
+        { true, "STOP", true, "clear", 0, 3, 5000, false, true, "貼著東西、倒車額度用完：說" },
+        { true, "WAIT", false, "hard", 0, 1, 5000, true, true, "沒貼著、問過改道、後方堵住：說" },
+        { false, "WAIT", false, "hard", 0, 1, 5000, false, true, "沒貼著、還沒問過改道" },
+        { false, "WAIT", false, "hard", 0, 1, 4900, true, true, "沒貼著、還沒停滿 5 秒" },
+        { false, "STOP", true, "hard", 0, 1, 4900, false, true, "貼著、還沒停滿 5 秒" },
+        { false, "STOP", true, "clear", 0, 3, 4900, false, true, "倒車額度用完、還沒停滿 5 秒" },
+        { false, "STOP", true, "clear", 0, 1, 5000, false, true, "後方沒堵、還會再倒車" },
+        { false, "STOP", true, "unloaded", 0, 1, 5000, false, true, "後方還沒載入" },
+        { false, "STOP", true, "hard", 1.5, 1, 5000, false, true, "後方是在別處探的" },
+        { false, "GO", true, "hard", 0, 1, 9000, false, true, "正要前進" },
+    }) do
+        s.intentShadow, s.currentBlocked, s.rearStatus, s.rearX, s.rearY = c[2], c[3], c[4], dveh._x + c[5], dveh._y
+        s.episodeAttempts, s.wideJudged, s.waitAccumMs, s.noRoadX, s.blocked = c[6], c[6], c[7], c[8] and keepRoad or nil, c[9]
+        checkEq(says(), c[1], "(nw-shut) " .. c[10])
+        s.noWayOn, s.noWayX, s.noWayY, s.noWaySince = false, nil, nil, nil
+    end
+    -- (nw-near-not) 起步近物限速按住的狀態逐一改一件事。違規證明：Drive.nearHeld 拿掉判堵或停滯時間、blockerDriven 拿掉車頭前那格＝紅
+    s.intentShadow, s.currentBlocked, s.rearStatus, s.rearX, s.rearY, s.noRoadX = "WAIT", false, "hard", dveh._x, dveh._y, nil
+    s.episodeAttempts, s.wideJudged, s.waitAccumMs = 1, 1, 6000
+    local function near(blocked, ms)
+        s.blocked, s.startNearSince = blocked, nowMs - ms
+        local r = says()
+        s.noWayOn, s.noWayX, s.noWayY, s.noWaySince = false, nil, nil, nil
+        return r
+    end
+    checkTrue(not near(true, 3000), "(nw-near-not) 已經判堵、還沒問過改道：10 秒時才會問，不搶先說")
+    checkTrue(not near(false, 300), "(nw-near-not) 剛倒完車、停滯還沒滿 1 秒：不說")
+    s.forceBrakeWhy, s.forceBrakeUntil = "unstick-stop", nowMs + 500
+    checkTrue(not near(false, 3000), "(nw-near-not) 倒車前就起算、倒完輪子還鎖著：不說")
+    s.forceBrakeWhy, s.forceBrakeUntil = nil, 0
+    local fv = drive.putVehicle(14, 3, true) -- 斜前方：不在判堵點旁邊，也不在車頭正前方
+    fv.getDriver = function() return {} end
+    s.frontHitX, s.frontHitY = 14.5, 2.5
+    checkTrue(not near(false, 3000), "(nw-near-not) 按住車頭的那台有人駕駛：不說")
+    s.noRoadX = keepRoad
+    checkTrue(not near(true, 3000), "(nw-near-not) 遠處判堵也問過改道，但按住車頭的那台有人駕駛：不說")
+    drive.clearVehicle(14, 3)
+    checkTrue(near(true, 3000), "(nw-near-not) 同上、那台沒人：會說")
+    s.noRoadX = nil
+    checkTrue(near(false, 3000), "(nw-near-not) 都還原：會說")
+    s.startNearSince = 0
+    s.noRoadX, s.rearStatus, s.waitAccumMs, s.intentShadow, s.currentBlocked, s.blocked = keepRoad, rear0, keepWait, "WAIT", false, true
+    s.blockRetryDone, s.banFromRecovery, s.episodeAttempts, s.wideJudged = true, false, 0, 0
+    local realGate, bx, by = D.gateShutCell, s.blockHitX, s.blockHitY
+    D.gateShutCell = function() return 20, 0 end
+    checkTrue(not says(), "(nw-not) 等 Knox Pass 開門：不說")
+    D.gateShutCell = realGate
+    local cx, cy = math.floor(bx), math.floor(by)
+    local cv = drive.putVehicle(cx + 1, cy, true)
+    cv.getDriver = function() return cv._driver end
+    cv._driver = {}
+    checkTrue(D.blockerDriven(s, dveh) and not says(), "(nw-not) 擋路的車有人駕駛：不說")
+    -- 判堵解除後錨會留著。違規證明：有舊錨就不看接觸點、不看判堵還在不在＝紅
+    s.blocked, s.currentBlocked, s.blockHitX, s.footprintHitX, s.footprintHitY = false, true, bx - 8, bx, by
+    checkTrue(D.blockerDriven(s, dveh), "(nw-not) 沒判堵、車身貼著有人開的車：舊的判堵錨在別處也認得")
+    s.blockHitX, s.footprintHitX = bx, bx - 8
+    checkTrue(not D.blockerDriven(s, dveh), "(nw-not) 判堵已經解除：舊錨那台車不算")
+    s.blocked, s.currentBlocked, s.blockHitX, s.blockHitY, s.footprintHitX, s.footprintHitY = true, false, bx, by, nil, nil
+    cv._driver = nil
+    checkTrue(not D.blockerDriven(s, dveh) and says(), "(nw-not) 同一台車沒人＝廢車：會說")
+    drive.clearVehicle(cx + 1, cy)
+
+    -- (nw-yield) 說過之後玩家接手（待命恢復）：收掉
+    local ms0 = drive.resumeMs
+    drive.resumeMs = 2000
+    checkTrue(s.noWayOn == true, "(nw-yield) 前提：通知掛著")
+    D.handleManual(s, dveh, 0, dp, nowMs)
+    checkTrue(s.mode == "yield" and s.noWayOn == false and ev[#ev].why == "yield", "(nw-yield) 玩家接手：收掉（"
+        .. tostring(ev[#ev] and ev[#ev].why) .. "）")
+    drive.resumeMs = ms0
+    D.stop(0, nil)
+
+    -- (nw-touch) 從頭跑：車頭貼著東西、車尾也堵住（渡鴉溪小車實機 khp2／khc2 第 3 趟都沒提示）→ 停滿 5 秒後說一次、15 秒照舊交還。
+    --   違規證明：Drive.noWayHint 拿掉 touching、呼叫端只傳 blockedStop＝紅
+    for _, judged in ipairs({ true, false }) do -- judged=false：貼著東西，但規劃線判得過（沒有判堵）
+        local tag = judged and "判堵" or "沒判堵"
+        s = arm(true)
+        drive.putSolid(13, 0, "harness_touch")
+        ev, shown = {}, {}
+        local contact = 0
+        for _ = 1, 40 do
+            if not D.isActive(0) then break end
+            driveReset(dveh)
+            drive.scanRound(true)
+            if not judged then s.blocked = false end
+            if step(500) and s.currentBlocked then contact = contact + 1 end
+        end
+        checkTrue(contact > 10 and #shown == 1 and ev[1] and ev[1].ms >= 5000 and ev[1].ms <= 8500, string.format(
+            "(nw-touch) 貼著東西又退不了（%s）：說一次（接觸 %d 次、提示 %d 次、已等 %s ms）", tag, contact, #shown, tostring(ev[1] and ev[1].ms)))
+        local last = ev[#ev] or {}
+        checkTrue(not D.isActive(0) and #ev == 2 and last.why == "stop" and last.ms >= 15000 and last.ms <= 15500,
+            "(nw-touch) 停等滿 15 秒照舊交還、通知收掉（" .. tag .. "／" .. tostring(last.why) .. "／" .. tostring(last.ms) .. " ms）")
+        drive.clearCell(13, 0)
+    end
+    -- (nw-near) 有路線、沒判堵，但斜著停、車頭 1 m 多有東西，起步近物限速把車按住（渡鴉溪小車實機 kv1 第 3 趟、kw1 第 4 趟都沒提示）：
+    -- 車尾也堵＝說一次、15 秒照舊交還；車尾空＝自己倒車、不說。違規證明：Drive.noWayHint 拿掉 nearHeld、呼叫端只傳 blockedStop、nearHeld 只認沒判堵＝紅
+    -- far＝路在 25 m 外整排擋死、改道也被拒：車還沒開到那個停止線就被按住（kw3 第 7 趟）
+    for _, c0 in ipairs({ { true }, { true, true }, { false } }) do
+        local rear, far = c0[1], c0[2]
+        s = arm(rear)
+        for _, y in ipairs(WALL) do
+            drive.clearCell(20, y)
+            if far then drive.putSolid(36, y, "harness_wall_" .. y) end
+        end
+        for _, c in ipairs({ { 7, -2 }, { 7, -3 }, { 8, -3 }, { 8, -2 } }) do
+            if rear then drive.putSolid(c[1], c[2], "harness_near_rear") end
+        end
+        drive.putSolid(14, 2, "harness_near")
+        D.stop(0, nil)
+        checkTrue(armDrive(0.6), "(nw-near) 啟動")
+        s = D.debugSession(0)
+        s.diag = true
+        dveh._x, dveh._y, dveh._speed = 11, 0, 0
+        ev, shown = {}, {}
+        local held, backed = 0, false
+        for _ = 1, 60 do
+            if not D.isActive(0) or backed then break end
+            driveReset(dveh)
+            drive.scanRound(true)
+            step(50)
+            backed = s.mode == "unstick"
+            if s.blocked == (far == true) and not (far and D.blockedAtStop(s, 11, 0)) and not s.currentBlocked and s.startNearCap and s.intentShadow == "WAIT" then held = held + 1 end
+        end
+        local nl = ev[#ev] or {}
+        checkTrue(s.frontHitX == 14.5 and s.frontHitY == 2.5, "(nw-near) 記下按住車頭的那個東西在哪（" .. tostring(s.frontHitX) .. "）")
+        checkTrue(held > 2, "(nw-near) 前提：沒接觸、沒停在停止線，被起步近物限速按住（遠處擋死 " .. tostring(far) .. "，" .. held .. " 次，" .. tostring(s.lastCapReason) .. "／" .. tostring(s.intentShadow) .. "）")
+        if rear then
+            checkTrue(#shown == 1 and #ev == 2 and ev[1].ms >= (far and 10000 or 5000) and ev[1].ms < (far and 12000 or 7000) and nl.why == "stop"
+                and nl.ms >= 15000 and nl.ms <= 15500, string.format(
+                "(nw-near) 車頭貼太近起步不了、車尾也堵：說一次、15 秒交還（提示 %d 次、已等 %s ms、收掉 %s／%s）", #shown,
+                tostring(ev[1] and ev[1].ms), tostring(nl.why), tostring(nl.ms)))
+        else
+            checkTrue(backed and #shown == 0, "(nw-near) 車尾空：自己倒車、不說（" .. tostring(s.mode) .. "／" .. #shown .. "）")
+            -- 倒車才剛起步後方就冒出東西、一寸沒退成（渡鴉溪空路小車實機 kx3 第 3 趟）：和起步前就探不通一樣，會說
+            for _, c in ipairs({ { 7, -2 }, { 7, -3 }, { 8, -3 }, { 8, -2 } }) do drive.putSolid(c[1], c[2], "harness_near_rear") end
+            for _ = 1, 80 do
+                if not D.isActive(0) then break end
+                driveReset(dveh)
+                drive.scanRound(true)
+                step(50)
+            end
+            checkTrue(#shown == 1 and s.rearX == 11, "(nw-near) 倒車一起步就被擋、退不了：說一次（" .. #shown .. " 次，後方 "
+                .. tostring(s.rearStatus) .. "／" .. tostring(s.rearX) .. "）")
+        end
+        D.stop(0, nil)
+        for _, y in ipairs(WALL) do drive.clearCell(36, y) end
+        for _, c in ipairs({ { 7, -2 }, { 7, -3 }, { 8, -3 }, { 8, -2 }, { 14, 2 } }) do drive.clearCell(c[1], c[2]) end
+        setHeading(dveh, 0)
+    end
+    -- (nw-stale) 停等時倒車失敗（後方堵）記下位置；後車開走、車頭才碰到東西＝新的接觸，要重新探過後方才算
+    --   違規證明：banRecoveryLane 不清 s.rearX＝紅；倒車起手探清楚還留著位置＝紅
+    s = arm(true)
+    step(6000)
+    checkTrue(s.rearX ~= nil and s.banFromRecovery == false, "(nw-stale) 前提：停等時倒車失敗，記下位置（" .. tostring(s.rearStatus) .. "）")
+    drive.putSolid(13, 0, "harness_touch")
+    for _, y in ipairs({ -1, 0, 1 }) do drive.clearCell(7, y) end
+    driveReset(dveh)
+    drive.scanRound(true)
+    checkTrue(s.currentBlocked == true and s.banFromRecovery == true and s.rearX == nil, "(nw-stale) 新的接觸：舊位置作廢（"
+        .. tostring(s.currentBlocked) .. "／" .. tostring(s.rearX) .. "）")
+    s.rearX = dveh._x
+    for _ = 1, 8 do
+        driveReset(dveh)
+        if s.mode == "unstick" then break end
+        step(500)
+    end
+    checkTrue(s.mode == "unstick" and s.rearX == nil and #shown == 0, "(nw-stale) 後方空了：自己倒車、不說（" .. tostring(s.mode) .. "／"
+        .. tostring(s.rearX) .. "／" .. #shown .. "）")
+    drive.clearCell(13, 0)
+    D.stop(0, nil)
+    -- (nw-arrive) 掛著提示時到站：收掉
+    s = arm(true)
+    s.noWayOn, s.mode = true, "arrive"
+    ev = {}
+    step(100)
+    checkEq(ev[1] and ev[1].why, "arrive", "(nw-arrive) 到站：收掉")
+    D.stop(0, nil)
+
+    for _, y in ipairs(WALL) do drive.clearCell(20, y) end
+    for _, y in ipairs({ -1, 0, 1 }) do drive.clearCell(7, y) end
+    MDADDiagnostics.event, MDADDiagnostics.sample, MDADDiagnostics.toastNow, MDADDiagnostics.toastDismiss, MDAD.HUD.autoDetour =
+        realEvent, realSample, realToast, realDismiss, oldAuto
+    HaloTextHelper.addBadText = realHalo
+end
+drive.scenarioNoWay()
+
 -- (once) 1109：自動改道與停等預算出口同一幀成立只問主 MOD 一次（E2E Knox Pass autodrive-mp stuck=1：倒車三次後寬帶
 --   判完那幀 waitAccumMs 已過 WAIT_TIMEOUT_MS——寬限 Drive.wideJudgePending 讓預算出口等到這幀——舊制先問 auto、同幀
 --   預算出口又問 stuck：主 MOD 算兩次、多記一筆事件、多扣一次交還前改道額度）。預算到期＝只走交還前改道
@@ -14951,6 +15352,33 @@ local function scenarioChain()
         checkTrue(st.blocked ~= true, "(c9h) 不進 blocked 停等")
         checkTrue(type(st.dodgeDeferCap) == "number" and st.dodgeDeferCap > 5,
             "(c9h) 對群起點套煞停 envelope、群還遠不是 0（cap=" .. tostring(st.dodgeDeferCap) .. "）")
+        -- (c9h-look) 同一個現場，但車是為了看轉角出口停住的（1227z）：就地判堵、不放車往前滑。違規證明：不看 cutDefer.thru＝紅
+        do
+            local oldDefer, oldLook = MDAD.Drive.cutDefer, MDAD.Drive.cutStopNote
+            MDAD.Drive.cutDefer = function(s2, _, _, _, a2)
+                s2.dodgeBlockReason, s2.blockSteepM, s2.cutDefer = "cut", -1, { thru = true, att = s2.episodeAttempts, x = 1e6, y = 0, kx = 1e6, ky = 0, b = 1e9 }
+                return "blocked", a2
+            end
+            MDAD.Drive.cutStopNote = function() end
+            local over = nil
+            local realOver = MDAD.Drive.cutLookOver
+            MDAD.Drive.cutLookOver = function() return over end
+            drive.putSolid(41, 0, "harness_c9h_look")
+            release = capture()
+            stepTo(21.5, stayLane + (stayLane < 0 and 0.8 or -0.8)) -- 車離停留線 0.8 m：重錨那條出口也會搶
+            st = release()
+            local pm0, bl0 = st.planMode, st.blocked
+            -- 看完了、上一輪的理由還留著「cut」：照舊 stay-hold。違規證明：看 dodgeBlockReason 而不看這一刻還在不在看＝紅
+            over, st.blocked, st.laneChained = "tried", false, true
+            release = capture()
+            stepTo(21.7, stayLane + (stayLane < 0 and 0.8 or -0.8))
+            st = release()
+            MDAD.Drive.cutDefer, MDAD.Drive.cutStopNote, MDAD.Drive.cutLookOver = oldDefer, oldLook, realOver
+            checkTrue(pm0 == "blocked" and bl0 == true and st.planMode == "stay-hold",
+                "(c9h-look) 為看出口停住＝判堵、看完就照舊（實得 " .. tostring(pm0) .. "、" .. tostring(st.planMode) .. "）")
+            drive.clearCell(41, 0)
+            st.cutDefer, st.blocked, st.laneChained = nil, false, true
+        end
         for y = -7, 7 do drive.clearCell(40, y) end
         -- (c9h2) 群起點在 c 之前（停留 lane 本身被擋）：不 stay-hold，走一般 blocked（0905c：
         --        st174,068 群在車前、envelope 算 0、車停在 c 前 26 秒不 blocked 不倒車）
@@ -16515,6 +16943,23 @@ do
         s.waitAccumMs, s.waitTickMs = wait, tick
     end
     drive.scenarioTowFixed()
+    -- (retry-look) 還在看轉角的出口（cutDefer.thru，等人時可以超過 5 秒）：不倒車、不自動改道，看完照舊。違規證明：不看 cutDefer.thru＝紅
+    function drive.scenarioRetryLook()
+        local s, Dr, oldAuto = MDAD.Drive.debugSession(0), MDAD.Drive, MDAD.HUD.autoDetour
+        local wait, tick, realEnd, realHold, seen = s.waitAccumMs, s.waitTickMs, Dr.cutLookEnd, Dr.cutLookHold, {}
+        Dr.cutLookEnd, Dr.cutLookHold = function() return false end, function() return "blocked" end
+        s.cutDefer = { thru = true, att = s.episodeAttempts, x = 1e6, y = 0, kx = 1e6, ky = 0, b = 1e9 }
+        for i, auto in ipairs({ true, false }) do
+            MDAD.HUD.autoDetour = function() return auto end
+            s.detourTried, s.waitAccumMs, s.waitTickMs = false, MDAD.Drive.debugTune().AUTO_DETOUR_MS + 500, nowMs
+            driveTick(dp, dveh)
+            seen[i] = s.mode .. "/" .. tostring(s.recoverWhy) .. "/" .. tostring(s.detourTried)
+        end
+        checkEq(table.concat(seen, " "), "follow/nil/false follow/nil/false", "(retry-look) 看完之前不倒車、不改道")
+        Dr.cutLookEnd, Dr.cutLookHold, MDAD.HUD.autoDetour = realEnd, realHold, oldAuto
+        s.cutDefer, s.detourTried, s.waitAccumMs, s.waitTickMs = nil, false, wait, tick
+    end
+    drive.scenarioRetryLook()
     nowMs = nowMs + 5100 - MDAD.Drive.debugSession(0).waitAccumMs -- 累計 5.1 秒：blocked-retry 出手
     driveReset(dveh)
     driveTick(dp, dveh)
@@ -33015,6 +33460,16 @@ function drive.scenario0929p()
                 and not hold("tow", {}) and not hold("dodgeWide", false) and not hold("dodging", false)
                 and not hold("pendingDetour", true) and not hold("pendingRouteWhy", "detour"),
             "(wide-route) 只延後同目標同版本的偏航重算；拖車、一般帶繞行、換目標、改道請求照收")
+        -- (cut-route) 1228r：走在路外的轉角改線還沒併回原路＝同樣先不收。違規證明：拿掉 cut 那段＝紅
+        local function cutHold(k, v, offA)
+            local t = { lastSNow = 39, routeFarSince = 0, cornerCut = { joinS = 40 }, dodging = offA ~= nil, fstate = { offA = offA } }
+            if k == "rev" or k == "joinS" then t.cornerCut[k] = v elseif k then t[k] = v end
+            return MDAD.Drive.holdWideReroute(t, true, true)
+        end
+        checkTrue(cutHold() and not cutHold("rev", true) and not cutHold("joinS", nil) and not cutHold("mode", "yield")
+                and not cutHold("tow", {}) and not cutHold("pendingDetour", true) and not cutHold("lastSNow", 40) and not cutHold("routeFarSince", 1),
+            "(cut-route) 併回原路前不收偏航重算；倒過車、一般帶內的改線、玩家接手、拖車、改道、已經併回、車離線太遠照收")
+        checkTrue(cutHold("lastSNow", 45, 38) and not cutHold("lastSNow", 45, 41), "(cut-route) 併回前開始的繞行走完才收，併回後才開始的不擋")
     end
     MDAD.Drive.stop(0, nil)
     for x = 40, 42 do for y = -6, 6 do drive.clearCell(x, y) end end
@@ -34258,10 +34713,14 @@ function drive.scenario1004e()
             and not s.blocked and not s.dodging,
         "(near) start-near 帽 < MIN_EXEC：意圖 WAIT、不抬回 8（cap=" .. tostring(nearCap) .. " intent="
         .. tostring(nearIntent) .. " reg=" .. tostring(nearReg) .. " reason=" .. tostring(s.lastCapReason) .. "）")
+    local cut = { kx = -100, ky = 0, ix = 1, iy = 0, ox = 1, oy = 0, uB = 900, uM = 1000, passU = 0, keepU = 1000 }
+    s.cornerCut = cut
     drive.stallFrames(MDAD.Drive.debugTune().START_NEAR_STALL_MS + 300)
     driveReset(dveh)
     driveTick(dp, dveh)
     driveTick(dp, dveh)
+    s.cornerCut = nil
+    checkTrue(cut.rev == true, "(near) 持有改線時倒車：記下走不完（偏航重算照收）")
     local recEv = lastEvent("progress", "recover")
     checkTrue(s.mode == "unstick" and recEv ~= nil and recEv.why == "start-near",
         "(near) 停住 START_NEAR_STALL_MS：請求倒車讓空間（mode=" .. tostring(s.mode) .. " why="
@@ -40144,6 +40603,18 @@ function drive.scenarioCornerCut()
                     "%.2f→%.2f", sA, sZ) .. "、why=" .. tostring(why3) .. "、comp " .. tostring(c3 and c3.comp) .. "）")
         end
     end
+    -- (cut-seen) 外圈的掃掠窗往 K 縮（T 在 K 前）：擋住車的那個點落在窗尾外時，掃掠延到它，不收正對著它的線（卡 #693）
+    do
+        local s1 = arm()
+        local g = gOf(s1)
+        g.uH = g.zarm + s1.bodyReach + s1.vehicleProfile.halfL - 0.5
+        snap(s1, { { 62.5, -g.uH } })
+        local why1 = Dr.cornerCutTry(s1, g, 2.5, 2.5, 9, 9)
+        g.uH, g.fails = nil, nil
+        local why0 = Dr.cornerCutTry(s1, g, 2.5, 2.5, 9, 9)
+        checkTrue(why0 == nil and why1 == "sweep", "(cut-seen) 錨在窗尾外：掃到它、不收（沒給錨 " .. tostring(why0)
+            .. "、給了 " .. tostring(why1) .. "）")
+    end
     -- (cut-wall) 出臂窗尾之後的整寬牆（Drive.cutOutWall，1114m 從 cornerCutTry 拆出）＝不收（why=wall）；同一條線拿掉牆就收。
     --   牆在出臂 y −30（掃掠線尾之後，掃掠與覆蓋都碰不到）橫跨整個帶寬。違規證明：拿掉 wall 檢查＝紅（1017j 起就沒有測試鎖它）。
     do
@@ -40284,9 +40755,28 @@ function drive.scenarioCornerCut()
     noCut("(cut-move) 車速 ≥ WIDE_SCAN_KMH", "moving", function() dveh._speed = T.WIDE_SCAN_KMH end)
     noCut("(cut-move) 寬帶沒武裝／不是寬帶完整快照", "wide", function(s1) s1.sensor.wideDone = false end)
     noCut("(cut-move) 已有別的路線改寫待辦（改道）", "pending", function(s1) s1.pendingDetour = true end)
-    noCut("(cut-skip) 錨沿入臂在臂長外 1m", "zone", function(s1)
+    noCut("(cut-skip) 錨沿入臂在 CUT_ARM_M 外 1m", "zone", function(s1) s1.blockHitX = 60 - T.CUT_ARM_M - 1 end)
+    do -- 錨在臂長外 1m、CUT_ARM_M 內：內外圈照舊不試，只試看出口的那種（1227x）
+        local s1 = arm()
+        snap(s1, POSTS)
         s1.blockHitX = 60 - Dr.cutArm(s1.vehicleProfile.rMin * T.KIN_PROOF_RMIN_K, math.pi / 2, s1.bodyReach) - 1
-    end)
+        clearEv()
+        Dr.cornerCutPlan(s1, dveh, 0)
+        local pl = cutEv("plan")
+        checkTrue(#pl == 1 and pl[1].side == "thru" and #cutEv("skip") == 0, "(cut-skip) 錨沿入臂在臂長外 1m：只試看出口的（plan "
+            .. #pl .. " side=" .. tostring(pl[1] and pl[1].side) .. "）")
+        -- 同一次嘗試先在轉角區內判過內圈、還在等外圈，錨才移到這裡：看出口的那種還沒試過，照試一次、之後不再試。違規證明：等外圈時不試＝紅
+        s1 = arm()
+        snap(s1, POSTS)
+        s1.blockHitX = 60 - Dr.cutArm(s1.vehicleProfile.rMin * T.KIN_PROOF_RMIN_K, math.pi / 2, s1.bodyReach) - 1
+        s1.cornerCutTried = { x = 60, y = 0, lvl = s1.sensor.wideDoneLevel or 1, att = s1.episodeAttempts, wait = "room", hx = s1.blockHitX, hy = s1.blockHitY }
+        clearEv()
+        Dr.cornerCutPlan(s1, dveh, 0)
+        local n1 = #cutEv("plan")
+        Dr.cornerCutPlan(s1, dveh, 0)
+        checkTrue(n1 == 1 and #cutEv("plan") == 1 and s1.cornerCutTried.wait == nil,
+            "(cut-skip) 等外圈時錨移到臂長外：看出口的照試一次（" .. n1 .. "、" .. #cutEv("plan") .. "）")
+    end
     noCut("(cut-skip) 錨在臂內但橫向出帶（|v|＞帶半寬 14）", "zone", function(s1) s1.blockHitX, s1.blockHitY = 55, 14.5 end)
     do -- 直路判堵（附近沒有 ≥45° 轉角）：不記 skip
         local s1 = arm()
@@ -40307,6 +40797,8 @@ function drive.scenarioCornerCut()
         checkTrue(i == 2 and why == nil and kd > zarm + 1 and math.abs(armR - zarm) < 0.05,
             "(cut-zone) RC 門口燈柱：直線距離 " .. string.format("%.2f", kd or -1) .. "＞臂長 " .. string.format("%.2f", zarm)
                 .. "，沿入臂投影在區內（why=" .. tostring(why) .. "）")
+        -- 小車的轉角區有下限（半徑 3 m），附近找轉角的範圍跟著（1228q）：出口離轉角 23 m 也認得。違規證明：用臂長找＝紅
+        checkEq((Dr.cornerZoneOf(pts, 5218, 15428, 5243.9, 15408.5, 2.212, 2.37, 7)), 2, "(cut-zone) 小車：23 m 外也認得這個轉角")
         i, _, _, _, why = Dr.cornerZoneOf(pts, 5226.5, 15413, 5231.6, 15407.6, R0, reach, 7)
         checkTrue(i == 2 and why == "zone", "(cut-zone) 同一點、帶半寬 7（側偏 8＞7）：出區、回 why=zone（" .. tostring(why) .. "）")
         i, _, _, _, why = Dr.cornerZoneOf(pts, 5217.96 + zarm + 1, 15405, 5231.6, 15407.6, R0, reach, 12)
@@ -40315,6 +40807,10 @@ function drive.scenarioCornerCut()
         checkTrue(i == 2 and why == "arm", "(cut-zone) 錨在出臂區內、車已過 K：why=arm（" .. tostring(why) .. "）")
         i = Dr.cornerZoneOf(pts, 5300, 15405, 5320, 15405, R0, reach, 12)
         checkEq(i, nil, "(cut-zone) 離轉角 82m：附近沒有轉角＝nil")
+        -- SmallCar（rMin 2.212、半寬 0.69＋半長 1.68；卡 #693）：出臂上 7.5m 的燈柱在區內，回傳的臂長照車自己的
+        i, _, _, armR, why = Dr.cornerZoneOf(pts, 5215.5, 15412.5, 5230, 15402, 2.212, 2.37, 12)
+        checkTrue(i == 2 and why == nil and math.abs(armR - Dr.cutArm(2.212, math.pi / 2, 2.37)) < 0.05 and armR < 7.5,
+            "(cut-zone) SmallCar：區長照迴轉半徑 3m 算、回傳的臂長不變（why=" .. tostring(why) .. "，arm " .. tostring(armR) .. "）")
     end
     -- (cut-once)：內側封死＝找不到；同 (K, 級, 嘗試) 不再試，嘗試／級變了才再試
     do
@@ -40351,13 +40847,13 @@ function drive.scenarioCornerCut()
         checkTrue(again == 0 and afterAtt == 1 and afterLvl == 2,
             "(cut-once) 同 (K, 寬帶級, 嘗試) 不再試；嘗試、寬帶級變了才再試（again=" .. again .. " att=" .. afterAtt
                 .. " lvl=" .. afterLvl .. "）")
-        -- (cut-ladder)：找不到時判堵階梯的狀態逐欄不變（cornerCutPlan 只寫 cornerCutTried／cutScratch）
+        -- (cut-ladder)：找不到時判堵階梯的狀態逐欄不變（cornerCutPlan 只寫 cornerCutTried／cutScratch／cutLooked）
         s1.episodeAttempts = s1.episodeAttempts + 1
         for k, v in pairs(s1) do before[k] = v end
         Dr.cornerCutPlan(s1, dveh, 0)
         local diff = {}
         for k, v in pairs(s1) do
-            if before[k] ~= v and k ~= "cornerCutTried" and k ~= "cutScratch" and k ~= "cutSkipSeen" and k ~= "sweepCount"
+            if before[k] ~= v and k ~= "cornerCutTried" and k ~= "cutScratch" and k ~= "cutLooked" and k ~= "cutSkipSeen" and k ~= "sweepCount"
                     and k ~= "sfP1" and k ~= "sfP2" and k ~= "sfP3" and k ~= "sfP4" and k ~= "sf0Tag" and k ~= "sf0Ph"
                     and k ~= "sf0X" and k ~= "sf0Y" and k ~= "sweepHitBody" and k ~= "sweepLogAt" then
                 diff[#diff + 1] = k
@@ -40973,6 +41469,10 @@ function drive.scenarioCutTail()
     local wall = {} -- 只封斜回段走得到的那一截，沒有封滿整個掃描帶
     for x = 47, 57 do wall[#wall + 1] = { x, -40, 0.5 } end
     local _, c2, e2, n2 = plan(row(45.5, 51.5), wall)
+    -- 違規證明：tailHit 清掉 wide（1228zd）＝紅。不走到底，但還在路外就收新線＝改線丟掉、車卡在第二道門前（渡鴉溪廢車全留離線 89/90 → 81/90）
+    checkTrue(c2 ~= nil and c2.tailHit and c2.keepU == c2.uM
+            and Dr.cornerCutRoute({ pts = { 60, -30, 60, -150 }, segSurface = { "paved" }, segWidth = { 8 } }, c2) ~= nil,
+        "(ct-all) 斜回段已知會撞：形狀照樣留到併回點、收新線也拼回（keepU " .. tostring(c2 and c2.keepU) .. "）")
     checkTrue(c0 ~= nil and c2 ~= nil and c2.lout == c0.lout and c2.uB == c0.uB and c2.tailHit == true and c2.outU == nil
             and e2.detail == "tail-hit" and e2.hitY == -40,
         "(ct-all) 斜回段整排擋死、拉長也過不了：照舊承諾、記下撞點、過完判定照舊（" .. say(c2, n2) .. "）")
@@ -41030,12 +41530,16 @@ function drive.scenarioCutTail()
     s4, c4 = onTail(32, 1, function(q) q.cutFreshK = { x = 60, y = 0 } end)
     checkTrue(s4.episodeAttempts == 1 and Dr.holdWideReroute(s4, true, true), "(ct-hold) 倒過一次車才承諾的改線：照樣走到底（次數 "
         .. tostring(s4.episodeAttempts) .. "）")
+    local ahead = { pts = { 60, dveh._y, 60, -150 }, segSurface = { "paved" }, segWidth = { 8 } } -- 偏航新線從車旁邊的路上起算
+    local spliced = Dr.cornerCutRoute(ahead, c4) ~= nil
     s4.episodeAttempts, s4.recoverWhy = 0, "blocked-retry"
     for _ = 1, 20 do
         nowMs = nowMs + 50
         driveTick(dp, dveh)
         if s4.mode == "unstick" then break end
     end
+    -- 違規證明：Drive.cutReversed 不清 c.wide＝紅（新線不經過原轉角，還是把走不完的改線拼回去）
+    checkTrue(spliced and Dr.cornerCutRoute(ahead, c4) == nil, "(ct-hold) 承諾後倒車：之後的新線不再拼回這條改線")
     local reversing, side = s4.mode, s4.unstickSide
     local took3 = reroute(s4)
     checkTrue(reversing == "unstick" and side == nil and s4.episodeAttempts == 1 and took3 and s4.cornerCut == nil and c4.outU == nil
@@ -41402,6 +41906,10 @@ function drive.scenarioExitArm()
     local old = { kx = -80, ky = 0, tx = -80, ty = 0, ox = 1, oy = 0, uB = 5, uM = 8, passU = 20, cap = 10 }
     local gotPast, sPast = ask(CAR, 4.8, -1.2, 6, 1, nil, function(q) q.cornerCut = old end)
     checkTrue(gotPast and sPast.cornerCut == nil and sPast.towExit ~= nil, "(ea-past) 開過的舊改線不擋換量法")
+    -- 過了放速度帽那一點、還走在路外沒併回的（keepU，看出口的線）：形狀還要用，不丟、不換量法。違規證明：exitArmTry 用 cutPassed 判＝紅
+    local thru = { kx = -80, ky = 0, tx = -80, ty = 0, ox = 1, oy = 0, uB = 5, uM = 95, passU = 20, keepU = 95, cap = 10 }
+    local gotThru, sThru = ask(CAR, 4.8, -1.2, 6, 1, nil, function(q) q.cornerCut = thru end)
+    checkTrue(not gotThru and sThru.cornerCut == thru and sThru.towExit == nil, "(ea-past) 還沒併回的看出口線：留著，不換量法")
     -- 路線繞一圈回來、離旁邊那條街只有 5 m：車在直路上，不能接到後面那條街（少開 287 m）
     local loop = route({ 4.8, -180, 4.83, -130, 4.93, 0, 94.98, 0.28, 110, 0.33, 110, 80, 40, 80, 40, 5.5, 90, 18.5 })
     no("旁邊是路線後段才會到的街", CAR, 40, 0.2, 0, 1, loop)
@@ -42677,9 +43185,10 @@ function drive.scenarioCutOuter()
         -- 併回點後 1 m 路線就轉 90°、走 8 m 再轉 90° 折回平行的街：車尾過併回點就放，折回去也不再限速（沿出臂投影一路變小）。
         --   p＝離併回點的（沿出臂, 橫向）與車頭（沿出臂, 橫向）。違規證明：只看投影、或過了不記住＝紅
         local function drive(ps)
-            if cut then cut.outDone = nil end
+            if cut then cut.outDone, cut.outS = nil, nil end
             local got = {}
             for _, p in ipairs(ps) do
+                st.lastSNow = p[5] or st.lastSNow
                 got[#got + 1] = tostring(cut and Dr.cutCap(st, 40, KX - (uM + p[1]), KY + p[2], -p[3], p[4]))
             end
             return table.concat(got, ",")
@@ -42695,6 +43204,12 @@ function drive.scenarioCutOuter()
         -- 併回點旁往外繞、車頭偏 22.6° 再回正：車尾還沒過就不放。違規證明：不看有沒有轉離出臂＝紅
         local swerve = drive({ { -0.5, -8, 12 / 13, -5 / 13 }, { 1.5, -8.4, 1, 0 }, { 2.6, -8.4, 1, 0 } })
         checkTrue(swerve == "7,7,40", "(out-cap) 併回點旁往外繞再回正：" .. swerve)
+        -- 過完記的是剖面弧長：折回平行的街上接手再交回照樣放著；倒回彎前就重新限速（1228q）。違規證明：只記「過了」＝紅
+        local again = drive({ { 1, 4, 0, 1, 100 }, { -10, 8, -1, 0, 120 }, { -30, 0, 1, 0, 60 }, { 1, 4, 0, 1, 101 } })
+        checkTrue(again == "40,40,7,40", "(out-cap) 折回後交回、倒回彎前：" .. again)
+        -- 玩家開過併回點 30 m 才交回，再接手倒到併回點後 5 m：兩次都放。違規證明：只記第一次＝紅
+        local far = drive({ { 30, 0, 1, 0, 100 }, { 5, 0, 1, 0, 75 }, { -1, 0, 1, 0, 69 } })
+        checkTrue(far == "40,40,7", "(out-cap) 開過很遠才交回、再倒回一段：" .. far)
     end
     -- (out-wide) 不缺跑道、第一級＝wideJudge 會升第二級重掃：這一級只試內圈（next=wide），第二級才試外圈。違規證明：不等＝紅
     do
@@ -42772,7 +43287,7 @@ function drive.scenarioCutOuter()
             if auto then Dr.runwayRetryFirst = function() return false end end -- 跑道差額不壓住改道
             Dr.cutSide = shut and function(...)
                 local r = oldSide(...)
-                if select(8, ...) == "out" then r.cut, r.why = nil, "sweep" end
+                if select(8, ...) ~= nil then r.cut, r.why = nil, "sweep" end -- 外圈和看出口的（1227x）都沒有
                 return r
             end or oldSide
             detours, tick = 0, 0
@@ -42917,6 +43432,7 @@ function drive.scenarioCutOuter()
             for _, e in ipairs(events) do
                 if e.name == "dodge" and e.a.phase == "commit" then r.m, r.offL = e.a.m, e.a.offL end
                 if e.name == "unstick" then r.unstick = r.unstick + 1 end
+                if e.name == "cut" and e.a.why == "pending" then r.again = true end
                 if e.name == "cut" and e.a.phase == "thin" and e.a.why ~= "hold" then r.ends[#r.ends + 1] = e.a.why end
             end
             r.show = string.format("攔 %d 次、結束 %s、%.1f s 後 %s，倒車 %d 改道 %d", r.hold, table.concat(r.ends, ","), r.wait,
@@ -42934,6 +43450,7 @@ function drive.scenarioCutOuter()
         checkTrue(off.m ~= nil and off.m < 0.1 and off.hold == 0 and off.cut == nil, "(thin-cut) 前置：沒有這條規則時（" .. off.show .. "）")
         checkTrue(on.hold == 1 and on.cut ~= nil and on.cut.m > off.m and on.m == nil and table.concat(on.ends, ",") == "cut"
                 and on.unstick == 0 and on.detours == 0, "(thin-cut) 停住、不倒車就改線（" .. on.show .. "）")
+        checkTrue(on.again == nil, "(thin-cut) 換了改線那一輪就到此為止，不再走判堵又規劃一次") -- 違規證明：replan 不認 thinFirst 回的 "cut"＝紅
         -- (thin-none) 內外圈都沒有更寬的＝走回同一條窄線，不等 5 秒、不倒車、不改道。違規證明：thinRelease 不設 retry＝紅
         local none = thinRun({ side = noSide })
         checkTrue(none.hold == 1 and table.concat(none.ends, ",") == "none" and none.cut == nil and none.m ~= nil
@@ -42995,6 +43512,7 @@ function drive.scenarioCutOuter()
             { "b 離轉角還很遠", function(s, at) return at - 14 end },
             { "煞不住", nil, spd = 90 },
             { "持有改線", function(s) s.cornerCut = { kx = KX, ky = KY, ox = 0, oy = -1, passU = 5 } end },
+            { "持有改線、過了轉角還沒併回", function(s) s.cornerCut = { kx = KX, ky = KY, ox = 0, oy = -1, passU = -30, keepU = 5 } end },
             { "這次嘗試在這個轉角試過了", function(s) s.cornerCutTried = tried end },
             { "這個轉角已經攔過", function(s) s.thinHold = { kx = KX, ky = KY, att = 0, done = true } end },
             { "淨空", nil, mode = "clear" },
@@ -43117,6 +43635,783 @@ function drive.scenarioCutOuter()
     drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
 end
 drive.scenarioCutOuter()
+
+-- 1227x（卡 #693）：轉角前先看出口。兩個現場照實測抄成點雲：渡鴉溪檢查站（一般存檔，廢車全留，這裡放路口附近 13 台；rc-prod-1114 的座標）與德克丹
+-- 檢查站往南（真地圖檔的崗亭、門柱、圍欄）。
+function drive.scenarioCutThru()
+    scenario("1227x：看出口的轉角改線——渡鴉溪廢車全留先停下看再提早轉、德克丹往南接兩個彎；沒有出口就照舊、同一轉角只停一次")
+    local Dr = MDAD.Drive
+    local T = Dr.debugTune()
+    local oldSandbox, oldVeh, oldApi = SandboxVars, dveh, MinidoracatMiniMapAPI
+    installNavApi(4)
+    local oldRoute, oldTx, oldTy, oldState = drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 40, RightLaneBias = 0 })
+    local oldKeep = Dr.keepRightTarget
+    Dr.keepRightTarget = function() return 0 end
+    local oldEvent, oldSample, events = MDADDiagnostics.event, MDADDiagnostics.sample, {}
+    MDADDiagnostics.event = function(_, name, a) events[#events + 1] = { name = name, a = a } end
+    MDADDiagnostics.sample = function() return true end
+    dveh = newVehicle({ battery = newItem("Base.CarBattery", { uses = 0.8 }), scriptName = "Base.CarNormal",
+        engineRunning = true, mass = 1200, speed = 0, maxSpeed = 80, bodyW = 1.62, bodyL = 4.74, wheelZ = 1.3297,
+        comX = 0, comZ = 0, profileFull = true, enginePower = 3000, brakingForce = 80,
+        wheelFriction = 1.7, tireFriction = 1.5 })
+
+    -- 廢車外框每 0.3 m 一點 r 0.15（同 Sensor）：中心 x, y、車頭角度、長、寬
+    local function carPts(P, cars)
+        for _, w in ipairs(cars) do
+            local a = math.rad(w[3])
+            local ux, uy, hl, hw = math.cos(a), math.sin(a), w[4] / 2, w[5] / 2
+            local C = { { hl, hw }, { hl, -hw }, { -hl, -hw }, { -hl, hw } }
+            for i = 1, 4 do
+                local p, q = C[i], C[i % 4 + 1]
+                local n = math.floor(math.max(math.abs(q[1] - p[1]), math.abs(q[2] - p[2])) / 0.3)
+                for k = 0, n - 1 do
+                    local u, v = p[1] + (q[1] - p[1]) * k / n, p[2] + (q[2] - p[2]) * k / n
+                    P[#P + 1] = { w[1] + ux * u - uy * v, w[2] + uy * u + ux * v, 0.15 }
+                end
+            end
+        end
+    end
+    -- 整格的東西 r 0.7、格邊的圍欄每 0.5 m 一點 r 0.26：{ x1, y1, x2, y2, r }
+    local function linePts(P, lines)
+        for _, w in ipairs(lines) do
+            local step = w[5] == 0.7 and 1 or 0.5
+            local n = math.max(1, math.floor(math.max(math.abs(w[3] - w[1]), math.abs(w[4] - w[2])) / step + 0.5))
+            for k = 0, n do P[#P + 1] = { w[1] + (w[3] - w[1]) * k / n, w[2] + (w[4] - w[2]) * k / n, w[5] } end
+        end
+    end
+    local RAVEN = { kx = 5218, ky = 15405,
+        route = { 5329.84, 15404.95, 5218, 15405, 5217.95, 15478 }, width = { 15, 9 },
+        cars = { { 5246.88, 15400.69, 99, 4.74, 1.66 }, { 5225.01, 15399.23, 14, 4.74, 1.46 }, { 5215.23, 15407.91, 8, 3.98, 1.46 },
+            { 5233.22, 15404.74, 12, 3.98, 1.48 }, { 5211.88, 15401.84, 103, 4.74, 1.46 }, { 5231.12, 15399.19, 2, 4.74, 1.46 },
+            { 5247.77, 15406.05, 6, 4.78, 1.64 }, { 5253.08, 15406.62, 6, 3.38, 1.36 }, { 5258.27, 15400.21, 156, 3.98, 1.64 },
+            { 5259.16, 15406.44, 10, 4.72, 1.64 }, { 5239.69, 15404.61, 6, 3.98, 1.64 }, { 5252.49, 15400.80, -176, 3.98, 1.64 },
+            { 5224.52, 15406.97, -80, 3.98, 1.46 } },
+        -- 西側圍欄、路口三根燈柱、轉角後第一道門的柱、第二道門的兩根燈柱、路障、東側圍欄與房子
+        lines = { { 5209.5, 15399.5, 5209.5, 15412.5, 0.7 }, { 5214.5, 15403.5, 5214.5, 15403.5, 0.7 }, { 5217.5, 15403.5, 5217.5, 15403.5, 0.7 },
+            { 5221.5, 15403.5, 5221.5, 15403.5, 0.7 }, { 5215.5, 15412.5, 5215.5, 15412.5, 0.7 }, { 5220.5, 15412.5, 5220.5, 15412.5, 0.7 },
+            { 5226.5, 15411.5, 5226.5, 15411.5, 0.7 }, { 5216.5, 15424.5, 5216.5, 15424.5, 0.7 }, { 5220.5, 15424.5, 5220.5, 15424.5, 0.7 },
+            { 5214.5, 15430.5, 5221.5, 15430.5, 0.7 }, { 5216, 15417, 5216, 15424, 0.26 }, { 5226, 15417, 5226, 15421, 0.26 },
+            { 5235, 15412, 5255, 15412, 0.26 }, { 5237, 15419, 5237, 15434, 0.26 } } }
+    local DIRK = { kx = 6863, ky = 2702,
+        route = { 6985, 2702, 6863, 2702, 6863, 2712.6, 6841, 2712.6, 6841, 2749.5 }, width = { 10, 2, 2, 2 }, cars = {},
+        lines = { { 6873, 2700, 6876, 2700, 0.26 }, { 6873, 2700, 6873, 2709, 0.26 }, { 6876, 2701, 6879, 2701, 0.26 },
+            { 6879, 2701, 6879, 2709, 0.26 }, { 6885, 2702, 6936, 2702, 0.26 }, { 6860, 2701, 6860, 2707, 0.26 },
+            { 6865, 2701, 6865, 2707, 0.26 }, { 6855, 2707, 6861, 2707, 0.26 }, { 6865, 2707, 6873, 2707, 0.26 } } }
+
+    local where = nil
+    local function start(W, x, y, deg, kmh)
+        Dr.stop(0, nil)
+        if where ~= W then
+            local minX, maxX, minY, maxY = math.huge, -math.huge, math.huge, -math.huge
+            for i = 1, #W.route, 2 do
+                minX, maxX = math.min(minX, W.route[i]), math.max(maxX, W.route[i])
+                minY, maxY = math.min(minY, W.route[i + 1]), math.max(maxY, W.route[i + 1])
+            end
+            drive.fillWorld(math.floor(minX) - 20, math.floor(maxX) + 20, math.floor(minY) - 20, math.floor(maxY) + 20)
+            where = W
+        end
+        local sf = {}
+        for i = 1, #W.width do sf[i] = "paved" end
+        drive.nav.route = { pts = { table.unpack(W.route) }, segSurface = sf, segWidth = { table.unpack(W.width) } }
+        drive.nav.tx, drive.nav.ty, drive.nav.state = W.route[#W.route - 1], W.route[#W.route], "ok"
+        dveh._x, dveh._y, dveh._speed, dveh._steering, dveh._stopped = x, y, 0, 0, true
+        dveh._engine, dveh._driver = true, dp
+        dp._vehicle, dp._dead, dp._local = dveh, false, true
+        setHeading(dveh, math.rad(deg))
+        local okStart = Dr.start(dp)
+        local st = Dr.debugSession(0)
+        if not okStart or not st then
+            checkTrue(false, "(thru) 前置：啟動失敗（" .. table.concat(drive.logs, " | "):sub(-600) .. "）")
+            error("thru cut fixture start failed")
+        end
+        for _ = 1, 20 do
+            if st.profile and st.profile.ready then break end
+            driveTick(dp, dveh)
+        end
+        st.diag = true
+        dveh._speed, dveh._stopped = kmh or 0, (kmh or 0) == 0
+        return st
+    end
+    -- 裝一輪掃完的快照（band＝帶半寬、lvl＝寬帶級，nil＝一般帶）；extra＝再加的線
+    local function fill(st, W, band, lvl, extra)
+        local sen, p, P = st.sensor, st.profile, {}
+        carPts(P, W.cars)
+        linePts(P, W.lines)
+        if extra then linePts(P, extra) end
+        for _, k in ipairs({ "hardX", "hardY", "hardR", "hardB", "hardS", "hardL", "hardLc", "hardW" }) do sen[k] = sen[k] or {} end
+        local n = 0
+        for _, q in ipairs(P) do
+            local best, bs, bl = nil, nil, nil
+            for j = 1, p.n - 1 do
+                local L = p.segLen[j]
+                if L > 1e-9 then
+                    local tx, ty = math.cos(p.segH[j]), math.sin(p.segH[j])
+                    local dx, dy = q[1] - p.x[j], q[2] - p.y[j]
+                    local t = math.max(0, math.min(L, dx * tx + dy * ty))
+                    local d2 = (dx - tx * t) ^ 2 + (dy - ty * t) ^ 2
+                    if best == nil or d2 < best then best, bs, bl = d2, p.s[j] + t, -dx * ty + dy * tx end
+                end
+            end
+            if math.abs(bl) <= band + 1 and bs >= st.lastSNow + 2 and bs <= st.lastSNow + 100 then
+                n = n + 1
+                sen.hardX[n], sen.hardY[n], sen.hardR[n], sen.hardB[n] = q[1], q[2], q[3], 0
+                sen.hardS[n], sen.hardL[n], sen.hardLc[n], sen.hardW[n] = bs, bl, bl, q[3]
+            end
+        end
+        sen.hardN = n
+        sen.ready, sen.wideDone, sen.wideDoneLevel, sen.hardOverflow = true, lvl ~= nil, lvl, false
+        sen.corridorHalf, sen.corridorInner, sen.completedBandBias = band, nil, 0
+        sen.scanS, sen.scanEndS, sen.unloaded = st.lastSNow + 2, st.lastSNow + 100, false
+    end
+    local function clearEv() for i = #events, 1, -1 do events[i] = nil end end
+    local function cutEv(phase, side)
+        for _, e in ipairs(events) do
+            if e.name == "cut" and e.a.phase == phase and (side == nil or e.a.side == side) then return e.a end
+        end
+    end
+    -- 停住、寬帶掃完的判堵：錨在 (ax, ay)
+    local function look(st, W, ax, ay, extra, lvl)
+        fill(st, W, lvl == 2 and 19 or 14, lvl or 1, extra) -- 寬帶第一級 14 m、第二級 19 m（Sensor 的 CORRIDOR_HALF_WIDE）
+        st.blocked, st.wideArmed, st.wideArmedS = true, true, st.lastSNow
+        st.blockHitX, st.blockHitY, st.blockS, st.blockSteepM = ax, ay, st.lastSNow + 5, -1
+        st.pendingRouteWhy, st.pendingDetour, st.reapproach = nil, false, nil
+        dveh._speed, dveh._stopped = 0, true
+        clearEv()
+        Dr.cornerCutPlan(st, dveh, 0)
+        return st.cornerCut
+    end
+    -- 承諾前那一刻：照這一輪快照真的規劃一次，拿第一群的線去問 Drive.cutDefer
+    local function ask(st)
+        local sen, C = st.sensor, MDADCorridor
+        local lane = st.fstate.offL or 0
+        local m, a, b, c, d, offL = C.plan(sen.hardS, sen.hardL, sen.hardN, st.needHalf, sen.corridorHalf, lane, sen.hardR, lane,
+            sen.roadLo, sen.roadHi, false, nil, st.lastSNow + st.vehicleProfile.halfL, nil, sen.hardLc, sen.hardW)
+        st.dodgeStay = false
+        clearEv()
+        if m ~= "dodge" then return m, a end
+        return Dr.cutDefer(st, dveh, 0, m, a, b, c, d, offL)
+    end
+
+    local function hold(st) -- 還持有改線時的速度帽（Drive.cutCap）：在 (x, y)、車頭沿 (fx, fy)
+        return function(x, y, fx, fy) return Dr.cutCap(st, 40, x, y, fx, fy) end
+    end
+    -- (thru-raven) 停在轉角前 22.6 m（離線全廢車的停點）：在第一道門前就往南、從路障東側直下，掃到路障後才算數；擋點離轉角 17 m
+    --   （比一個臂長遠）也試。違規證明：不試 side=thru、CUT_ARM_M＝0＝紅
+    local st = start(RAVEN, 5240.6, 15407.9, 187)
+    local realRt, noWide = Dr.cornerCutRoute, 0
+    Dr.cornerCutRoute = function(r, c)
+        if c.wide ~= (math.abs(c.lout) > MDADSensor.CORRIDOR_HALF) then noWide = noWide + 1 end
+        return realRt(r, c)
+    end
+    local cut = look(st, RAVEN, 5235.01, 15405.88)
+    Dr.cornerCutRoute = realRt
+    checkEq(noWide, 0, "(thru-raven) 第一次拼路線就知道離原路線多遠（起點要不要照寬的那種驗）") -- 違規證明：承諾時才記＝紅
+    local cm = cutEv("commit", "thru")
+    checkTrue(cut ~= nil and cm ~= nil and st.pendingRouteWhy == "cut" and cut.lin < 0 and cut.lout <= -10.5 and cut.m > 0.29
+            and cut.uB >= T.CUT_LOOK_OUT_M and st.cutLooked == nil and cutEv("plan", "out") == nil,
+        "(thru-raven) 停住後承諾看出口的線（" .. (cut and string.format("lin=%.1f lout=%.1f m=%.2f r=%.2f cap=%.1f 接回 %.1f m 後", cut.lin,
+            cut.lout, cut.m, cut.r, cut.cap, cut.uB) or "沒有承諾 " .. tostring((cutEv("none", "thru") or {}).why)) .. "）")
+    -- 看出口的線平移再大也照自己的規矩：不走內外圈那套斜回段掃掠、10 km/h 走到底（1227rd）。違規證明：cutTail 不看 g.uNeed、c.far 不看 side＝紅
+    local tails, realTail = 0, Dr.cutTail
+    Dr.cutTail = function(...) tails = tails + 1; return realTail(...) end
+    st = start(RAVEN, 5240.6, 15407.9, 187)
+    cut = look(st, RAVEN, 5235.01, 15405.88)
+    Dr.cutTail = realTail
+    checkTrue(cut ~= nil and cut.lout <= -T.CUT_FAR_M and tails == 0 and cut.far == nil and not cut.out and cut.outU == nil and cut.keepU == cut.uM,
+        "(thru-raven) 出臂平移 " .. tostring(cut and cut.lout) .. " m：斜回段另外掃 " .. tails .. " 次、走到併回點才丟形狀")
+    -- (thru-first) 擋點在轉角區內、為了看出口停的：先試內圈，內圈無解就看出口，外圈不再試（內圈那筆 next=thru）
+    st = start(RAVEN, 5240.6, 15407.9, 187)
+    st.cutDefer = { x = 5226.5, y = 15411.5, att = 0, thru = true, kx = RAVEN.kx, ky = RAVEN.ky, b = 1e9 }
+    cut = look(st, RAVEN, 5226.5, 15411.5)
+    local n1 = cutEv("none")
+    checkTrue(cut ~= nil and cutEv("commit", "thru") ~= nil and n1 ~= nil and n1.side == nil and n1.next == "thru"
+            and cutEv("plan", "out") == nil and st.cornerCutTried.wait == nil,
+        "(thru-first) 內圈先試（" .. tostring(n1 and n1.why) .. "、next=" .. tostring(n1 and n1.next) .. "）、再看出口、不試外圈")
+    -- (thru-merge) 過了第一關後從哪裡斜回原路：預設（轉角後 30 m 起、斜率 3）正好穿過 58 m 外那台廢車＝往後挪到斜得過去；路上沒東西就不挪；
+    --   沒離開一般帶的線不挪。違規證明：不挑＝紅
+    local keepM = RAVEN.route
+    RAVEN.route = { 5329.84, 15404.95, 5218, 15405, 5217.95, 15530 }
+    st = start(RAVEN, 5240.6, 15407.9, 187)
+    cut = look(st, RAVEN, 5235.01, 15405.88)
+    local uB0, mb0 = cut and cut.uB, cut and cut.mb
+    st = start(RAVEN, 5240.6, 15407.9, 187)
+    cut = look(st, RAVEN, 5235.01, 15405.88, { { 5219.8, 15463, 5224, 15463, 0.7 } })
+    cm = cutEv("commit", "thru")
+    checkTrue(cut ~= nil and uB0 == T.CUT_LOOK_OUT_M and mb0 == nil and cut.uB > uB0 and cut.mb > 0.5 and cm.b == cut.uB and cm.mb == cut.mb
+            and math.abs(cut.cy[cut.cn] - 15405 - cut.uM) < 0.01 and math.abs(cut.cy[cut.cn - 1] - 15405 - cut.uB) < 0.01
+            and math.abs(cut.cx[cut.cn - 1] - 5218 + cut.lout) < 0.1 and Dr.cornerCutRoute(drive.nav.route, cut) ~= nil
+            and cut.passU >= uB0 + st.vehicleProfile.halfL and cut.passU < cut.uB and cut.wide == true, -- 整條重驗過；放速度帽照預設的位置
+        string.format("(thru-merge) 沒東西 %s m 後斜回、有車改成 %s m 後（離它 %s m）", tostring(uB0), tostring(cut and cut.uB), tostring(cut and cut.mb)))
+    RAVEN.route = keepM
+    if cut then
+        local near0 = { lout = -7, uB = 20, uM = 41, uW = 12, cn = 5 }
+        checkTrue(Dr.cutMerge(st, { zarm = 8 }, near0) == near0 and near0.uB == 20, "(thru-merge) 帶內的線照舊")
+        -- (thru-merge2) 挑的規則：第一個斜得過去的（斜率 3 → 2 → 1.2），沒有就第一個勉強過得去的，都過不去＝照原本的；下一個彎前留一個臂長、超過路線終點
+        --   不挑；併回後一個臂長內要空著（才來得及再挪）；挑到的要整條重驗過。違規證明：不看下一個彎、不看終點、不重驗、留著別條候選撞到的點
+        --   （g.fails）＝各自紅
+        local sen, keepN, keepR2, keepT = st.sensor, st.sensor.hardN, Dr.cornerCutRoute, Dr.cornerCutTry
+        local okTry, lim = true, 1e4
+        Dr.cornerCutRoute = function(_, c) return c.uM <= lim and {} or nil end
+        Dr.cornerCutTry = function(_, g, _, _, _, _, uB, uM)
+            if okTry and not g.fails then return nil, { uB = uB, uM = uM, need = g.uNeed } end
+            return "kin"
+        end
+        local function mg(pts, nkU)
+            sen.hardN = #pts
+            for k, p in ipairs(pts) do sen.hardX[k], sen.hardY[k], sen.hardR[k] = p[1], p[2], 0.7 end
+            local c = { kx = 0, ky = 0, ox = 1, oy = 0, lin = 0, lout = 12, uB = 30, uM = 66, uW = 13, wide = true, need = 30, cn = 5 }
+            local g = { zarm = 9.9, fails = {} }
+            local c2 = Dr.cutMerge(st, g, c, { -50, 0, 0, 0, nkU or 1e4, 0, nkU or 1e4, 40 }, 2)
+            return c2.uB .. "/" .. math.floor(c2.uM + 0.5) .. (g.uNeed == 30 and " 重驗" or "")
+        end
+        local wall, one = {}, { { 58, 2.67 } }
+        for k = 0, 14 do
+            for q = 45, 105, 3 do wall[#wall + 1] = { q, k - 1 } end
+        end
+        local r = { mg(one), mg(wall), mg(one, 75), mg({ { 72, 0 } }) }
+        lim = 70
+        r[5] = mg(one)
+        okTry, lim = false, 1e4
+        r[6] = mg(one)
+        sen.hardN, Dr.cornerCutRoute, Dr.cornerCutTry = keepN, keepR2, keepT
+        checkEq(table.concat(r, "，"), "37.5/74 重驗，30/66，30.0/54 重驗，45.0/81 重驗，30.0/54 重驗，30/66 重驗",
+            "(thru-merge2) 一台／後面全擋／一台＋下一個彎在 75 m／剛併回前面就是一台／一台＋路線 70 m 就到／重驗不過")
+    end
+    -- (thru-thin) 為了看出口停的：內圈有解但貼縫（< CORNER_THIN_M）＝也比看出口的，取寬的（離線：內圈餘裕 0.00–0.03 m 承諾後立刻又判堵）。
+    --   違規證明：內圈有解就不比＝紅
+    st = start(RAVEN, 5240.6, 15407.9, 187)
+    st.cutDefer = { x = 5226.5, y = 15411.5, att = 0, thru = true, kx = RAVEN.kx, ky = RAVEN.ky, b = 1e9 }
+    local realSide = Dr.cutSide
+    local thinM = 0.02
+    Dr.cutSide = function(s2, pn, g, pts, iK, dh, max, side)
+        local r2 = realSide(s2, pn, g, pts, iK, dh, max, side or "thru")
+        if not side then r2.cut.m, r2.cut.lin = thinM, 99 end
+        return r2
+    end
+    cut = look(st, RAVEN, 5226.5, 15411.5)
+    local cp = cutEv("compare")
+    checkTrue(cut ~= nil and cut.lin ~= 99 and cutEv("commit", "thru") ~= nil and cp ~= nil and cp.why == "narrower" and cp.side == nil,
+        "(thru-thin) 內圈餘裕 0.02 m：改走看出口的（" .. tostring(cut and cut.m) .. "）")
+    st = start(RAVEN, 5240.6, 15407.9, 187)
+    st.cutDefer = { x = 5226.5, y = 15411.5, att = 0, thru = true, kx = RAVEN.kx, ky = RAVEN.ky, b = 1e9 }
+    thinM = 0.35
+    cut = look(st, RAVEN, 5226.5, 15411.5)
+    checkTrue(cut ~= nil and cut.lin == 99 and cutEv("plan", "thru") ~= nil and cutEv("compare") == nil, "(thru-thin) 內圈夠寬就走內圈")
+    -- (thru-raise) 內圈貼縫、第一級看不到出口：等第二級也看過才決定；等不到升級、第二級也沒有＝照用貼縫的。
+    --   違規證明：第一級就收貼縫的、等不到升級還一直等＝紅
+    local realThru, okLvl = Dr.cutThruTry, 2
+    Dr.cutThruTry = function(s2, pn, g, pts, iK, dh) return g.lvl == okLvl and realThru(s2, pn, g, pts, iK, dh) or nil end
+    thinM = 0.02
+    local function raise()
+        st = start(RAVEN, 5240.6, 15407.9, 187)
+        st.cutDefer = { x = 5226.5, y = 15411.5, att = 0, thru = true, kx = RAVEN.kx, ky = RAVEN.ky, b = 1e9 }
+        cut = look(st, RAVEN, 5226.5, 15411.5)
+        cp = cutEv("compare")
+        return cut == nil and st.cornerCutTried.wait == "look" and cp ~= nil and cp.why == "look" and Dr.cutLookOver(st, dveh) == nil
+    end
+    local w1 = raise()
+    clearEv()
+    Dr.cornerCutPlan(st, dveh, 0) -- 同一級重判：不重跑
+    local w2 = st.cornerCut == nil and cutEv("plan") == nil and st.cornerCutTried.wait == "look"
+    cut = look(st, RAVEN, 5226.5, 15411.5, nil, 2)
+    checkTrue(w1 and w2 and cut ~= nil and cut.lin ~= 99 and cutEv("commit", "thru") ~= nil, "(thru-raise) 第一級先不用貼縫的，第二級看到出口就走")
+    okLvl = 0
+    w1 = raise()
+    cut = look(st, RAVEN, 5226.5, 15411.5, nil, 2)
+    w2 = cut ~= nil and cut.lin == 99
+    raise()
+    local wl = T.WIDE_LEVEL_MAX
+    T.WIDE_LEVEL_MAX = 1
+    cut = look(st, RAVEN, 5226.5, 15411.5)
+    T.WIDE_LEVEL_MAX = wl
+    checkTrue(w1 and w2 and cut ~= nil and cut.lin == 99, "(thru-raise) 第二級也沒有、或不會再升級：照用貼縫的")
+    -- 等第二級時判堵換到 15 m 外的別的東西（解除武裝）：停在原地重新武裝，不往前開；規劃那一刻才換＝不等，照用貼縫的。
+    --   違規證明：停止線退回一般的、解除武裝也等＝紅
+    raise()
+    st.wideArmedX, st.wideArmedY, st.blockHitX, st.blockHitY, st.blockS = 5226.5, 15411.5, 5227, 15418, st.lastSNow + 15
+    Dr.cutStopNote(st, dveh, 0)
+    checkTrue(Dr.blockedAtStop(st, 5240.6, 15407.9) and not st.wideArmed and st.cornerCut == nil, "(thru-raise) 等的時候換堵點：照樣停著")
+    st = start(RAVEN, 5240.6, 15407.9, 187)
+    st.cutDefer = { x = 5226.5, y = 15411.5, att = 0, thru = true, kx = RAVEN.kx, ky = RAVEN.ky, b = 1e9 }
+    st.wideArmedX, st.wideArmedY = 5226.5, 15420
+    st.cutStop = { d = 16, att = 0, x = 5226.5, y = 15411.5, kx = RAVEN.kx, ky = RAVEN.ky, thru = true }
+    cut = look(st, RAVEN, 5226.5, 15411.5)
+    checkTrue(cut ~= nil and cut.lin == 99 and not st.wideArmed, "(thru-raise) 規劃那一刻換堵點：不等，照用貼縫的")
+    Dr.cutThruTry = realThru
+    Dr.cutSide = realSide
+    -- (thru-last) 其他停車：內圈、外圈（寬帶最寬一級）都無解才看出口（1225a 的先後不變）。違規證明：看出口排在外圈前面＝紅
+    st = start(RAVEN, 5240.6, 15407.9, 187)
+    cut = look(st, RAVEN, 5226.5, 15411.5, nil, 2)
+    n1 = cutEv("none")
+    local n2 = cutEv("none", "out")
+    checkTrue(cut ~= nil and cutEv("commit", "thru") ~= nil and n1 ~= nil and n1.next == "out" and n2 ~= nil and n2.next == "thru",
+        "(thru-last) 內圈 next=" .. tostring(n1 and n1.next) .. "、外圈 " .. tostring(n2 and n2.why) .. " next=" .. tostring(n2 and n2.next)
+            .. "、再看出口")
+    -- (thru-shut) 路障往東接到房子、沒有出口：不承諾，記住這個轉角看過。違規證明：出口只看到轉角後 10 m＝紅
+    local SHUT = { { 5222, 15430.5, 5237, 15430.5, 0.7 } }
+    st = start(RAVEN, 5240.6, 15407.9, 187)
+    cut = look(st, RAVEN, 5235.01, 15405.88, SHUT)
+    n1 = cutEv("none", "thru")
+    checkTrue(cut == nil and n1 ~= nil and Dr.cutWasLooked(st, RAVEN.kx, RAVEN.ky),
+        "(thru-shut) 出口被封：不承諾（" .. tostring(n1 and n1.why) .. "）、記住看過")
+
+    -- (thru-stop) 20 km/h 開到轉角前 25.9 m、一般帶看到「這條線走下去塞不進、整寬擋死」而且有出口：不承諾、在煞得住的最近處停
+    local function near(x, extra, cars, lines)
+        local s2 = start(RAVEN, x, 15408.5, 184, 20)
+        fill(s2, { cars = cars or RAVEN.cars, lines = lines or RAVEN.lines }, 7, nil, extra)
+        s2.fstate.offL, s2.returnActive = -3.6, false -- 車在旁邊那條線上、常駐線 0（不是回線中）
+        MDADFollower.setLaneBias(s2.fstate, 0)
+        return s2
+    end
+    st = near(5243.9)
+    local m = ask(st)
+    local tr, df = cutEv("trap", "thru"), st.cutDefer
+    checkTrue(m == "clear" and tr ~= nil and tr.why == "defer" and df ~= nil and df.thru == true and df.kx == RAVEN.kx
+            and df.b > st.lastSNow + st.vehicleProfile.halfL and df.b < st.lastSNow + st.vehicleProfile.halfL + 10
+            and (st.dodgeDeferCap or -1) >= 0,
+        "(thru-stop) 有出口的陷阱：延後、停點在車頭前 " .. string.format("%.1f", (df and df.b or 0) - st.lastSNow - st.vehicleProfile.halfL)
+            .. " m（" .. tostring(m) .. " " .. tostring(tr and tr.why) .. "）")
+    -- (thru-tight) 小車（迴轉半徑 2.21 m）：下一群要在 5.24 m 內再往內側擠 2 m，方向盤打死才剛好＝不算過得去，照樣停下來看（實機 3/14 沒停、
+    --   卡在第一道門柱 (5226.5,15411.5) 前）；有 7 m 就照承諾。這樣的一群還在轉角前 12.8 m（不在轉角區）：不停，繼續往後看，後一群在轉角區內
+    --   塞不進照樣停。迴轉半徑 4 m 的車照自己的算。違規證明：照小車自己的迴轉半徑算、不在轉角區就不再往後看、一律當 3 m＝各自紅
+    do
+        local realPlan, C = MDADCorridor.plan, MDADCorridor
+        local function tight(room, rMin, far)
+            local s2 = near(5243.9)
+            local sen, lane = s2.sensor, s2.fstate.offL
+            s2.vehicleProfile.rMin = rMin or 2.21
+            local r = { realPlan(sen.hardS, sen.hardL, sen.hardN, s2.needHalf, sen.corridorHalf, lane, sen.hardR, lane, sen.roadLo,
+                sen.roadHi, false, nil, s2.lastSNow + s2.vehicleProfile.halfL, nil, sen.hardLc, sen.hardW) }
+            local q = 0
+            C.plan = function(_, _, _, _, _, pl, _, _, _, _, _, _, from)
+                q = q + 1
+                if q == 1 then return "dodge", from + 1, from + room, from + room + 4, from + room + 8, pl - 2 end
+                if q == 2 and far then return "dodge", from + 1, from + 2.5, from + 6, from + 9, pl + 2 end
+                return "clear"
+            end
+            s2.dodgeStay = true
+            if far then r[4] = s2.lastSNow + 25.9 - 18 end -- 出口在轉角前 18 m
+            clearEv()
+            local ok, md = pcall(Dr.cutDefer, s2, dveh, 0, r[1], r[2], r[3], r[4], r[5], r[6])
+            C.plan = realPlan
+            if not ok then error(md) end
+            return md, (cutEv("skip") or cutEv("trap", "thru") or {}).why, q
+        end
+        local t1, w1 = tight(5.24)
+        local t2, w2 = tight(7)
+        checkTrue(t1 == "clear" and w1 == "defer" and t2 == "dodge" and w2 == "next-fits",
+            "(thru-tight) 5.24 m 內擠 2 m：停下看（" .. tostring(t1) .. " " .. tostring(w1) .. "）；7 m：照承諾（" .. tostring(t2) .. " " .. tostring(w2) .. "）")
+        local t3, w3, q3 = tight(5.24, nil, true)
+        checkTrue(t3 == "clear" and w3 == "defer" and q3 == 2,
+            "(thru-tight) 擠的那一群還沒到轉角區：看到第 " .. tostring(q3) .. " 群才停（" .. tostring(t3) .. " " .. tostring(w3) .. "）")
+        local t4, w4 = tight(6.5, 4)
+        local t5, w5 = tight(7, 4)
+        checkTrue(t4 == "clear" and w4 == "defer" and t5 == "dodge" and w5 == "next-fits",
+            "(thru-tight) 迴轉半徑 4 m：6.5 m 停、7 m 不停（" .. tostring(w4) .. "、" .. tostring(w5) .. "）")
+        st = near(5243.9)
+        ask(st)
+    end
+    -- (thru-hold) 減速中、停住後候選每輪都會跳：看過之前不承諾別的線、不再記一筆；看過（或等太久）就放。違規證明：不 hold＝紅
+    local b0 = df and df.b
+    fill(st, { cars = { { 5233.22, 15408.5, 12, 3.98, 1.48 } }, lines = {} }, 7, nil, nil) -- 這一輪只看到一台車：照舊制就承諾繞過去
+    m = ask(st)
+    local m2, ev2 = m, #events
+    dveh._speed, dveh._stopped = 0, true
+    local m3 = ask(st)
+    st.cornerCutTried = { x = RAVEN.kx, y = RAVEN.ky, lvl = 1, att = st.episodeAttempts, all = true }
+    Dr.cutLookedAdd(st, RAVEN.kx, RAVEN.ky)
+    local m4 = ask(st)
+    checkTrue(m2 == "clear" and st.dodgeDeferS ~= nil and b0 ~= nil and m3 == "blocked" and m4 == "dodge" and cutEv("trap") == nil,
+        "(thru-hold) 減速中 " .. m2 .. "、停住 " .. tostring(m3) .. "、看過 " .. tostring(m4) .. "（事件 " .. ev2 .. "）")
+    -- (thru-defer) 看出口期間候選先被別的延後攔下（mode＝clear、planSig −1）：減速中照同一個停點、停住照樣判堵。違規證明：只在 dodge 時接手＝紅
+    st = near(5243.9)
+    ask(st)
+    local b1 = st.cutDefer and st.cutDefer.b
+    st.planSig, st.dodgeDeferCap, st.dodgeDeferS = -1, 20, 999
+    m2 = Dr.cutDefer(st, dveh, 0, "clear")
+    local s2 = st.dodgeDeferS
+    dveh._speed, dveh._stopped = 0, true
+    st.planSig, st.dodgeDeferCap = -1, 20
+    local m5, a5 = Dr.cutDefer(st, dveh, 0, "clear")
+    -- 讓對向車的停點不蓋掉：停住聽它的、還在動取嚴的。違規證明：照樣接手＝紅
+    st.trafficDefer, st.planSig, st.dodgeDeferCap, st.dodgeDeferS = true, -1, 0, 888
+    local m6 = Dr.cutDefer(st, dveh, 0, "clear")
+    local c6 = st.dodgeDeferCap .. "@" .. st.dodgeDeferS
+    dveh._speed, dveh._stopped = 25, false
+    st.planSig, st.dodgeDeferCap, st.dodgeDeferS = -1, 0, 888
+    Dr.cutDefer(st, dveh, 0, "clear")
+    c6 = c6 .. " " .. st.dodgeDeferCap .. "@" .. st.dodgeDeferS
+    st.trafficDefer = false
+    st.planSig, st.dodgeDeferCap, st.dodgeDeferS = -1, 3, 777 -- 前車停在更近的地方（折點、超速的停點也一樣）：照近的。違規證明：只認讓對向車的＝紅
+    Dr.cutDefer(st, dveh, 0, "clear")
+    c6 = c6 .. " " .. st.dodgeDeferCap .. "@" .. st.dodgeDeferS
+    st.dodgeDeferCap = -1
+    checkTrue(m6 == "clear" and c6 == "0@888 0@888 3@777", "(thru-defer) 讓對向車、停住的前車的停點留著（" .. tostring(m6) .. " " .. c6 .. "）")
+    checkTrue(b1 ~= nil and m2 == "clear" and s2 == b1 and m5 == "blocked" and type(a5) == "number",
+        "(thru-defer) 減速中停點 " .. tostring(s2) .. "（要 " .. tostring(b1) .. "）、停住 " .. tostring(m5) .. " " .. tostring(a5))
+    -- (thru-wait) 停住後寬帶一直輪不到、點雲也沒變（不會自己重判）：CUT_LOOK_WAIT_MS 後掃描輪叫一次重判、照承諾，記成看過。
+    --   違規證明：時間到不放、不記看過＝紅
+    st = near(5243.9)
+    ask(st)
+    dveh._speed, dveh._stopped = 0, true
+    Dr.cutDefer(st, dveh, 0, "blocked", 1) -- 停住後每一輪都是別的原因判堵：照樣開始計時。違規證明：只在接手時計時＝紅
+    checkTrue(st.cutDefer ~= nil and st.cutDefer.t0 ~= nil, "(thru-wait) 別的原因判堵也照樣計時")
+    m = ask(st)
+    st.blocked = true
+    local w0 = Dr.cutLookEnd(st, dveh, 0)
+    nowMs = nowMs + T.CUT_LOOK_WAIT_MS
+    local w1, w2 = Dr.cutLookEnd(st, dveh, 0), Dr.cutLookEnd(st, dveh, 0)
+    m2 = ask(st)
+    checkTrue(m == "blocked" and w0 == false and w1 == true and w2 == false and m2 == "dodge" and Dr.cutWasLooked(st, RAVEN.kx, RAVEN.ky),
+        "(thru-wait) 停住 " .. tostring(m) .. "、時間到叫醒一次（" .. tostring(w0) .. "," .. tostring(w1) .. "," .. tostring(w2) .. "）、照承諾 "
+            .. tostring(m2))
+    -- (thru-mate) 等人的時間不算看出口的時間：隊友站了 9 秒，走開後照樣有完整的 CUT_LOOK_WAIT_MS 可看。違規證明：照樣計時＝紅
+    st = near(5243.9)
+    ask(st)
+    dveh._speed, dveh._stopped = 0, true
+    st.followHold = true
+    w0 = Dr.cutLookEnd(st, dveh, 0)
+    nowMs = nowMs + T.CUT_LOOK_WAIT_MS + 5000
+    w1 = Dr.cutLookEnd(st, dveh, 0)
+    st.followHold = false
+    w2 = Dr.cutLookEnd(st, dveh, 0)
+    nowMs = nowMs + T.CUT_LOOK_WAIT_MS - 100
+    local w3 = Dr.cutLookEnd(st, dveh, 0)
+    nowMs = nowMs + 200
+    local w4 = Dr.cutLookEnd(st, dveh, 0)
+    checkTrue(not (w0 or w1 or w2 or w3) and w4 == true,
+        string.format("(thru-mate) 等人 %s,%s、走開 %s,%s、時間到 %s", tostring(w0), tostring(w1), tostring(w2), tostring(w3), tostring(w4)))
+    -- (thru-level) 寬帶每看完新的一級就重判一次（點雲沒變簽章相同，不叫醒＝沒看過出口就算判完）；單機暫停的時間不算在等待裡；
+    --   玩家接手過就重新看（停點、拉長的停止線、接下一個彎的改線都作廢）。違規證明：不看級數、不推 t0、恢復不清＝紅
+    st = near(5243.9)
+    ask(st)
+    dveh._speed, dveh._stopped = 0, true
+    ask(st)
+    st.blocked, st.blockHitX, st.blockHitY = true, 5226.5, 15411.5
+    Dr.cutStopNote(st, dveh, 0)
+    local lv = {}
+    for _, q in ipairs({ 0, 1, 1, 2, 2 }) do
+        st.sensor.wideDone, st.sensor.wideDoneLevel = q > 0, q > 0 and q or nil
+        lv[#lv + 1] = tostring(Dr.cutLookAgain(st, dveh, 0))
+    end
+    checkEq(table.concat(lv, ","), "false,true,false,true,false", "(thru-level) 新的一級看完才重判，一級一次")
+    drive.paused = true
+    Dr.pauseTick()
+    nowMs = nowMs + T.CUT_LOOK_WAIT_MS + 1000
+    drive.paused = false
+    Dr.pauseTick()
+    checkTrue(st.cutDefer ~= nil and Dr.cutLookOver(st, dveh) == nil, "(thru-level) 暫停 5 秒不算等太久")
+    local stop0 = st.cutStop
+    Dr.resumeReset(st, dveh)
+    checkTrue(stop0 ~= nil and stop0.thru == true and st.cutDefer == nil and st.cutStop == nil and st.cutLooked == nil,
+        "(thru-level) 玩家接手過：停點作廢、不算看過")
+    -- (thru-stale) 停點只管這一次接近：真的淨空、過了轉角、開過停點、回線接手都放掉，不留到後面的路。違規證明：不查＝紅
+    local over = {}
+    for _, q in ipairs({ "clear", "passed-k", "passed-stop", "return" }) do
+        st = near(5243.9)
+        ask(st)
+        st.blockHitX, st.blockHitY = 5226.5, 15411.5
+        Dr.cutStopNote(st, dveh, 0) -- 減速中判堵：停止線拉到同一個停點，也要一起放
+        local had = st.cutDefer ~= nil and st.cutStop ~= nil
+        if q == "clear" then
+            st.planSig = 1
+            Dr.cutDefer(st, dveh, 0, "clear")
+        elseif q == "passed-k" then
+            dveh._x, dveh._y = 5218, 15440
+            Dr.cutLookEnd(st, dveh, 0)
+        elseif q == "passed-stop" then
+            st.lastSNow = st.cutDefer.b
+            Dr.cutLookEnd(st, dveh, 0)
+        else
+            st.returnActive = true
+            Dr.cutLookEnd(st, dveh, 0)
+        end
+        over[#over + 1] = q .. "=" .. tostring(had and st.cutDefer == nil and st.cutStop == nil)
+    end
+    checkEq(table.concat(over, " "), "clear=true passed-k=true passed-stop=true return=true", "(thru-stale) 停點只管這一次接近")
+    -- (thru-return) 回線中（RETURN 持有速度）不為了看出口延後：停點同一幀就被清掉。違規證明：不看 returnActive＝紅
+    st = near(5243.9)
+    st.returnActive = true
+    m = ask(st)
+    checkTrue(m == "dodge" and cutEv("trap") == nil and (cutEv("skip") or {}).why == "owner-return", "(thru-return) 回線中照承諾（"
+        .. tostring(m) .. " " .. tostring((cutEv("skip") or {}).why) .. "）")
+    -- (thru-line) 小車快，在那群起點 b 前煞不住：煞停路上淨空就照樣停下來看（實機三個失敗位置與車速）；常駐線會把車帶回廢車那側、煞到
+    --   車頭過轉角、車頭偏向廢車、常駐線彎前夾向路中央（右邊擺一點，要到前視那段才夾得到）＝照承諾。
+    --   違規證明：只看 b、不看常駐線、不看前視、不看轉角、不看車頭前面＝紅
+    local ln = {}
+    for _, q in ipairs({ { 5243.66, 15408.54, 27.3 }, { 5241.94, 15408.34, 26 }, { 5240.09, 15408.15, 20.5 },
+            { 5243.66, 15408.54, 27.3, lane = 0 }, { 5243.66, 15408.54, 62, off = true }, { 5243.66, 15408.54, 27.3, turn = 24 },
+            { 5243.66, 15408.54, 27.3, hard = -1.6 } }) do
+        st = near(q[1])
+        dveh._x, dveh._y, dveh._speed = q[1], q[2], q[3]
+        setHeading(dveh, math.rad(186 + (q.turn or 0)))
+        MDADFollower.setLaneBias(st.fstate, q.lane or -3.75)
+        st.lastLatSigned, st.fstate.laneKeep, st.dodgeStay = 15405 - q[2], 0, true -- 接在上一段停留後面
+        local rs, sen, clearFn, n = st.lastSNow, st.sensor, Dr.returnCoastClear, st.sensor.hardN
+        if q.off or q.hard then -- 只留要驗的那一關：車頭前面淨空，其他硬點拿掉（off）或只剩那一點（hard，車頭前 2 m）
+            Dr.returnCoastClear = function()
+                sen.hardN = q.hard and 1 or 0
+                sen.hardS[1], sen.hardL[1], sen.hardR[1] = rs + st.vehicleProfile.halfL + 2, 9, 0 -- 取樣點在外面、形狀位置才會碰
+                sen.hardLc[1], sen.hardW[1] = q.hard or 9, 0
+                return true
+            end
+        end
+        clearEv()
+        m = Dr.cutDefer(st, dveh, 0, "dodge", rs + 2, rs + 5, rs + 12, rs + 14, -3.75)
+        Dr.returnCoastClear, sen.hardN = clearFn, n
+        ln[#ln + 1] = tostring(m) .. "/" .. tostring((cutEv("trap") or cutEv("skip") or {}).why)
+    end
+    checkEq(table.concat(ln, " "), "clear/defer clear/defer clear/defer dodge/brake dodge/brake dodge/brake dodge/brake",
+        "(thru-line) 三個實機位置、常駐線在廢車那側、煞過轉角、車頭偏向廢車、前視那段才會碰")
+    -- (thru-once) 同一個轉角看過沒有：倒車、換嘗試、偏航重算差幾公分都不再為它停；換目標才重來（(pend-retarget)）。違規證明：不看 cutLooked＝紅
+    st = near(5243.9)
+    Dr.cutLookedAdd(st, RAVEN.kx + 0.05, RAVEN.ky)
+    Dr.cutLookedAdd(st, 1, 1)
+    st.episodeAttempts = st.episodeAttempts + 1
+    m = ask(st)
+    checkTrue(m == "dodge" and cutEv("trap") == nil and (cutEv("skip") or {}).why == "next-blocked",
+        "(thru-once) 看過的轉角照承諾（" .. tostring(m) .. " " .. tostring((cutEv("skip") or {}).why) .. "）")
+    -- 車跟在路線第 k 段、位置 (x, y)，陷阱在第 iK 個轉角後 5 m：停不停
+    local function zoneAt(route, iK, k, x, y)
+        local W, cum = { route = route, width = {}, cars = {}, lines = {} }, { 0 }
+        for i = 1, #route / 2 - 1 do
+            W.width[i] = 9
+            cum[i + 1] = cum[i] + math.sqrt((route[2 * i + 1] - route[2 * i - 1]) ^ 2 + (route[2 * i + 2] - route[2 * i]) ^ 2)
+        end
+        local L, ax, ay = cum[k + 1] - cum[k], route[2 * k - 1], route[2 * k]
+        local ex, ey = (route[2 * k + 1] - ax) / L, (route[2 * k + 2] - ay) / L
+        local s2 = start(W, x, y, math.deg(math.atan(ey, ex)))
+        s2.lastSNow = cum[k] + math.max(0, math.min(L, (x - ax) * ex + (y - ay) * ey))
+        return Dr.cutLookZone(s2, s2.profileRoute.pts, iK, cum[iK] + 5, x, y)
+    end
+    -- (thru-exit) 已經轉出來、朝南開：不為身後的轉角停。(thru-small) 轉角後 10 m 又一個 30° 小彎＝兩種接回都拼不上：不停。
+    --   違規證明：不看車過了沒、放過 bend-out＝紅
+    checkTrue(zoneAt(RAVEN.route, 2, 1, 5243.9, 15408.5) == true and zoneAt(RAVEN.route, 2, 2, 5218, 15409) == false
+            and zoneAt(RAVEN.route, 2, 2, 5220, 15409) == false and zoneAt(RAVEN.route, 2, 2, 5216, 15409) == false,
+        "(thru-exit) 已經過彎就不看，靠左靠右開都一樣")
+    -- (thru-prev) 連兩彎，車還在第一個彎前面那段路上（離第二個彎 50 m）：投影到第二個彎的入臂只差 22 m，但不在那條臂上，不停；
+    --   離第一個彎只剩 13 m（在入臂左右 14 m 內）、第一個彎是 45°、入臂只有 10 m 也一樣（1228m）。違規證明：不比較前一段路＝紅
+    --   實機檢查站往北 dcn：隔著第一個彎就停下來看，停 1.5–6 秒又放行。違規證明：只看投影＝紅
+    local zig = { 5240, 15330, 5240, 15405, 5218, 15405, 5217.95, 15478 }
+    checkTrue(zoneAt(zig, 3, 1, 5240, 15360) == false and zoneAt(zig, 3, 2, 5236, 15405) == true, "(thru-prev) 還在前一段路上：不為下一個彎停")
+    local prevs = {}
+    for i, q in ipairs({ { zig, 1, 5240, 15392 }, { zig, 1, 5240, 15403 }, { { 5264, 15373, 5236, 15405, 5218, 15405, 5217.95, 15478 }, 1, 5248, 15391.3 },
+        { { 5228, 15330, 5228, 15405, 5218, 15405, 5217.95, 15478 }, 1, 5228, 15393 }, { zig, 2, 5236, 15402 },
+        { { 5329.84, 15404.95, 5240, 15405, 5218, 15405, 5217.95, 15478 }, 1, 5243.9, 15408.5 } }) do
+        prevs[i] = tostring(zoneAt(q[1], 3, q[2], q[3], q[4]))
+    end
+    checkEq(table.concat(prevs, " "), "false false false false true true",
+        "(thru-prev) 彎前 13 m／彎前 2 m／45° 彎前／入臂 10 m：不停；已經轉進入臂、入臂中間只是多一個共線點：照看")
+    -- 彎前 0.5 m 多一個共線點、U 形三連彎隔兩個彎、後面會折回隔壁街而那條比較近、已經折回去了（1228q）。
+    --   違規證明：只比彎前最後一小段、拿整條路線找最近的、過了轉角不擋＝各自紅
+    checkTrue(zoneAt({ 5220, 15360, 5239.8, 15404.5, 5240, 15405, 5218, 15405, 5218, 15478 }, 4, 1, 5235.56, 15393.84) == false
+            and zoneAt({ 5218, 15393, 5240, 15393, 5240, 15405, 5218, 15405, 5218, 15478 }, 4, 1, 5225, 15393) == false
+            and zoneAt({ 5244, 15325, 5244, 15405, 5218, 15405, 5218, 15395, 5239, 15395, 5239, 15305 }, 3, 1, 5241.25, 15395) == false
+            and zoneAt({ 5260, 15405, 5218, 15405, 5218, 15415, 5260, 15415 }, 2, 3, 5230, 15415) == false,
+        "(thru-prev) 彎前多一個共線點、隔兩個彎、後段比較近、已經折回：不停")
+    checkTrue(zoneAt({ 5260, 15405, 5218, 15405, 5218, 15415, 5260, 15415 }, 2, 1, 5240, 15410.5) == true,
+        "(thru-prev) 還在入臂上、只是比較靠近折回來的那條街：照看")
+    local keepR = RAVEN.route
+    RAVEN.route = { 5329.84, 15404.95, 5218, 15405, 5218, 15415, 5210, 15428.9, 5190, 15463.5 }
+    RAVEN.width = { 15, 9, 9, 9 }
+    st = near(5243.9)
+    m = ask(st)
+    RAVEN.route, RAVEN.width = keepR, { 15, 9 }
+    checkTrue(cutEv("trap") == nil and (cutEv("skip") or {}).why == "bend-out", "(thru-small) 出臂中間有小彎：不停（" .. tostring(m) .. " " .. tostring((cutEv("skip") or {}).why) .. "）")
+    -- (thru-short3) 第二個彎之後那段只有 1.5 m 又轉走：沒有接回的地方，不當成可以接。違規證明：只看第二個彎的位置＝紅
+    checkTrue(Dr.cutNextK({ 60, 0, 0, 0, 0, 16, -1.5, 16, -1.5, -60 }, 2) == nil
+            and Dr.cutNextK({ 60, 0, 0, 0, 0, 16, -1.5, 16 }, 2) == nil and Dr.cutNextK({ 60, 0, 0, 0, 0, 16, -1.5, 16, -4, -60 }, 2) == nil
+            and Dr.cutNextK({ 60, 0, 0, 0, 0, 16, -1.5, 16, -4, 16, -4, -60 }, 2) ~= nil, "(thru-short3) 第二個彎後太短接不上")
+    checkTrue(select(2, Dr.cutNextK({ 60, 0, 0, 0, 0, 100, -17, 130, -43, 145, -43, 40 }, 2)) == nil
+            and select(2, Dr.cutNextK({ 60, 0, 0, 0, 0, 100, 0.2, 40 }, 2)) == 100, "(thru-short3) 別條街上的彎不是這條臂的盡頭、髮夾彎是")
+    -- (thru-far) 離轉角 36 m：停了也看不到出口，照舊。(thru-plain) 平常路口：照舊。違規證明：不看 CUT_LOOK_FROM_M＝紅
+    st = near(5254)
+    m = ask(st)
+    checkTrue(cutEv("trap") == nil and not (st.cutDefer and st.cutDefer.thru), "(thru-far) 離轉角 36 m 不停（" .. tostring(m) .. "）")
+    st = near(5243.9, nil, { { 5233.22, 15408.5, 12, 3.98, 1.48 } }, {})
+    m = ask(st)
+    checkTrue(m == "dodge" and cutEv("trap") == nil, "(thru-plain) 平常路口只停一台車、轉角後沒有東西：不停（" .. tostring(m) .. " "
+        .. tostring((cutEv("skip") or {}).why) .. "）")
+
+    -- (thru-dirk) 德克丹檢查站往南：擋點在轉角前 16.5 m 的崗亭、門後 10.6 m 又一個彎。靠北進、對門中線直下、接進下一條路。
+    --   違規證明：不接下一臂、段寬照 2 m 的門內路寬＝紅
+    st = start(DIRK, 6886.5, 2699.6, 172)
+    cut = look(st, DIRK, 6860.05, 2701.25)
+    cm = cutEv("commit", "thru")
+    checkTrue(cut ~= nil and cm ~= nil and cut.lin > 3 and cut.lin < 7 and math.abs(cut.lout) <= 0.5 and cut.hop ~= nil and cut.m > 0.2
+            and cut.cap <= T.CORNER_CUT_OUT_KMH and math.abs(cut.uM - 10.6) < 1,
+        "(thru-dirk) 承諾接兩個彎的線（" .. (cut and string.format("lin=%.1f lout=%.1f m=%.2f r=%.2f cap=%.1f 第二個彎在 %.1f m 後", cut.lin,
+            cut.lout, cut.m, cut.r, cut.cap, cut.uM) or tostring((cutEv("none", "thru") or {}).c1)) .. "）")
+    if cut then
+        local full = Dr.cornerCutRoute(drive.nav.route, cut)
+        local q = full and full.pts or {}
+        checkTrue(#q >= 10 and q[#q - 1] == 6841 and q[#q] == 2749.5 and q[#q - 3] == 6841 and q[#q - 2] == 2712.6,
+            "(thru-dirk) 拼接後第三個彎與終點原樣保留")
+        local cap = hold(st)
+        checkEq(cap(6846, 2712.6, -1, 0), cut.cap, "(thru-dirk) 還沒換線（過完的弧長還沒量）就壓速")
+    end
+
+    -- (thru-same) 同一個現場改成連兩個左彎（門後往東）：承諾當下車就投影在第二個彎「後面」，不能當成過完；換線後照樣持有、限速。
+    --   (thru-equiv) 第三個彎只在 10 m 外：掃過的線要和換線後的剖面逐點一樣（掃掠尾端伸進第三個彎的圓角）。
+    --   違規證明：過完只看投影、局部窗停在第三個彎＝紅
+    local function swap(route, width)
+        local W2 = { kx = DIRK.kx, ky = DIRK.ky, route = route, width = width, cars = {}, lines = DIRK.lines }
+        st = start(W2, 6886.5, 2699.6, 172)
+        cut = look(st, W2, 6860.05, 2701.25)
+        if not cut then return nil end
+        for _ = 1, 40 do
+            nowMs = nowMs + 50
+            driveTick(dp, dveh)
+        end
+        return cut
+    end
+    cut = swap({ 6985, 2702, 6863, 2702, 6863, 2712.6, 6930, 2712.6 }, { 10, 2, 2 })
+    checkTrue(cut ~= nil and cut.hop ~= nil and st.cornerCut == cut and cut.outDone ~= true and st.cutHeld == true,
+        "(thru-same) 連兩個同向彎：換線後還持有（" .. tostring(cut and cut.outDone) .. " " .. tostring(cutEv("drop") and cutEv("drop").why) .. "）")
+    -- 第二例：第二個彎後 9 m 起連三個短折（4°、4°、25°）
+    local c4, s4, c25, s25 = math.cos(math.rad(4)), math.sin(math.rad(4)), math.cos(math.rad(25)), math.sin(math.rad(25))
+    for _, w in ipairs({ { { 6985, 2702, 6863, 2702, 6863, 2712.6, 6853, 2712.6, 6853, 2749.5 }, { 10, 2, 10, 10 } },
+        { { 6985, 2702, 6863, 2702, 6863, 2712.6, 6848, 2712.6, 6848, 2749.5 }, { 10, 2, 10, 10 } },
+        { { 6985, 2702, 6863, 2702, 6863, 2712.6, 6848, 2712.6, 6848, 2713.6, 6848, 2749.5 }, { 10, 2, 10, 10, 10 } }, -- 第三個彎後 1 m 有共線點
+        { { 6985, 2702, 6863, 2702, 6863, 2712.6, 6854, 2712.6, 6854 - 0.5 * c4, 2712.6 + 0.5 * s4, 6851.5 - 0.5 * c4, 2712.6 + 0.5 * s4,
+            6851.5 - 0.5 * c4 - 60 * c25, 2712.6 + 0.5 * s4 + 60 * s25 }, { 10, 2, 10, 10, 10, 10 } } }) do
+        cut = swap(w[1], w[2])
+        local worst, p = 0, st.profile
+        for q = 1, cut and cut.swn or 0 do
+            local best = 1e9
+            for j2 = 1, p.n - 1 do
+                local x0, y0, L = p.x[j2], p.y[j2], p.segLen[j2]
+                local tx, ty = math.cos(p.segH[j2]), math.sin(p.segH[j2])
+                local t = math.max(0, math.min(L, (cut.swx[q] - x0) * tx + (cut.swy[q] - y0) * ty))
+                best = math.min(best, math.sqrt((cut.swx[q] - x0 - tx * t) ^ 2 + (cut.swy[q] - y0 - ty * t) ^ 2))
+            end
+            worst = math.max(worst, best)
+        end
+        checkTrue(cut ~= nil and cut.hop ~= nil and cut.swn > 10 and cut.compB > 120 and cut.compB < 132 -- 第一個彎的圓角在哪裡結束
+                and st.cornerCut == cut and p.ready and worst <= 0.01 and cut.swCum > cut.swWin,
+            "(thru-equiv) 掃過的線＝換線後的剖面（最大差 " .. string.format("%.3f", worst) .. " m；掃到 "
+                .. string.format("%.1f／%.1f", cut and cut.swWin or 0, cut and cut.swCum or 0) .. "）")
+    end
+    -- (thru-resume) 接手或車身歪停後恢復，照車現在在剖面上的弧長看：還沒開過第二個彎＝改線與速度帽都留著（車倒回第一個彎前也一樣）；已經開過
+    --   去＝放帽（第三個彎朝南，車頭不會再朝第二個彎的方向）；開回原路線＝丟掉。違規證明：放了就記住、恢復時不看橫偏＝各自紅
+    local at = { { 6870, 2702, math.pi, true }, { 6863, 2707, math.pi / 2 }, { 6862, 2711.3, math.pi * 0.7 }, { 6853, 2719, math.pi / 2 },
+        { 6880, 2702, math.pi }, { 6868, 2702, math.pi } } -- 第一個彎前的改線上／兩個彎之間／第二個彎轉到一半／開過第三個彎／原路線上（兩處）
+    -- 第二組：開過第三個彎後直接倒回原路線（上一幀還記著「過完了」）；第三組：沒有交回這件事，照樣要放帽
+    for _, w in ipairs({ { 1, 2, 3, 4, 1, 5, want = "true true true false true false true" }, { 4, 5, want = "false false true" }, { 4, 6, want = "false false true" },
+        { 2, 4, own = true, want = "true false nil" } }) do
+        cut = swap({ 6985, 2702, 6863, 2702, 6863, 2712.6, 6853, 2712.6, 6853, 2749.5 }, { 10, 2, 10, 10 })
+        local held = {}
+        for k, q in ipairs(w) do
+            q = at[q]
+            dveh._x, dveh._y = q[1], q[2] - (q[4] and cut and cut.lin or 0)
+            setHeading(dveh, q[3])
+            Dr.resumeReset(st, dveh)
+            st.resumeLogMs = not w.own and 100 or nil -- 玩家接手後交回（車身歪停恢復沒有這個）
+            nowMs = nowMs + 50
+            driveTick(dp, dveh)
+            held[k] = tostring(st.cornerCut == cut and st.cutHeld)
+        end
+        checkEq(table.concat(held, " ") .. " " .. tostring(cut and cut.back), w.want,
+            "(thru-resume) 恢復後還壓速、最後判成開離（" .. #w .. " 步）")
+    end
+    -- 玩家接手那一刻「過完了」的記號就作廢：讓位中主 MOD 重算路線、外圈倒回彎前交回，都照車位重判（1228q）。違規證明：不清＝紅
+    local rms = drive.resumeMs
+    drive.resumeMs = 2000
+    cut = swap({ 6985, 2702, 6863, 2702, 6863, 2712.6, 6853, 2712.6, 6853, 2749.5 }, { 10, 2, 10, 10 })
+    if cut then cut.outDone = true end
+    Dr.handleManual(st, dveh, 0, dp, nowMs)
+    checkTrue(st.mode == "yield" and cut ~= nil and st.cornerCut == cut and Dr.cornerCutFor(st, 0, dveh, false) == cut,
+        "(thru-resume) 讓位中重算路線：改線照套")
+    drive.resumeMs = rms
+    -- (thru-reroute) 出臂線在路外 11.5–12.5 m：車轉過去後主 MOD 偏航重算，新路線從兩臂中間起（離改線很遠）、或已經沒有 K（實機 x1）。
+    --   併回原路線前新路線先不收（1228r）；倒過車才收，收了也照舊套同一條改線；過了併回點才丟。
+    --   違規證明：不壓住、新路線沒有 K 就丟、過了 passU 就丟＝紅
+    RAVEN.route = { 5329.84, 15404.95, 5218, 15405, 5217.95, 15530 } -- 終點往後挪，過了併回點還沒到站
+    st = start(RAVEN, 5240.6, 15407.9, 187)
+    cut = look(st, RAVEN, 5235.01, 15405.88)
+    local got = {}
+    for i, q in ipairs({ { 5230.4, 15417.3, 5217.99, 15417.3 }, { 5230.4, 15412, 5230.4, 15405 }, { 5230.4, 15417.3, 5217.99, 15417.3 },
+        { 5230.4, 15441, 5217.98, 15441 }, { 5218, 15474, 5217.96, 15474 } }) do
+        if cut and i == 2 then cut.rev = true end
+        nowMs = nowMs + 50
+        driveTick(dp, dveh)
+        dveh._x, dveh._y = q[1], q[2]
+        setHeading(dveh, math.pi / 2)
+        drive.nav.route = { pts = q[4] == 15405 and { q[3], q[4], 5218, 15405, 5217.95, 15530 } or { q[3], q[4], 5217.95, 15530 },
+            segSurface = q[4] == 15405 and { "paved", "paved" } or { "paved" }, segWidth = q[4] == 15405 and { 15, 9 } or { 9 } }
+        nowMs = nowMs + 400
+        clearEv()
+        driveTick(dp, dveh)
+        local ap, dr = cutEv("apply"), cutEv("drop")
+        local pr, at = st.profileRoute.pts, false
+        for j2 = 1, #pr / 2 do at = at or cut ~= nil and math.abs(pr[2 * j2 - 1] - cut.tx) + math.abs(pr[2 * j2] - cut.ty) < 0.01 end
+        got[#got + 1] = (ap and ap.why or dr and "drop " .. tostring(dr.why) or "none") .. (at and "+T" or "")
+        if q[2] == 15441 then -- 速度帽已經放了、還沒併回：這時判堵也不能把改線丟掉
+            st.blockHitX, st.blockHitY = 5226.5, 15411.5
+            Dr.cutStopNote(st, dveh, 0)
+            look(st, RAVEN, 5226.5, 15411.5)
+            st.blocked, st.wideArmed, st.sensor.wideDone = false, false, false
+            checkTrue(st.cornerCut == cut and Dr.cutPassed(cut, q[1], q[2]), "(thru-reroute) 併回之前判堵不丟改線")
+            -- 讓位後恢復：在改線上或旁邊繞開＝照舊；開回原路線（平行段、斜回到一半都算）＝換回原路線，不會被拉回路外
+            local got2, tried, mid = {}, st.cornerCutTried, 15405 + (cut.uB + cut.uM) / 2
+            for k, p2 in ipairs({ { 5230.4, 15441 }, { 5225.4, 15441 }, { 5242.4, 15441 }, { 5217.98, 15441 }, { 5217.98, mid },
+                { 5217.98, 15405 + cut.uM - 8 }, { 5217.98, 15428 }, { 5217.98, 15428, true } }) do
+                cut.back, st.pendingRouteWhy, st.cornerCutTried = nil, nil, {}
+                local ou, od = cut.outU, cut.outDone
+                if p2[3] then cut.outU, cut.outDone = cut.uM + 2, true end
+                Dr.cutAstray(st, p2[1], p2[2])
+                cut.outU, cut.outDone = ou, od
+                got2[k] = tostring(st.pendingRouteWhy) .. (cut.back and "＋丟" or "") .. (st.cornerCutTried and "" or "＋可重試")
+            end
+            checkEq(table.concat(got2, " "), "nil nil nil cut＋丟＋可重試 cut＋丟＋可重試 nil cut＋丟＋可重試 cut＋丟＋可重試",
+                "(thru-astray) 交回：改線上／旁邊 5 m／更外面 12 m／原路線（平行段）／原路線（斜回到一半）／快併回（離改線不到 4 m）／退回重算後的路線起點之前／外圈舊的「過完」記號")
+            cut.back, st.pendingRouteWhy, st.cornerCutTried = nil, nil, tried
+        end
+    end
+    -- (thru-astray) 新路線還沒到併回點就轉去別條路、或玩家接手把車開回原路線：不照舊套。違規證明：不驗新路線經過併回點、恢復時不看車在哪、帽放了就靠右＝紅
+    if cut then
+        local function rt(...) return { pts = { ... }, segSurface = { "paved", "paved" }, segWidth = { 9, 9 } } end
+        local _, w1 = Dr.cornerCutRoute(rt(5217.99, 15425, 5217.99, 15433, 5205.9, 15405 + cut.uM + 0.1, 5205.9, 15530), cut)
+        local f2 = Dr.cornerCutRoute(rt(5217.99, 15425, 5217.95, 15530), cut)
+        -- 帶著原轉角的路線（承諾時）在併回點前緩緩彎開也一樣
+        local _, w3 = Dr.cornerCutRoute(rt(5329.84, 15404.95, 5218, 15405, 5218, 15405 + cut.uM - 12, 5226, 15405 + cut.uM + 6, 5226, 15560), cut)
+        -- 出臂第一段就直接越過併回點、斜 7°；新路線的 K 往前 1.8 m、之後直直斜回原線（在併回點離原線不到 0.5 m）＝拼得上
+        local _, w4 = Dr.cornerCutRoute(rt(5329.84, 15404.95, 5218, 15405, 5230, 15505), cut)
+        local f5 = Dr.cornerCutRoute(rt(5329.84, 15403.2, 5216.2, 15405, 5219.8, 15405 + 2 * cut.uM), cut)
+        -- 重算後的路線從出臂起算、轉角 2 m 內剛好有個共線點：那不是轉角，照樣拼得上（1228q）。違規證明：不驗方向就認＝紅
+        checkTrue(Dr.cornerCutRoute(rt(5218, 15405.5, 5218, 15406.5, 5217.95, 15530), cut) ~= nil
+                and select(2, Dr.cornerCutRoute(rt(5240, 15406.5, 5219, 15406.5, 5180, 15406.5), cut)) == "k",
+            "(thru-astray) 轉角旁的共線點不當成轉角；直直開過轉角的路線不套")
+        cut.back, st.pendingRouteWhy = nil, nil
+        st.cornerCut = cut
+        Dr.cutCap(st, 40, 5230.4, 15441, 0, 1)
+        checkTrue(st.cutHeld == true and w1 == "bend-out" and w3 == "bend-out" and w4 == "bend-out" and f2 ~= nil and f5 ~= nil,
+            "(thru-astray) 岔開＝" .. tostring(w1) .. "／" .. tostring(w3) .. "／" .. tostring(w4) .. "、直走＝" .. tostring(f2 ~= nil) .. "／" .. tostring(f5 ~= nil)
+                .. "、帽放了還釘在線上＝" .. tostring(st.cutHeld))
+        cut.back, st.pendingRouteWhy = nil, nil
+    end
+    RAVEN.route = keepR
+    checkTrue(cut ~= nil and cut.uM > 60, "(thru-reroute) 線要斜回到轉角後 " .. string.format("%.1f", cut and cut.uM or 0) .. " m")
+    checkEq(table.concat(got, " | "), "none+T | deviation+T | deviation+T | deviation+T | drop passed", "(thru-reroute) 併回前不收偏航重算；倒過車後收，還是同一條改線")
+    -- (thru-obtuse) 第二個彎 99°、門到它中間多三個共線點（兩個就在它前面 2 m 內）：一樣拼得上。違規證明：還沒到第二個彎就照下一臂量＝紅
+    local a99 = math.rad(99)
+    local r99 = { pts = { 0, -80, 0, 0 }, segSurface = {}, segWidth = {} }
+    local ex, ey = -math.sin(a99), math.cos(a99) -- 出臂往南 (0, 1)、再右轉 99°
+    for _, q in ipairs({ { 0, 0 + 8 }, { 0, 26.25 }, { 0, 27.25 }, { 0, 28 }, { ex * 60, 28 + ey * 60 } }) do r99.pts[#r99.pts + 1], r99.pts[#r99.pts + 2] = q[1], q[2] end
+    r99.pts[1], r99.pts[2] = 80, 0 -- 入臂從東邊來
+    for q = 1, #r99.pts / 2 - 1 do r99.segSurface[q], r99.segWidth[q] = "paved", 10 end
+    local full, rw = Dr.cornerCutRoute(r99, { kx = 0, ky = 0, ix = -1, iy = 0, ox = 0, oy = 1, uP = -20, uB = 28, uM = 28, cn = 3,
+        cx = { 20, 0, 0 }, cy = { 0, 0, 28 }, ck = { 2, 3 }, wIn = 5, wOut = 5, wLo = 8, hop = { x = 0, y = 28, px = ex, py = ey, w = 0 } })
+    checkTrue(full ~= nil and #full.pts == 10, "(thru-obtuse) 中間多幾點也拼得上（" .. tostring(rw) .. " " .. tostring(full and #full.pts) .. "）")
+
+    Dr.stop(0, nil)
+    MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
+    Dr.keepRightTarget = oldKeep
+    SandboxVars, dveh, MinidoracatMiniMapAPI = oldSandbox, oldVeh, oldApi
+    drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
+end
+drive.scenarioCutThru()
 
 -- 1114h 終點到站形狀（Drive.endArriveTol／Drive.endFit；裁定 B：挪不進照舊承諾）。rc-prod-1114 R1 1114g 6/6 過了轉角後，
 -- 寬帶繞行 offL −12.5 的群一路延到終點後（car-a c 162.6＞路線長 161.5），線到終點還在 −12.5，車停在離目標 12 m、調頭迴圈 StopStuck。

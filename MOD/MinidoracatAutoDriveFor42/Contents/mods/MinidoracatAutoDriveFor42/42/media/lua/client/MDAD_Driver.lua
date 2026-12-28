@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228zf"
+Drive.REV = "1229s"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -551,6 +551,12 @@ TUNE.GATE_NEAR_LEAD_S = 1.0
 -- 才開始」的掃描仍看到門關著才提示。涵蓋伺服器開門延遲（Knox Pass 掃描 250ms、開不了 3 秒後重試）與停點寬帶輪
 --（約 1.1 秒）；要短於 BLOCK_RETRY_MS 減一輪，提示才會在 blocked-retry 倒車前出來。
 TUNE.GATE_SHUT_MS = 3000
+-- 「目前找不到安全的走法」提前提示（卡 #693，Drive.noWayHint）：條件要連續成立這麼久。上一輪 178 次停等：問完沒有別條路、之後 0.5 秒
+-- 沒有再倒車的 75 次，只有 2 次後來自己開走（只看「問完沒有別條路」是 178 次裡 77 次）。
+TUNE.NO_WAY_MS = 500
+TUNE.DETOUR_UNASKED = { ["not-blocked"] = true, api = true, target = true, ["pend-timeout"] = true } -- 改道沒真的問到答案
+TUNE.NO_WAY_NEAR_M = 8         -- 離上次提示、問改道時的堵點這麼近＝同一處
+TUNE.NO_WAY_LEFT_M = 3         -- 離提示處這麼遠＝車自己開走了，收掉通知
 TUNE.WAIT_TIMEOUT_MS = 15000   -- 停等總上限：紅字請玩家接手（2026-09-01 20s→15s）
 TUNE.BLOCK_RETRY_MS = 5000     -- blocked 停等此時長仍無縫→主動倒退重掃換視角找路
 TUNE.BLOCK_STEEP_RETRY_MS = 500 -- 全滅含大側移 steep（跑道不夠＝靜態幾何）：停穩即倒車，不等 5 秒
@@ -742,6 +748,8 @@ TUNE.CORNER_STOP_DIST = 8      -- corner 下的煞停線（普通 blocked 10m）
 -- ——折點往內側移（兩臂各平移 l_in／l_out）、圓角寬改照實際淨空，世界掃掠驗過才 cutover 成新路線（pendingRouteWhy="cut"）。
 -- 區長由 rMin×KIN_PROOF_RMIN_K 的切線長＋bodyReach 推（不設常數）；以下只有角度、格網與重套容差。
 TUNE.CORNER_CUT_MIN_RAD = math.pi / 4 -- 路線頂點折角 ≥ 此值（且 < 髮夾上限）才算轉角
+TUNE.CORNER_ZONE_R0_M = 3             -- 判「錨在不在轉角區」時迴轉半徑的下限（m，約一般轎車；卡 #693）：路口的燈柱離轉角多遠和車的大小
+                                      -- 無關，SmallCar（rMin 2.21）的區只有 7.3m，漏掉出臂上 7.5m 的燈柱，停不到能改線的位置
 TUNE.CORNER_CUT_STEP_M = 0.5          -- 兩臂平移格網步長
 -- 送世界掃掠的候選上限（實際掃了才算；同一硬點已打掉的近似候選不算，見 CORNER_CUT_SAME_M）。1114g 只收 plan 檔後 4→8：
 -- rc-prod-1114 R1 停點 (5231.0,15402.4)、CarNormal 實測車身，成本最低的 lout 0 幾條都在 plan 檔撞入臂燈柱，第 5–6 條才過（smoke (rc-plan)）
@@ -764,6 +772,16 @@ TUNE.CUT_TAIL_MAX_M = 14              -- 拉長上限：撞點再遠就不拉（
 TUNE.CORNER_THIN_M = 0.3
 TUNE.CORNER_CUT_SNAP_M = 2            -- 重算的路線仍經過原轉角（頂點 2m 內、兩臂同向）才重套改線
 TUNE.CORNER_CUT_DUMP_N = 240         -- cut none 附帶的轉角點雲上限（Drive.cutHardDump；離線重建驗線用）
+-- 看出口的改線（1227x，卡 #693）：承諾前沿候選鏈最多看幾群（Drive.cutDefer）、還沒停下時假設兩臂能平移的帶半寬（寬帶第一級的
+-- 半寬）、停住後送世界掃掠的候選上限（和內外圈同一次停車連著算）
+-- 看的範圍（m）：轉角前 IN、後 OUT（渡鴉溪路障在轉角後 25 m），車離轉角 FROM 以內才停（寬帶前視約 66 m，再遠停了也看不到出口）
+TUNE.CUT_LOOK_IN_M, TUNE.CUT_LOOK_OUT_M, TUNE.CUT_LOOK_FROM_M = 10, 30, 34
+TUNE.CUT_ARM_M = 20
+TUNE.CUT_LOOK_GROUPS = 4
+TUNE.CUT_LOOK_HALF = 14
+TUNE.CUT_THRU_MAX = 6
+TUNE.CUT_MERGE_M, TUNE.CUT_MERGE_STEP_M = 30, 2.5 -- 從哪裡斜回原路：起點最多往後挪多遠、一格多大（Drive.cutMerge）
+TUNE.CUT_LOOK_WAIT_MS = 4000 -- 停住後最多等多久（要早於 BLOCK_RETRY_MS，不然還沒看就倒車）
 -- 倒車後改用出彎路段量位置（1225s，卡 #567；Drive.exitArmTry）：車頭與出臂差不到這麼多才算「已經轉完彎」（實機倒正後 1–13°；
 -- 還差 29–31° 的那幾輪橫向也差 3–8 m，換了量法一樣進不去）；新路線從車後這麼遠起算，再倒幾次都還在直線上（每次最多退
 -- 3＋UNSTICK_STEEP_MAX_M，兩次）
@@ -1244,6 +1262,8 @@ Drive.KEY_OVERTURNED = "UI_MinidoracatAutoDrive_VehicleOverturned"
 Drive.KEY_BRAKE = "UI_MinidoracatAutoDrive_BrakeFault"
 -- 終點到不了（1218，Drive.endLoopKey）：終點窗內的調頭迴圈照原預算交還時換用的原因（上傳仍歸 stuck）
 Drive.KEY_END_STOP = "UI_MinidoracatAutoDrive_StopEndUnreachable"
+-- 交還前的提前提示（Drive.noWayHint；不是停止原因）
+Drive.KEY_NO_WAY = "UI_MinidoracatAutoDrive_NoWayYet"
 
 -- 診斷輸出（只在 getDebug() 為真時存在）。實機回報「按了關閉但車還在跑」時，唯一能
 -- 分辨「session 沒關」與「只是慣性滑行」的證據就是這幾行；跟線那行必須節流，每幀
@@ -2552,6 +2572,7 @@ function Drive.stop(playerNum, reasonKey, voiceEvent, diagWhy)
         Drive.uturnDone(s, playerNum, getTimestampMs(), "stop", reasonKey or diagWhy or voiceEvent or "manual")
     end
     if s.detourWait then Drive.detourEnd(s, playerNum, "drop", "stop") end -- 等主 MOD 分幀改道中停止自駕（Drive.detourWaitTick）
+    Drive.noWayClear(s, playerNum, "stop")
     if not relook then
         diagStop(s, playerNum, reasonKey or diagWhy
             or (voiceEvent == "manual" and "takeover") or "manual")
@@ -3782,6 +3803,10 @@ function Drive.requestDetour(playerNum, stuck, src)
         ax = s.detourAx, ay = s.detourAy, tt = s.detourTT,
         alt = s.detourAlt, ax0 = s.detourAx0, ay0 = s.detourAy0 }, rej, vx, vy, cos(vh), sin(vh)))
     s.detourRej, s.detourTT = nil, nil
+    -- 問過、沒有別條路（Drive.noWayHint）：記是哪個堵點。沒真的問到（不在判堵、主 MOD 沒這功能、逾時沒答案）不算
+    local none = not ok and not TUNE.DETOUR_UNASKED[why] and s.blocked
+    s.noRoadX, s.noRoadY = none and s.blockHitX or nil, none and s.blockHitY or nil
+    s.noRoadCX, s.noRoadCY = none and vx or nil, none and vy or nil -- 車那時在哪
     return ok, why
 end
 
@@ -5141,7 +5166,7 @@ function Drive.profileRouteOf(route, tow, vp, vx, vy, approach, heading, cut, ex
     if cut and not tow then
         local cc = Drive.cornerCutRoute(clean, cut)
         Drive.cutUsed = cc and cut or false
-        if cc then clean = cc end
+        if cc then clean, cut.tailN = cc, #cc.pts / 2 - cc.cutI1 end -- 併回點後面還有幾點（越野接線只加在前面，從尾端數才對得上）
     end
     if tow then
         local shaped, why = MDADTrailer.shape(clean, tow, vp.halfW, MDADTrailer.hitchFront(tow, vp.halfL), exit, caps)
@@ -7694,8 +7719,10 @@ function Drive.walkinHold(s, now, zs, kind)
 end
 
 -- 清掉選定的停等目標（弧長座標換了、或車已經被開到別處）：等新一輪掃完再判。
-function Drive.softStopClear(s)
-    s.softStopS, s.softStopKind, s.softStopMo, s.softStopGo, s.walkinHeld = nil, nil, nil, nil, {}
+-- stay＝車停在原地只換彎法（轉角改線）：車頭前的人還在，等他的記錄留著（Drive.walkinHold 每幀照他的位置重看）。
+function Drive.softStopClear(s, stay)
+    s.softStopS, s.softStopKind, s.softStopMo, s.softStopGo = nil, nil, nil, nil
+    if not stay then s.walkinHeld = {} end
 end
 
 -- 每幀的動物／玩家停等帽：與呼叫端目前的 sensor cap（capIn／whyIn）取小後回 (cap, 理由)；合法停等時設
@@ -8422,7 +8449,8 @@ function Drive.blockStopDist(s)
     local cs = s.cutStop
     if cs and cs.d > d and cs.att == s.episodeAttempts and cs.x == s.blockHitX and cs.y == s.blockHitY then
         local tr = s.cornerCutTried
-        if not (tr and not tr.thin and tr.att == cs.att and math.abs(tr.x - cs.kx) < 1 and math.abs(tr.y - cs.ky) < 1) then d = cs.d end
+        if not (tr and not tr.thin and not (cs.thru and tr.wait) -- 看出口還沒看完（等寬帶升級）：換堵點也不退回一般停止線
+                and tr.att == cs.att and math.abs(tr.x - cs.kx) < 1 and math.abs(tr.y - cs.ky) < 1) then d = cs.d end
     end
     return d
 end
@@ -10163,7 +10191,8 @@ local function clearEpisode(s)
     s.waitAccumMs, s.waitTickMs = 0, 0
     s.waitAnchorS, s.waitAnchorLat, s.waitAnchorErr = 0, 0, 0
     s.blockRetryDone = false
-    s.detourTried = false
+    s.detourTried, s.noRoadX, s.noRoadY = false, nil, nil
+    s.noWayX, s.noWayY = nil, nil -- 新目標或已前進 10 m：再堵可以再說
     s.recoverWhy, s.recoverPulse = nil, false
 end
 
@@ -10203,6 +10232,7 @@ local function requestRecover(s, why, pulse)
     end
     s.recoverWhy = why
     s.recoverPulse = pulse == true
+    s.noWaySince = nil -- 倒車期間不跑 Drive.noWayHint，回來要重新計
 end
 
 local function beginEpisode(s, reason, x, y)
@@ -10290,8 +10320,8 @@ end
 -- 只斷油，17 km/h 滑到 footprint 重疊才硬煞，撞上正前方硬物）。沿車頭方向、車身寬帶內找快照
 -- 裡最近的硬點：滑行停止距離（反應 0.3s＋v²/2·safeCoast＋0.5）放得下才准只斷油，放不下走
 -- 既有硬煞。側邊擋住回線但正前方淨空的，仍只滑行（不多一次一秒鎖輪）。out 會被 bodyCenter
--- 覆寫；fx/fy 是已正規化的車頭方向。冷路徑：只在 RETURN hold 滑行條件都成立時呼叫。
-function Drive.returnCoastClear(s, vehicle, out, fx, fy, speedKmh)
+-- 覆寫；fx/fy 是已正規化的車頭方向。冷路徑：只在 RETURN hold 滑行條件都成立時、Drive.cutBrakeClear（need＝煞停距離）呼叫。
+function Drive.returnCoastClear(s, vehicle, out, fx, fy, speedKmh, need)
     local sen = s.sensor
     if type(sen) ~= "table" or not sen.ready then return false end
     local bx, by = bodyCenter(s, vehicle, out)
@@ -10299,7 +10329,7 @@ function Drive.returnCoastClear(s, vehicle, out, fx, fy, speedKmh)
     local vp = s.vehicleProfile
     local v = (speedKmh < 0 and -speedKmh or speedKmh) / 3.6
     local coast = finite(s.safeCoast) and s.safeCoast > 0.5 and s.safeCoast or 0.5
-    local need = v * 0.3 + v * v / (2 * coast) + 0.5
+    need = need or v * 0.3 + v * v / (2 * coast) + 0.5
     local hx, hy, hr = sen.hardX, sen.hardY, sen.hardR
     for i = 1, sen.hardN do
         local dx, dy = hx[i] - bx, hy[i] - by
@@ -10353,6 +10383,7 @@ local function banRecoveryLane(s, latSigned, anchorS)
     if not finite(anchorS) or anchorS < minAnchor then anchorS = minAnchor end
     s.pushBanL, s.pushBanS = lane, anchorS
     s.banFromRecovery = true
+    s.rearX = nil
 end
 
 -- Project a retained world hit directly onto a newly-built route. This does not depend
@@ -10543,7 +10574,7 @@ local function footprintSnapshot(s, vehicle, playerNum, out, heading, vx, vy, la
     remapEpisodeBan(s)
     Drive.towFootprint(s, vehicle, playerNum, vx, vy, heading, latSigned) -- 掛車實際車身（1013e；先算，牽引車接觸事件帶掛車淨距）
 
-    local blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front
+    local blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front, frontX, frontY
     local bx, by = bodyCenter(s, vehicle, out)
     local idx = s.fstate.idx or 1
     local routeH = s.profile.segH[idx]
@@ -10553,7 +10584,7 @@ local function footprintSnapshot(s, vehicle, playerNum, out, heading, vx, vy, la
     elseif type(MDADCorridor) == "table"
             and type(MDADCorridor.currentFootprintHit) == "function" then
         local pad = Drive.footprintPad(s)
-        blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front =
+        blocked, actual, planned, hitI, hitS, hitL, hitX, hitY, poseOnly, front, frontX, frontY =
             MDADCorridor.currentFootprintHit(
                 sen.hardS, sen.hardL, sen.hardX, sen.hardY, sen.hardR, sen.hardN,
                 bx, by, heading, s.vehicleProfile.halfW, s.vehicleProfile.halfL,
@@ -10572,6 +10603,7 @@ local function footprintSnapshot(s, vehicle, playerNum, out, heading, vx, vy, la
     end
     -- 前半車身最近硬物淨距＋量測時的車位（起步近物限速逐幀扣掉之後開過的距離；Drive.startGuardApply）
     s.frontClearance, s.frontClearX, s.frontClearY = front, vx, vy
+    s.frontHitX, s.frontHitY = frontX, frontY -- 那個硬物在哪（Drive.blockerDriven）
     -- 接觸上升緣（命中硬點才算；bx 讀不到的 fail-closed 判擋不是接觸）
     if blocked == true and hitI and hitI > 0 and not s.footprintBlocked then
         Drive.contactNote(s, vehicle, playerNum, hitI, hitS, hitL, hitX, hitY)
@@ -10881,6 +10913,7 @@ local function startRecoveryAttempt(s, vehicle, playerNum, now, vx, vy, softFail
     end
     BaseVehicle.releaseVector3f(out)
     s.rearStatus = status
+    s.rearX, s.rearY = status ~= "clear" and vx or nil, vy -- 在哪裡一寸都退不了（Drive.noWayHint；新的接觸要重探，banRecoveryLane 清掉）
     if status ~= "clear" then
         noteProbeError(s, "rear-start", status, kind, detail)
         diagEvent(s, playerNum, "unstick", {
@@ -14561,20 +14594,23 @@ end
 -- 交接停住（dodgeHandoffHold：舊線剛在群前交出、下一群還沒有線）同樣先不收（1006；正式服 1005h clip：寬帶路外爬行
 -- release next-group 後 0.05 秒偏航重算換線，車離新線 7.5m 起 RETURN、回線帶被擋 hold 到玩家接手）——交接停住後走
 -- 判堵停點寬帶重判，舊線仍是這次判堵的基準；一般帶交接離線遠不到偏航門檻，實際只擋路外交接。
--- 要走到底的轉角改線（c.far：出臂平移 ≥ TUNE.CUT_FAR_M、斜回段沒有已知的障礙；1227rd）還沒併回原路線也一樣：離原路線 12–13 m
--- 就觸發偏航重算，新線不經過原轉角＝拼不上、改線當場被丟（卡 #567 門北院子 cut drop route，snapDist 12.98／13.32）。併回
--- （outDone）、承諾後倒過車（Drive.cutReversed 清 c.far）、玩家接手（yield）就不再壓，照常收新線。平移小的外圈照舊。
+-- 走在路外的轉角改線還沒併回原路線也一樣（1227rd、1228r；要走到底的 c.far 到過完為止，看出口的到併回點 c.joinS）：離原路線 12 m 以上就觸發偏航重算、每 3 秒一次，新線不經過原轉角
+-- ＝拼不上、改線當場被丟（卡 #567 門北院子 snapDist 12.98／13.32），或丟掉改線上正在繞的那條、小車以 18 km/h 擦到路燈（渡鴉溪廢車全留）。併回前
+-- 開始的繞行走完才收。過完（c.outDone）、承諾後倒過車（c.rev，Drive.cutReversed）、玩家接手、車離線太遠（routeFarWatch）照收。平移小的外圈照舊。
 function Drive.holdWideReroute(s, sameTarget, sameVersion)
-    local c = s.cornerCut
-    return sameTarget and sameVersion and s.pendingRouteWhy == nil and not s.pendingDetour
-        and (s.dodging == true and s.dodgeWide == true or s.dodgeHandoffHold == true
-            or c ~= nil and c.far == true and not c.outDone and s.mode ~= "yield") and type(s.tow) ~= "table"
+    if not (sameTarget and sameVersion and s.pendingRouteWhy == nil and not s.pendingDetour) or type(s.tow) == "table" then return false end
+    if s.dodging == true and s.dodgeWide == true or s.dodgeHandoffHold == true then return true end
+    local c, at = s.cornerCut, s.lastSNow
+    if not c or not (c.far or c.joinS) or c.rev or c.outDone or s.mode == "yield" or s.routeFarSince ~= 0 then return false end
+    if c.far then return true end -- 併回點後馬上又轉彎時，圓角尾比車尾清過的那一點早
+    if s.dodging and finite(s.fstate.offA) then at = math.min(at, s.fstate.offA) end
+    return at < c.joinS
 end
 
 -- 改線途中壓下偏航重算：每條改線記一筆 cut hold（snapDist＝主 MOD 新線離車多遠）
 function Drive.cutHoldNote(s, playerNum, route)
     local c = s.cornerCut
-    if not c or not c.far or c.held or s.dodging and s.dodgeWide or s.dodgeHandoffHold then return end
+    if not c or not (c.far or c.joinS) or c.held or s.dodging and s.dodgeWide or s.dodgeHandoffHold then return end
     c.held = true
     diagEvent(s, playerNum, "cut", { phase = "hold", why = "deviation", kx = c.kx, ky = c.ky, s = s.lastSNow,
         snapDist = route.snapDist })
@@ -14686,6 +14722,112 @@ function Drive.gateShutRetry(s, playerNum, vehicle, now)
     local since = s.gateShutSince
     Drive.gateWarn(s, playerNum, vehicle, gx, gy, "shut", nil, vehicle:getCurrentSpeedKmHour(),
         since and now - since or nil, "retry")
+end
+
+-- 車頭近處有東西，起步近物限速把車按住滿 START_NEAR_STALL_MS（和 Drive.startNearStall 請求倒車同一個起算點；倒完車輪子還鎖著的時間
+-- 不算：倒車前就起算的不會自己歸零）
+function Drive.nearHeld(s, now)
+    local t0 = s.startNearSince
+    return t0 > 0 and now - math.max(t0, s.forceBrakeWhy == "unstick-stop" and s.forceBrakeUntil or 0) >= TUNE.START_NEAR_STALL_MS
+end
+
+-- 擋路的那台車有人駕駛：對方多半會開走，不算「找不到走法」。只在要提示的那一刻查：判堵錨、車身接觸點和按住車頭的那個近物（各看各的
+-- 狀態還在不在：判堵解除後舊的錨會留著）
+function Drive.blockerDriven(s, vehicle)
+    return s.blocked and Drive.drivenAt(s, vehicle, s.blockHitX, s.blockHitY)
+        or s.currentBlocked and Drive.drivenAt(s, vehicle, s.footprintHitX, s.footprintHitY)
+        or s.startNearSince > 0 and Drive.drivenAt(s, vehicle, s.frontHitX, s.frontHitY)
+end
+
+-- 那一格與周圍 8 格有沒有別人正在開的車
+function Drive.drivenAt(s, vehicle, bx, by)
+    if not (finite(bx) and finite(by)) then return false end
+    bx, by = bx - bx % 1, by - by % 1
+    local cell, z = getCell(), vehicle:getZ()
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            local sq = cell:getGridSquare(bx + dx, by + dy, z)
+            local cv = sq and sq:getVehicleContainer()
+            if cv and cv ~= vehicle and not (s.tow and cv == s.tow.trailer) and MDADSensor.driven(cv) then return true end
+        end
+    end
+    return false
+end
+
+-- 提前提示（卡 #693，使用者 2026-12-27 裁定）：判堵停住、這次停等問過改道但沒有別條路，也不會再倒車（倒不了、額度用完、
+-- 或倒了也沒用），連續 TUNE.NO_WAY_MS 就先說一聲「請準備接手」。純通知：只出文字（頭上＋Toast）、不配語音，停等預算、
+-- 交還時點、掃描與改道都不變。同一處只說一次；車自己開走、玩家接手或交還就收掉通知（Drive.noWayClear）。
+-- 不說的情況：會車停等（followHold）、行駛線上有動物或玩家（softHoldKind）、等區域載入、回線停等、等 Knox Pass 開門（它有自己的
+-- 提示）、擋路的車有人駕駛、改線待命、寬帶或轉角外圈（cornerCutTried.due）還沒判完、改道還在分幀算、召喚（車上沒有駕駛）。
+-- 改道選項關著、或改道收下後在別處又堵（自動改道這一趟不再問）＝這個堵點沒問過，不說。車還在問的地方附近、只是換成被更近的東西
+-- 擋住（倒車後常見，渡鴉溪空路小車實機 kx1 第 4 趟），從這裡出去的路都問過了，算問過。
+-- 「不會再倒車」：倒車額度用完；或倒不了，而且不是碰撞後的恢復（banFromRecovery 時進度監督會一直再試）；或碰撞後就在這裡（1 m 內）
+-- 探過、後方確定堵住（s.rearStatus，沒載入不算），停滿 TUNE.BLOCK_RETRY_MS。
+-- 車身貼著東西（currentBlocked、意圖 STOP）時不會問改道，停滿 TUNE.BLOCK_RETRY_MS 就不等問（渡鴉溪小車實機 2 趟，1227v）。
+-- 起步近物限速把車按住（Drive.nearHeld）也算停住，不必停在判堵停止線上：判堵在更遠處、問過改道就說（同一處小車實機 kv1 第 3 趟、
+-- kw3 第 7 趟）；沒判堵＝有找到路線、只是車頭貼太近起步不了，不會問改道，停滿 TUNE.BLOCK_RETRY_MS 就說（kw1 第 4 趟）。
+function Drive.noWayHint(s, playerNum, vehicle, now, stopped)
+    local hx, hy = s.noWayX, s.noWayY
+    local d2 = hx and (vehicle:getX() - hx) * (vehicle:getX() - hx) + (vehicle:getY() - hy) * (vehicle:getY() - hy)
+    if s.noWayOn and (not (s.blocked or s.currentBlocked or s.intentShadow == "WAIT") or d2 == nil or d2 > TUNE.NO_WAY_LEFT_M * TUNE.NO_WAY_LEFT_M) then
+        Drive.noWayClear(s, playerNum, "moved")
+    end
+    local near2 = TUNE.NO_WAY_NEAR_M * TUNE.NO_WAY_NEAR_M
+    if d2 and d2 <= near2 then return end
+    local nx, ny, bx, by, tr = s.noRoadX, s.noRoadY, s.blockHitX, s.blockHitY, s.cornerCutTried
+    local asked = s.blocked and s.intentShadow == "WAIT" and nx and finite(bx)
+        and ((bx - nx) * (bx - nx) + (by - ny) * (by - ny) <= near2 or finite(s.noRoadCX)
+            and (vehicle:getX() - s.noRoadCX) * (vehicle:getX() - s.noRoadCX) + (vehicle:getY() - s.noRoadCY) * (vehicle:getY() - s.noRoadCY) <= near2)
+    local rx, ry, rear = s.rearX, s.rearY, s.rearStatus
+    local shut = rx and rear and rear ~= "clear" and rear ~= "unloaded"
+        and (vehicle:getX() - rx) * (vehicle:getX() - rx) + (vehicle:getY() - ry) * (vehicle:getY() - ry) <= 1
+    local noRear = s.episodeAttempts >= UNSTICK_MAX or (s.blockRetryDone or s.blockFixed) and not s.banFromRecovery
+        or shut and s.waitAccumMs >= TUNE.BLOCK_RETRY_MS
+    local pinned = (s.currentBlocked and s.intentShadow == "STOP" or s.intentShadow == "WAIT" and not s.blocked and Drive.nearHeld(s, now))
+        and s.waitAccumMs >= TUNE.BLOCK_RETRY_MS
+    if not (stopped and noRear and (asked or pinned) and s.recoverWhy == nil
+            and not s.followHold and s.softHoldKind == nil and not s.areaWaitActive and not s.returnHold and not s.summon
+            and s.pendingRouteWhy == nil and not s.pendingDetour and s.detourWait == nil
+            and (not s.wideArmed or s.wideJudged == s.episodeAttempts) and s.wideClearAt ~= s.episodeAttempts
+            and not (tr and tr.wait and tr.due and now - tr.due < TUNE.WIDE_JUDGE_GRACE_MS)
+            and not Drive.thinBusy(s) and not (s.cutDefer and s.cutDefer.thru) -- 為了看出口停的：原線還在，看完就走
+            and Drive.gateShutCell(s) == nil) then
+        s.noWaySince = nil
+        return
+    end
+    if s.noWaySince == nil then s.noWaySince = now end
+    if now - s.noWaySince < TUNE.NO_WAY_MS then return end
+    if Drive.blockerDriven(s, vehicle) then
+        s.noWaySince = nil
+        return
+    end
+    local vx, vy = vehicle:getX(), vehicle:getY()
+    s.noWaySince, s.noWayX, s.noWayY, s.noWayOn = nil, vx, vy, true
+    local playerObj = getSpecificPlayer(playerNum)
+    if playerObj then
+        local text = getText(Drive.KEY_NO_WAY)
+        HaloTextHelper.addBadText(playerObj, text)
+        if MDADDiagnostics and MDADDiagnostics.toastNow then -- 右上通知留到交還為止（Drive.stop 收掉）
+            s.noWayToast = MDADDiagnostics.toastNow(text, "bad", TUNE.WAIT_TIMEOUT_MS)
+        end
+    end
+    diagEvent(s, playerNum, "noway", { phase = "hint", x = vx, y = vy, s = s.lastSNow, hitX = s.blockHitX or s.footprintHitX,
+        hitY = s.blockHitY or s.footprintHitY, ms = s.waitAccumMs, attempt = s.episodeAttempts })
+    if getDebug() then
+        print(string.format("%spn=%d no way hint wait=%.0f attempt=%d at %.1f,%.1f", LOG, playerNum, s.waitAccumMs,
+            s.episodeAttempts, vx, vy))
+    end
+end
+
+-- 收掉提前提示的通知（why：moved＝車自己開走／不再判堵、yield＝玩家接手、stop＝交還或停止，其餘＝離開跟線時的 mode：
+-- build 換線、unstick／settle 倒車或側推…）；沒有掛著的提示就什麼都不做。
+function Drive.noWayClear(s, playerNum, why)
+    if not s.noWayOn then return end
+    s.noWayOn = false
+    if s.noWayToast and MDADDiagnostics and MDADDiagnostics.toastDismiss then MDADDiagnostics.toastDismiss(s.noWayToast) end
+    s.noWayToast = nil
+    diagEvent(s, playerNum, "noway", { phase = "clear", why = why, ms = s.waitAccumMs, attempt = s.episodeAttempts })
+    if getDebug() then print(string.format("%spn=%d no way hint cleared why=%s", LOG, playerNum, why)) end
 end
 
 -- 請求範圍只在輪首重算；同一群的許多點取最遠需求，不把每個點各加一次距離。
@@ -16333,11 +16475,12 @@ function Drive.cornerZoneOf(pts, hx, hy, vx, vy, R0, reach, lat)
             local sz, lz = 0, d
             if u1 <= 0 then sz, lz = u1, v1 end
             if u2 >= 0 and (u1 > 0 or v2 < v1) then sz, lz = u2, v2 end
-            local inZone = sz >= -zarm and sz <= zarm and lz <= lat
+            local zone = R0 < TUNE.CORNER_ZONE_R0_M and Drive.cutArm(TUNE.CORNER_ZONE_R0_M, adh, reach) or zarm
+            local inZone = sz >= -zone and sz <= zone and lz <= lat
             local carIn = (vx - kx) * ix + (vy - ky) * iy < -0.5
             if inZone and carIn then
                 if bd == nil or d < bd then bi, bd, bdh, barm = i, d, dh, zarm end
-            elseif d <= 2 * zarm + lat and (nd == nil or d < nd) then
+            elseif d <= 2 * zone + lat and (nd == nil or d < nd) then
                 ni, nd, ndh, narm, nwhy = i, d, dh, zarm, inZone and "arm" or "zone"
             end
         end
@@ -16350,6 +16493,9 @@ end
 -- （頂點離 K ≤ CORNER_CUT_SNAP_M、兩臂與記下的方向同向），入彎臂上接線頂點 lo 之前與出彎臂上 u′ > uM 的頂點原樣保留，中間換成
 -- 改線折線 c.cx／cy（P_in→A→T→B→M）。被換掉的頂點要落在臂的延長線上（|v| ≤ 0.5；臂上另有轉彎＝改不了）。路線起點已在改線段
 -- 內（沿改線開時主 MOD 偏航重算）＝從起點在改線折線上的垂足接上（離 > SNAP＝改不了）。
+-- 改線走在路外 12 m 以上時（1227x；出臂平移大的），轉過去後主 MOD 就偏航重算，新路線從兩臂中間起、離改線很遠，或已經沒有 K：整條改線
+-- 照舊，只把接回點之後換成新路線的（實機 x1：改線被丟掉、車平行開到下一個障礙）。只給離路遠的（c.wide）和接下一個彎的（c.hop）；
+-- 貼著路走的改線照舊丟掉，新路線自己就走得到。
 -- 接線頂點 lo（1114m）：P_in 在車的實際橫向 lP（1114e），lo 在中心線上——lo 緊貼車後（路網點密、偏航重算後接回路網那一點）時
 -- lo→P_in 是大折角、P_in 的圓角吃不到 rMin，每條候選都 kin。往回找到 lo→P_in 斜接角 ≤ FILLET_SMALL_RAD（|lP|／tan）的頂點，
 -- 中間在臂上的頂點一併換掉；先碰到路線起點就停在那裡。先碰到臂外頂點（入臂起點之前：前一個路口另一條街）時，往回略過過臂上
@@ -16363,24 +16509,31 @@ function Drive.cornerCutRoute(route, c)
     local sf, sw = type(route) == "table" and route.segSurface, type(route) == "table" and route.segWidth
     if type(pts) ~= "table" or type(sf) ~= "table" or type(sw) ~= "table" then return nil, "k" end
     local n = #pts / 2
-    if n < 3 then return nil, "k" end
+    if n < 2 then return nil, "k" end
     local snap = TUNE.CORNER_CUT_SNAP_M
     local kx, ky, ix, iy, ox, oy = c.kx, c.ky, c.ix, c.iy, c.ox, c.oy
     local iK, best = nil, snap * snap
-    for i = 2, n - 1 do
-        local dx, dy = pts[2 * i - 1] - kx, pts[2 * i] - ky
-        if dx * dx + dy * dy <= best then iK, best = i, dx * dx + dy * dy end
+    local function along(i, ux, uy) -- 第 i 點到下一點的方向同 (ux, uy)
+        local ax, ay = pts[2 * i + 1] - pts[2 * i - 1], pts[2 * i + 2] - pts[2 * i]
+        local la = sqrt(ax * ax + ay * ay)
+        return la >= 1e-6 and ax * ux + ay * uy >= 0.95 * la
     end
-    if not iK then return nil, "k" end
-    local ax, ay = pts[2 * iK - 1] - pts[2 * iK - 3], pts[2 * iK] - pts[2 * iK - 2]
-    local bx, by = pts[2 * iK + 1] - pts[2 * iK - 1], pts[2 * iK + 2] - pts[2 * iK]
-    local la, lb = sqrt(ax * ax + ay * ay), sqrt(bx * bx + by * by)
-    if la < 1e-6 or lb < 1e-6 or (ax * ix + ay * iy) < 0.95 * la or (bx * ox + by * oy) < 0.95 * lb then return nil, "k" end
+    for i = 2, n - 1 do -- 方向不符的不算：從出臂起算的新路線，K 旁邊可能只是一個共線點（1228q）
+        local dx, dy = pts[2 * i - 1] - kx, pts[2 * i] - ky
+        if dx * dx + dy * dy <= best and along(i - 1, ix, iy) and along(i, ox, oy) then iK, best = i, dx * dx + dy * dy end
+    end
+    local hop, iO = c.hop, iK or 1 -- iO＝出臂在新路線上的第一點
+    if not iK then
+        if not along(1, ox, oy) then return nil, "k" end
+        local dx, dy = pts[1] - kx, pts[2] - ky
+        local u, v = dx * ox + dy * oy, -dx * oy + dy * ox
+        if not (hop or c.wide) or u < 0 or u > c.uM or v < -0.5 or v > 0.5 then return nil, "k" end
+    end
     local lo, hi, skipped = nil, nil, nil
     local vP = -(c.cx[1] - kx) * iy + (c.cy[1] - ky) * ix
     local dMin = (vP < 0 and -vP or vP) / math.tan(MDADDynamics.FILLET_SMALL_RAD)
     if dMin < 0.05 then dMin = 0.05 end
-    for i = iK - 1, 1, -1 do
+    for i = iO - 1, 1, -1 do
         local dx, dy = pts[2 * i - 1] - kx, pts[2 * i] - ky
         local u, v = dx * ix + dy * iy, -dx * iy + dy * ix
         local offV = v < -0.5 or v > 0.5
@@ -16399,19 +16552,45 @@ function Drive.cornerCutRoute(route, c)
             return nil, "bend-in"
         end
     end
-    for i = iK + 1, n do
+    local iH = nil -- 出臂一路到下一個轉角 hop 才接回：先照路序找到它，之前的頂點看出臂、之後的看下一臂
+    if hop then
+        local bh = snap * snap
+        for i = iO + 1, n - 1 do
+            local dx, dy = pts[2 * i - 1] - hop.x, pts[2 * i] - hop.y
+            local d2 = dx * dx + dy * dy
+            if d2 <= bh then iH, bh = i, d2 elseif iH and d2 > snap * snap then break end
+        end
+        if not iH then return nil, "bend-out" end
+    end
+    local uq, vq = nil, 0 -- 前一個頂點（驗路線真的經過 M，不是還沒到就轉去別條路）；新路線的 K 可以差到 2 m，從它實際的位置起算
+    if iK then
+        local dx, dy = pts[2 * iK - 1] - kx, pts[2 * iK] - ky
+        uq, vq = dx * ox + dy * oy, -dx * oy + dy * ox
+    end
+    for i = iK and iO + 1 or iO, n do
         local dx, dy = pts[2 * i - 1] - kx, pts[2 * i] - ky
-        if dx * ox + dy * oy > c.uM + 0.05 then
+        local u, v = dx * ox + dy * oy, -dx * oy + dy * ox
+        if iH and i >= iH then
+            dx, dy = pts[2 * i - 1] - hop.x, pts[2 * i] - hop.y
+            local w = dx * hop.px + dy * hop.py
+            v = i > iH and -dx * hop.py + dy * hop.px or 0
+            if i > iH and w > hop.w + 0.05 and w > snap then hi = i end
+        elseif not iH and u > c.uM + 0.05 then
+            if uq and uq < c.uM then
+                v = vq + (v - vq) * (c.uM - uq) / (u - uq)
+                if v < -0.5 or v > 0.5 then return nil, "bend-out" end
+            end
             hi = i
             break
         end
-        local v = -dx * oy + dy * ox
+        uq, vq = u, v
         if v < -0.5 or v > 0.5 then return nil, "bend-out" end
+        if hi then break end
     end
     if not hi then return nil, "end" end
     local cx, cy, ck, cn = c.cx, c.cy, c.ck, c.cn
     local j0, sx, sy = 1, cx[1], cy[1]
-    if not lo then
+    if iK and not lo then
         local px, py, bd2 = pts[1], pts[2], nil
         for j = 1, cn - 1 do
             local ex, ey = cx[j + 1] - cx[j], cy[j + 1] - cy[j]
@@ -16422,12 +16601,16 @@ function Drive.cornerCutRoute(route, c)
             local d2 = (px - fx) * (px - fx) + (py - fy) * (py - fy)
             if bd2 == nil or d2 < bd2 then bd2, j0, sx, sy = d2, j, fx, fy end
         end
-        if bd2 > snap * snap then return nil, "start" end
+        if bd2 > snap * snap then
+            local v = -(px - kx) * iy + (py - ky) * ix
+            if not (hop or c.wide) or v < -0.5 or v > 0.5 then return nil, "start" end
+            j0, sx, sy = 1, cx[1], cy[1]
+        end
         local ex, ey = cx[j0 + 1] - sx, cy[j0 + 1] - sy
         if ex * ex + ey * ey < 0.0025 then j0, sx, sy = j0 + 1, cx[j0 + 1], cy[j0 + 1] end
         if j0 >= cn then return nil, "start" end
     end
-    local inS, inW, outS, outW = sf[iK - 1], sw[iK - 1], sf[iK], sw[iK]
+    local inS, inW, outS, outW = sf[iK and iK - 1 or 1], iK and sw[iK - 1] or c.inW, sf[iO], sw[iO]
     local P, S, W = {}, {}, {}
     local m = 0
     if lo then
@@ -16444,6 +16627,7 @@ function Drive.cornerCutRoute(route, c)
         local kd = ck[j]
         local w = (kd == 2 or kd == 3) and 2 * math.min(kd == 2 and c.wIn or c.wOut, kd == 2 and inW or outW)
             or (kd == 1 and inW or outW)
+        if (kd == 2 or kd == 3) and c.wLo and w < c.wLo then w = c.wLo end
         if w < 1 then w = 1 elseif w > 64 then w = 64 end
         S[m], W[m] = kd <= 2 and inS or outS, w
         m = m + 1
@@ -16451,6 +16635,7 @@ function Drive.cornerCutRoute(route, c)
     end
     local i1 = m
     S[m], W[m] = sf[hi - 1], sw[hi - 1] -- M→hi 接線段
+    if c.hop and W[m] < c.wLo then W[m] = c.wLo end -- 第二個彎也要轉得過
     for i = hi, n do
         m = m + 1
         P[2 * m - 1], P[2 * m] = pts[2 * i - 1], pts[2 * i]
@@ -16464,7 +16649,7 @@ function Drive.cutScratchOf(s)
     local sc = s.cutScratch
     if not sc then
         sc = { u1 = {}, v1 = {}, u2 = {}, v2 = {}, rr = {}, lin = {}, lout = {}, cost = {}, win = {}, wout = {}, lx = {},
-            ly = {}, lsq = {}, ltx = {}, lty = {}, ex = {}, ey = {} }
+            ly = {}, lsq = {}, ltx = {}, lty = {}, ex = {}, ey = {}, tIn = {}, tOut = {} }
         s.cutScratch = sc
     end
     return sc
@@ -16533,14 +16718,20 @@ function Drive.cutPassU(c, uB, sen, mi, halfL, mi2)
     return u + halfL
 end
 
--- 車已經過完改線（1114i）：車心沿出臂座標超過 c.passU（Drive.cutPassU）。丟改線（cut drop passed）與放速度帽共用。
+-- 車已經過完改線（1114i）：車心沿出臂座標超過 c.passU（Drive.cutPassU）。放速度帽用這支，丟改線（cut drop passed）用 Drive.cutDone。
 -- 外圈（1225a）看 Drive.cutOutPassed 記住的結果。
 function Drive.cutPassed(c, vx, vy)
-    if c.outU then return c.outDone == true end
+    if c.outU or c.back then return c.back or c.outDone == true end
     return (vx - c.kx) * c.ox + (vy - c.ky) * c.oy > c.passU
 end
 
--- 外圈過完了沒（1225g；每幀由 Drive.cutCap 問，過了就記住 c.outDone）：沿出臂座標過 c.outU；或車心過 B 之後已經轉離出臂（車頭差 45° 以上）、
+-- 改線的形狀可以丟了沒：過完，而且離原路線比一般帶還遠的（c.keepU）已經斜回到併回點。併回之前丟了車看不到原路線、就平行開在路外。
+-- 速度帽照 Drive.cutPassed 先放。玩家把車開離改線了（c.back，Drive.cutAstray 記）也算。
+function Drive.cutDone(c, vx, vy)
+    return c.back or Drive.cutPassed(c, vx, vy) and not (c.keepU and (vx - c.kx) * c.ox + (vy - c.ky) * c.oy < c.keepU)
+end
+
+-- 外圈過完了沒（1225g；每幀由 Drive.cutCap 問，過了就記住那一點的弧長 c.outS）：沿出臂座標過 c.outU；或車心過 B 之後已經轉離出臂（車頭差 45° 以上）、
 -- 併回原路線那一點 M（c.uM）沿車頭方向落在車尾後面——併回後路線可能馬上又轉彎、折回平行的街，座標永遠到不了 outU。不看離 M 多遠：
 -- M 前倒車一樣會離開；沒轉離就不看車頭：併回點旁大幅繞行時車頭偏 20 幾度就會提早算過。(fx, fy)＝車頭單位向量。
 function Drive.cutOutPassed(c, vx, vy, fx, fy)
@@ -16548,6 +16739,23 @@ function Drive.cutOutPassed(c, vx, vy, fx, fy)
     local u = dx * c.ox + dy * c.oy
     return u > c.outU or (u > c.uB and fx * c.ox + fy * c.oy < 0.7
         and (dx - c.uM * c.ox) * fx + (dy - c.uM * c.oy) * fy > c.outU - c.uM)
+end
+
+-- 玩家接手後交回（恢復後第一個跟線幀）：車離整條改線 4 m 以上、而且離原路線比較近＝玩家開回原路線了，剖面換回原路線；還在轉角前的話，
+-- 同一次嘗試可以重新規劃。只看車在哪（1228m）：「過完沒」的記號、Follower 的橫偏都可能是接手前的。原路線另外看轉角兩臂：偏航重算後的
+-- s.route 只剩車前面那段。車身歪停後恢復不算（玩家沒開過）。
+function Drive.cutAstray(s, vx, vy)
+    local c, p = s.cornerCut, s.profile
+    if not c then return end
+    local pts = {}
+    for i = 1, p.n do pts[2 * i - 1], pts[2 * i] = p.x[i], p.y[i] end
+    local d = Drive.routeDist({ pts = pts }, vx, vy)
+    if d <= 4 then return end
+    local h = c.hop
+    local arms = { c.kx - 40 * c.ix, c.ky - 40 * c.iy, c.kx, c.ky, h and h.x or c.kx + c.uM * c.ox, h and h.y or c.ky + c.uM * c.oy }
+    if Drive.routeDist(s.route, vx, vy) >= d and Drive.routeDist({ pts = arms }, vx, vy) >= d then return end
+    c.back, s.cornerCutTried = true, nil
+    if s.pendingRouteWhy == nil then s.pendingRouteWhy, s.nextRouteMs = "cut", 0 end
 end
 
 -- 出臂平移很大（≥ TUNE.CUT_FAR_M）的改線，另掃出臂窗尾之後的直線與斜回原出臂那一段，到車頭過併回點 M 為止（1227rd，卡 #567
@@ -16587,9 +16795,13 @@ end
 -- 同 proofTightCap；常駐 lane 釘在改線上，見 stepFollow 掃描輪）。過完由 Drive.cornerCutFor／cornerCutPlan 丟改線。
 function Drive.cutCap(s, targetSpeed, vx, vy, fx, fy)
     local c = s.cornerCut
-    if c and c.outU and not c.outDone then c.outDone = Drive.cutOutPassed(c, vx, vy, fx, fy) end
+    if c and c.outU then -- 記剖面弧長：玩家把車倒回彎前照樣要壓速，折回平行的街不會；玩家開過併回點很遠才交回，記到的那一點可以再往前修
+        if not c.hop and not (c.outS and c.outS <= s.lastSNow) and Drive.cutOutPassed(c, vx, vy, fx, fy) then c.outS = s.lastSNow end
+        c.outDone = c.outS ~= nil and s.lastSNow >= c.outS
+    end
     if not c or not finite(c.cap) or Drive.cutPassed(c, vx, vy) then
-        s.cutCapKmh, s.cutHeld = nil, false
+        -- 走在路外的那段（併回之前）速度帽放了也照樣釘在線上：靠右會往回偏 2 m 多，貼上原本避開的那排（1228a）
+        s.cutCapKmh, s.cutHeld = nil, c ~= nil and c.keepU ~= nil and not Drive.cutDone(c, vx, vy)
         return targetSpeed
     end
     s.cutCapKmh, s.cutHeld = c.cap, true
@@ -16598,13 +16810,15 @@ function Drive.cutCap(s, targetSpeed, vx, vy, fx, fy)
     return c.cap
 end
 
--- 要走到底的改線還沒走完就倒車（startRecoveryAttempt，含調頭騰空間那一退；側推不算）＝那條線走不完（1227t）：不再壓偏航重算，內圈回到一般的「過完」
--- 判定，不擋後面的重判與換量法；外圈的限速與過完判定不變。記在改線上、不看 episodeAttempts——往前開 10 m 就歸零（clearEpisode），
+-- 改線還沒走完就倒車（startRecoveryAttempt，含調頭騰空間那一退；側推不算）＝那條線走不完（1227t、1228r）：不再壓偏航重算。要走到底的（c.far）：內圈
+-- 回到一般的「過完」判定，不擋後面的重判與換量法；外圈的限速與過完判定不變。記在改線上、不看 episodeAttempts——往前開 10 m 就歸零（clearEpisode），
 -- 同一個 K 再承諾又不歸零。已經過完的不動：改回一般判定的話，之後折回平行的街又會被當成還沒過完。
 function Drive.cutReversed(s)
     local c = s.cornerCut
-    if not c or not c.far or c.outDone then return end
-    c.far = nil
+    if not c or c.outDone then return end
+    c.rev = true
+    if not c.far then return end
+    c.far, c.wide = nil, false -- c.wide：收了新線就不再照原樣拼（Drive.cornerCutRoute）
     if not c.out then c.outU = nil end
 end
 
@@ -16706,7 +16920,7 @@ end
 -- 只收 plan 檔（1114g）：cutover 後新剖面由一般規劃器（plan 檔 needHalf）接手、沒有繞行那種持有者；physical 檔的改線一上路就被
 -- 規劃器以 plan 檔判擋——rc-prod-1114 R1 1114f 5 次 commit 全是 physical：car-a cutover 後立刻在出臂第二道門判堵、停在圓角中
 -- 再起 −12.25 寬帶繞行擦燈柱，car-c 同輪起停留繞行、判堵放掉後 19 km/h 擦同一根燈柱。
-function Drive.cornerCutTry(s, g, lin, lout, win, wout)
+function Drive.cornerCutTry(s, g, lin, lout, win, wout, uB0, uM0)
     local sen, vp = s.sensor, s.vehicleProfile
     local sn, cs = g.ix * g.oy - g.iy * g.ox, g.ix * g.ox + g.iy * g.oy
     local ut = (lout - lin * cs) / -sn
@@ -16743,18 +16957,38 @@ function Drive.cornerCutTry(s, g, lin, lout, win, wout)
     m = m + 1
     cx[m], cy[m], ck[m - 1] = g.kx + lin * nix + ut * g.ix, g.ky + lin * niy + ut * g.iy, 2
     local tm = m
-    -- 出臂偏移直線延到 T 後 armB、至少兩個臂長（區尾），再以 ≤18° 斜回原出臂；g.dB＝斜回段會撞時再拉長的量（Drive.cutSide）
+    -- 出臂偏移直線延到 T 後 armB、至少兩個臂長（區尾；看出口的那種到 g.uNeed，過了下一關才斜回），再以 ≤18° 斜回原出臂；g.dB＝斜回段會撞時再拉長的量（Drive.cutSide）
     local uB = upt + armB
     if uB < 2 * zarm then uB = 2 * zarm end
+    if g.uNeed and uB < g.uNeed then uB = g.uNeed end
     uB = uB + (g.dB or 0)
-    m = m + 1
-    cx[m], cy[m], ck[m - 1] = g.kx + lout * nox + uB * g.ox, g.ky + lout * noy + uB * g.oy, 3
-    local uM = uB + math.max(zarm, 3 * alout)
-    m = m + 1
-    cx[m], cy[m], ck[m - 1] = g.kx + uM * g.ox, g.ky + uM * g.oy, 4
+    local uM, uF = uB + math.max(zarm, 3 * alout), uB -- uF＝預設的斜回起點
+    local nx, hop = g.nextK, nil
+    if uB0 then uB, uM, nx = uB0, uM0, nil end -- 斜回的位置另外挑過（Drive.cutMerge）
+    if nx and uM > nx.u - zarm then
+        -- 下一個轉角前斜不回去：出臂平移線直接接到下一臂（交點 M 轉第二個彎，1227x）
+        local pq = nx.px * g.oy - nx.py * g.ox
+        local ax, ay = g.kx + lout * nox - nx.x, g.ky + lout * noy - nx.y
+        uM = (ax * nx.py - ay * nx.px) / pq
+        uB, uF = uM, uM
+        hop = { x = nx.x, y = nx.y, px = nx.px, py = nx.py, adh = nx.adh, w = (ax + uM * g.ox) * nx.px + (ay + uM * g.oy) * nx.py }
+        cx[m + 1], cy[m + 1] = g.kx + lout * nox + uM * g.ox, g.ky + lout * noy + uM * g.oy
+        m = m + 1
+        ck[m - 1] = 3
+    else
+        m = m + 1
+        cx[m], cy[m], ck[m - 1] = g.kx + lout * nox + uB * g.ox, g.ky + lout * noy + uB * g.oy, 3
+        m = m + 1
+        cx[m], cy[m], ck[m - 1] = g.kx + uM * g.ox, g.ky + uM * g.oy, 4
+    end
     local c = { kx = g.kx, ky = g.ky, ix = g.ix, iy = g.iy, ox = g.ox, oy = g.oy, uP = uP, uB = uB, uM = uM,
         cn = m, cx = cx, cy = cy, ck = ck, wIn = win, wOut = wout, lin = lin, lout = lout,
-        tx = cx[tm], ty = cy[tm] }
+        tx = cx[tm], ty = cy[tm], hop = hop, inW = g.inW, need = g.uNeed,
+        wide = alout > MDADSensor.CORRIDOR_HALF } -- 離原路線比一般帶還遠，路線重算時整條照舊（Drive.cornerCutRoute）
+    if g.uNeed then -- 看出口的：段寬至少容得下 R0 的圓角。路寬（德克丹門內 2 m）與臂上最近擋點只是估計，過不過得去由下面的掃掠決定
+        local adh = math.max(g.adh, hop and hop.adh or 0)
+        c.wLo = 2 * (edge + 1.05 * g.R0 * (1 - math.cos(adh * 0.5)))
+    end
     -- 拼接的底線＝cutover 時 profileRouteOf 拼的同一條（despike(s.route)，1114n）：s.profileRoute 可能多了越野接線（approachRoute
     -- 前綴；cutover why=cut 不接）或上一次的改線，lo 往回找最多 |lP|／tan(10°) 時會選到不同頂點＝掃過的線不是 cutover 後的剖面
     -- （smoke (cut-base)）。每次 cornerCutPlan 算一次、存在 g
@@ -16785,6 +17019,17 @@ function Drive.cornerCutTry(s, g, lin, lout, win, wout)
         if dh == nil or dh > lim3 or dh < -lim3 then break end
         w1 = w1 + 1
     end
+    local wK = w1 -- 接到下一臂的：再往後取到掃掠尾端之外、再多一點，尾端伸進第三個彎時圓角才和換線後的剖面一樣（那個彎本身不由這條線驗）
+    if hop then
+        local far = zarm + s.bodyReach + 1
+        while w1 < fn and (fp[2 * w1 - 1] - cx[m]) ^ 2 + (fp[2 * w1] - cy[m]) ^ 2 < far * far do w1 = w1 + 1 end
+        if w1 < fn then w1 = w1 + 1 end
+        while w1 < fn do -- 那個彎的出臂也取到底（共線臂鏈不切斷，同上）
+            local dh = Drive.routeTurnAt(fp, w1)
+            if dh == nil or dh > lim3 or dh < -lim3 then break end
+            w1 = w1 + 1
+        end
+    end
     local lp, ls, lw = {}, {}, {}
     for i = w0, w1 do
         local q = i - w0 + 1
@@ -16795,7 +17040,8 @@ function Drive.cornerCutTry(s, g, lin, lout, win, wout)
     local on = MDADDynamics.buildFilletPath(lp, ls, lw, vp.halfW, vp.rMin, op, osf, ow, okd, oa, ob, orad)
     if on < 2 then return "kin" end
     local R0, rT, bestT, kA = g.R0, nil, nil, nil
-    for k = 1, on - 1 do
+    local kEnd = hop and wK < w1 and Drive.cutKinEnd(op, on, cx[m], cy[m], fp[2 * wK - 1], fp[2 * wK]) or on - 1
+    for k = 1, kEnd do
         if okd[k] == MDADDynamics.SEG_FALLBACK then return "kin" end
         if okd[k] == MDADDynamics.SEG_ARC then
             if orad[k] < R0 then
@@ -16815,7 +17061,13 @@ function Drive.cornerCutTry(s, g, lin, lout, win, wout)
     end
     -- 掃掠線：局部折線上從車的垂足到出臂窗尾（T 後一個臂長）再加 bodyReach，OV_STEP 取樣（sweepLine 的線格式）。窗尾之後
     -- 是改線後的直路：那裡的障礙（例：門後的崗亭）交給 cutover 後新剖面的單一偏移鏈／停留鏈，下面只擋整寬牆。
-    local wEx, wEy = g.kx + (upt + zarm) * g.ox + lout * nox, g.ky + (upt + zarm) * g.oy + lout * noy
+    -- 小車的臂比轉角區短（TUNE.CORNER_ZONE_R0_M），外圈的窗又往 K 縮：車開到窗尾＋bodyReach 時車頭還碰不到擋住它的那個點
+    -- （出臂座標 g.uH），窗尾就延到車心開得到它。看出口的那種（g.uNeed）整段出口都要掃：掃到 uNeed，或過了第二個彎一個臂長
+    local uE = math.max(upt + zarm, g.uNeed or 0)
+    if (g.uH or 0) > uE + s.bodyReach + vp.halfL then uE = g.uH - s.bodyReach end
+    c.uW = uE
+    local wEx, wEy = g.kx + uE * g.ox + lout * nox, g.ky + uE * g.oy + lout * noy
+    if hop then wEx, wEy = cx[m] + zarm * hop.px, cy[m] + zarm * hop.py end
     local cum, sCar, sB, dCar, dB, aS, aE = 0, 0, 0, nil, nil, nil, nil
     for k = 1, on - 1 do
         local x0, y0 = op[2 * k - 1], op[2 * k]
@@ -16930,10 +17182,24 @@ function Drive.cornerCutTry(s, g, lin, lout, win, wout)
     -- 掃掠線範圍（smoke (cut-comp-tail)／(cut-comp-base)）：swCar＝車的垂足、swWin＝出臂窗尾＋bodyReach、swn0End＝base 線尾（＝swWin，
     -- 折線不夠長時夾全長）、swEnd＝前饋那條掃到（弧尾＋漸出）、swCum＝局部折線全長、arcE＝T 的圓角尾（局部折線弧長）
     c.miS, c.swWin, c.swEnd, c.swCum, c.arcE, c.swCar = miS, sB + s.bodyReach, sEnd, cum, aE, sCar
-    c.passU = Drive.cutPassU(c, uB, sen, miS, vp.halfL, c.miO)
-    if Drive.cutOutWall(s, wEx, wEy, lout) then return "wall" end
-    if alout >= TUNE.CUT_FAR_M then Drive.cutTail(s, g, c, op, on, sCar, sEnd0) end
+    c.passU = Drive.cutPassU(c, uF, sen, miS, vp.halfL, c.miO) -- 斜回往後挪了，速度帽照預設的位置放
+    if Drive.cutOutWall(s, wEx, wEy, hop and 0 or lout) then return "wall" end
+    if alout >= TUNE.CUT_FAR_M and not g.uNeed then Drive.cutTail(s, g, c, op, on, sCar, sEnd0) end -- 看出口的另外挑斜回點（Drive.cutMerge）
     return nil, c
+end
+
+-- 接到下一臂的改線，圓角檢查到哪一段為止（Drive.cornerCutTry）：過了 (mx, my) 之後，第一段比較靠近下一個折點 (qx, qy) 的就不是這條線的彎
+function Drive.cutKinEnd(op, on, mx, my, qx, qy)
+    local kM, best = 1, nil
+    for k = 1, on do
+        local d2 = (op[2 * k - 1] - mx) ^ 2 + (op[2 * k] - my) ^ 2
+        if best == nil or d2 < best then kM, best = k, d2 end
+    end
+    for k = kM, on - 1 do
+        local x, y = (op[2 * k - 1] + op[2 * k + 1]) * 0.5, (op[2 * k] + op[2 * k + 2]) * 0.5
+        if (x - qx) ^ 2 + (y - qy) ^ 2 < (x - mx) ^ 2 + (y - my) ^ 2 then return k - 1 end
+    end
+    return on - 1
 end
 
 -- 改線出臂下一群（Drive.cornerCutTry 的最後一關；1114m 拆出來，cornerCutTry 的 local 槽數在 Kahlua 上限內）：出臂窗尾（wEx, wEy，
@@ -17049,6 +17315,54 @@ function Drive.cutGrid(s, pts, iK, dh, maxOut, outer)
     return nc, np, ix, iy, ox, oy, zarm, adh
 end
 
+-- 轉角 iK 之後第一個 45° 以上的彎（1227x）：位置、下一臂方向、折角、沿 iK 出臂的距離 u；沒有、是髮夾彎、已經偏離出臂或下一臂太短＝nil（接不上）；第二回傳＝u（沒有、已經偏離＝nil）
+function Drive.cutNextK(pts, iK)
+    local kx, ky = pts[2 * iK - 1], pts[2 * iK]
+    local ox, oy = pts[2 * iK + 1] - kx, pts[2 * iK + 2] - ky
+    local lo = sqrt(ox * ox + oy * oy)
+    for i = iK + 1, #pts / 2 - 1 do
+        local t = Drive.routeTurnAt(pts, i)
+        if t and (t >= TUNE.CORNER_CUT_MIN_RAD or t <= -TUNE.CORNER_CUT_MIN_RAD) then
+            local x, y = pts[2 * i - 1], pts[2 * i]
+            local px, py = pts[2 * i + 1] - x, pts[2 * i + 2] - y
+            local lp, u, v = sqrt(px * px + py * py), ((x - kx) * ox + (y - ky) * oy) / lo, ((y - ky) * ox - (x - kx) * oy) / lo
+            if u <= 0 or v < -0.5 or v > 0.5 then return nil end -- 已經在別條街上
+            if math.abs(t) >= MDADFollower.HAIRPIN_MAX_RAD then return nil, u end
+            local w = 0 -- 下一臂要直到接回點之後（Drive.cornerCutRoute 的 hi）
+            for k = i + 1, #pts / 2 do
+                local dx, dy = pts[2 * k - 1] - x, pts[2 * k] - y
+                if math.abs(dy * px - dx * py) > 0.5 * lp then return nil, u end
+                w = (dx * px + dy * py) / lp
+                if w > TUNE.CORNER_CUT_SNAP_M + 0.05 then break end
+            end
+            if w <= TUNE.CORNER_CUT_SNAP_M + 0.05 then return nil, u end
+            return { x = x, y = y, px = px / lp, py = py / lp, adh = math.abs(t), u = u }, u
+        end
+    end
+end
+
+-- 看出口的改線格網（1227x，卡 #693；Corridor.cornerThrough，候選寫進 s.cutScratch）：兩臂方向與臂長同 Drive.cutGrid。出臂要淨空到
+-- uNeed＝轉角後 CUT_LOOK_OUT_M（過得了轉角後的第二道門與路障），先碰到下一個轉角 nextK 就到那個轉角。half＝兩臂平移的帶半寬
+-- （還沒停下時給寬帶的半寬：一般帶沒看到的地方當成空的，只決定要不要停下來看，能不能走照舊由停住後的寬帶掃掠決定）。
+-- g（可省）填 uNeed、nextK。回傳同 Drive.cutGrid。
+function Drive.cutThruGrid(s, pts, iK, dh, vx, vy, half, maxOut, g)
+    local sen = s.sensor
+    local kx, ky = pts[2 * iK - 1], pts[2 * iK]
+    local ix, iy = kx - pts[2 * iK - 3], ky - pts[2 * iK - 2]
+    local ox, oy = pts[2 * iK + 1] - kx, pts[2 * iK + 2] - ky
+    local li, lo = sqrt(ix * ix + iy * iy), sqrt(ox * ox + oy * oy)
+    ix, iy, ox, oy = ix / li, iy / li, ox / lo, oy / lo
+    local adh = dh < 0 and -dh or dh
+    local zarm = Drive.cutArm(s.vehicleProfile.rMin * TUNE.KIN_PROOF_RMIN_K, adh, s.bodyReach)
+    local uNeed, nextK = TUNE.CUT_LOOK_OUT_M, Drive.cutNextK(pts, iK)
+    if nextK and nextK.u + s.needHalf < uNeed then uNeed = nextK.u + s.needHalf end
+    if g then g.uNeed, g.nextK = uNeed, nextK end
+    local nc, np = MDADCorridor.cornerThrough(sen.hardX, sen.hardY, sen.hardR, sen.hardN, kx, ky, ix, iy, ox, oy, s.needHalf,
+        half - s.needHalf, half - s.needHalf, TUNE.CORNER_CUT_STEP_M, (vx - kx) * ix + (vy - ky) * iy,
+        (vx - kx) * -iy + (vy - ky) * ix, zarm - s.bodyReach, uNeed, zarm, maxOut, Drive.cutScratchOf(s))
+    return nc, np, ix, iy, ox, oy, zarm, adh
+end
+
 -- 轉角改線拼接的結構預檢（1114m；Drive.cutStopNote／cutDefer 算格網前）：Drive.cornerCutRoute 一定拼不上的轉角不拉停止線、
 -- 不延後。入臂上 K 到 uIn（轉角前停點）、出臂上 K 到 uOut（改線接回點 uM 的下限 3·臂長：uB ≥ 2·臂長、再斜回 ≥ 1 臂長）之間的
 -- 頂點要在臂的延長線上（|v| ≤ 0.5；路線起點不算，同 cornerCutRoute），出臂在 uOut 之前路線不能結束。回 nil＝結構上拼得上；
@@ -17081,6 +17395,30 @@ function Drive.cutArmsAt(pts, iK, qx, qy, uOut)
     return Drive.cutArmsWhy(pts, iK, ix, iy, ox, oy, (qx - kx) * ix + (qy - ky) * iy, uOut)
 end
 
+-- 延後承諾、改煞停 stop m（車速 av km/h）的路上碰不碰得到東西、車頭會不會過轉角 iK：車頭方向的車身帶，加上煞停中往常駐線靠過去會
+-- 掃到的整片（車位到「硬點旁與再往前一個前視」的常駐落點：Follower 追前視點，彎前常駐線會夾向路中央），兩者都用未承諾時的接觸圈；反應
+-- 時間同 Drive.returnCoastClear。冷路徑：只在看出口的停點過了那群起點時呼叫。
+function Drive.cutBrakeClear(s, vehicle, pts, iK, av, stop)
+    local h, lat, sen, prof, vp = Drive.headingOf(vehicle), s.lastLatSigned, s.sensor, s.profile, s.vehicleProfile
+    if not h or not finite(lat) then return false end
+    local need, fx, fy = stop + av / 3.6 * 0.3 + 0.5, cos(h), sin(h)
+    local nose = need + vp.halfL
+    if not Drive.cutInArm(pts, iK, vehicle:getX() + fx * nose, vehicle:getY() + fy * nose, TUNE.CUT_LOOK_FROM_M, TUNE.CUT_LOOK_HALF)
+            or not Drive.returnCoastClear(s, vehicle, Vector3f.new(), fx, fy, av, need) then return false end
+    local look, lane, keep = MDADFollower.lookaheadM(av, prof.lookScale or 1), laneBiasOf(s), s.fstate.laneKeep
+    for i = 1, sen.hardN do
+        local hs = sen.hardS[i]
+        if hs >= s.lastSNow - vp.halfL and hs - sen.hardR[i] <= s.lastSNow + nose then
+            local l1 = MDADFollower.laneBiasAt(prof, lane, MDADFollower.segIndexAt(prof, hs), hs, keep)
+            local l2 = MDADFollower.laneBiasAt(prof, lane, MDADFollower.segIndexAt(prof, hs + look), hs + look, keep)
+            local lo, hi = math.min(lat, l1, l2), math.max(lat, l1, l2)
+            if MDADCorridor.blocksLine(sen.hardL, sen.hardR, sen.hardLc, sen.hardW, i, (lo + hi) / 2,
+                    (hi - lo) / 2 + vp.halfW + TUNE.RETURN_COAST_PAD) then return false end
+        end
+    end
+    return true
+end
+
 -- 轉角版 chainAhead（design-raven 第 5 步，1114c；2026-10-17 使用者核准）：replan 在承諾前（其他延後之後）呼叫。本輪要承諾的
 -- 候選出口落在轉角區（出口＝停留的 c、一般繞行的 d，剖面上那點離 ≥45° 頂點 K 不超過臂長、車還在入彎臂上），出口後的下一群
 -- 從車那時的 lane（停留＝offL、一般繞行＝回線 lane）看是 dodge 但 shiftFits 塞不進（1012d／1017a 陷阱型：單一偏移鏈把車帶進
@@ -17091,13 +17429,33 @@ end
 --   "blocked"＝已判堵、或已停在延後停點（停點帽 < MIN_EXEC 且車速 < WIDE_SCAN_KMH）：判堵（detail=cut、blockS＝b），判堵階梯
 --     照常——開到停止線武裝寬帶，寬帶那一輪 replan 結尾試改線（判堵錨不在轉角區時，cornerCutPlan 退用這裡記的出口點 s.cutDefer）。
 -- 出口（不攔＝照承諾）：這次嘗試已在 K 試過改線（cornerCutTried，任一寬帶級）；車頭到 b 小於目前車速的煞停距（煞不住）；
--- 下一群整寬牆（blocked，照 10-13 裁定不管）、淨空或塞得進；持有改線且還沒過完（過完的就地 drop passed，1114m）；轉角結構上
+-- 鏈上到轉角區為止都淨空或塞得進、整寬牆在轉角區外（照 10-13 裁定不管；區內的 1227x 起也攔＝thru，格網改問看出口的那種）；持有改線且還沒過完（過完的就地 drop passed，1114m）；轉角結構上
 -- 拼不上（Drive.cutArmsWhy）。連續每輪都攔：延後只到車停住（之後轉判堵），判堵後最多到 cornerCutPlan 試過一次，之後照承諾或
 -- 判堵階梯（倒車、改道、交還）。
 -- 早退（不攔）在出口點附近有轉角時記 cut skip kind=defer：held／Drive.cutFreeWhy 的理由／overflow／next-clear／next-blocked
 -- ／next-behind／next-fits／zone／arm／tried／bend-in／bend-out／end／grid／brake。
 function Drive.cutDefer(s, vehicle, playerNum, mode, a, b, c, d, offL)
-    if mode ~= "dodge" or s.dodging then return mode, a end
+    if mode == "clear" and s.planSig ~= -1 then Drive.cutLookClear(s) end -- 真的淨空：不用看了
+    if mode == "blocked" or s.dodging then
+        Drive.cutLookEnd(s, vehicle, playerNum) -- 別的原因判堵也照樣計時、照樣結束
+        return mode, a
+    end
+    -- 停下看出口的期間，候選先被別的延後（補掃橫向覆蓋等）攔下也照樣停在同一處：不接手的話停了又往前滑，看的時間白白耗完。
+    -- 還在動就取嚴的那個停點；讓對向車的（s.trafficDefer）留著側移跑道，停住也聽它的
+    local look = Drive.cutLookHold(s, vehicle, playerNum)
+    if look then
+        local cd = s.cutDefer
+        if s.trafficDefer and look == "blocked" then return mode, a end
+        local cap, capS = s.dodgeDeferCap, s.dodgeDeferS
+        if look == "blocked" then
+            s.dodgeBlockReason, s.blockSteepM, s.dodgeDeferCap = "cut", -1, -1
+            return "blocked", mode == "dodge" and b or cd.at
+        end
+        Drive.deferDodge(s, playerNum, "cut", cd.b, cd.c, cd.d)
+        if cap >= 0 and cap < s.dodgeDeferCap then s.dodgeDeferCap, s.dodgeDeferS = cap, capS end -- 前車停住、折點、超速等更近的停點照舊
+        return "clear", a
+    end
+    if mode ~= "dodge" then return mode, a end
     local sen, prof, vp, route = s.sensor, s.profile, s.vehicleProfile, s.profileRoute
     if not (finite(b) and finite(c) and finite(d) and finite(offL)) or type(prof) ~= "table" or prof.ready ~= true
             or type(route) ~= "table" or type(route.pts) ~= "table" then return mode, a end
@@ -17113,21 +17471,43 @@ function Drive.cutDefer(s, vehicle, playerNum, mode, a, b, c, d, offL)
     if not iK then return mode, a end -- 出口附近沒有轉角：不是這裡的案，不記
     local kx, ky = pts[2 * iK - 1], pts[2 * iK]
     local held = s.cornerCut
-    if held and Drive.cutPassed(held, vx, vy) then
+    if held and Drive.cutDone(held, vx, vy) then
         Drive.cornerCutDrop(s, playerNum, "passed")
         held = nil
     end
     local skip = held and "held" or Drive.cutFreeWhy(s) or (sen.hardOverflow and "overflow") or nil
-    local m2, b2, o2
+    local m2, b2, o2, thru
     if not skip then
-        local _
-        m2, _, b2, _, _, o2 = MDADCorridor.plan(sen.hardS, sen.hardL, sen.hardN, s.needHalf,
-            sen.corridorHalf or MDADSensor.CORRIDOR_HALF, L0, sen.hardR, L0, sen.roadLo, sen.roadHi, false,
-            nil, sFrom, nil, sen.hardLc, sen.hardW)
-        if m2 ~= "dodge" then skip = "next-" .. tostring(m2)
-        elseif not (b2 > sFrom) then skip = "next-behind"
-        elseif shiftFits(s, L0, o2, b2 - sFrom - 1) then skip = "next-fits"
-        else skip = zwhy end
+        -- 沿候選鏈一群一群往前看（1227x；1227w 前只看下一群、下一群整寬擋死就放行）：走到轉角區內塞不進或整寬擋死＝陷阱。
+        -- 轉角區外的整寬牆照 10-13 裁定不管。thru＝陷阱不是「下一群塞不進」那型，格網改問看出口的那種
+        local lane, from = L0, sFrom
+        for q = 1, TUNE.CUT_LOOK_GROUPS do
+            local _, c2
+            m2, _, b2, c2, _, o2 = MDADCorridor.plan(sen.hardS, sen.hardL, sen.hardN, s.needHalf,
+                sen.corridorHalf or MDADSensor.CORRIDOR_HALF, lane, sen.hardR, lane, sen.roadLo, sen.roadHi, false,
+                nil, from, nil, sen.hardLc, sen.hardW)
+            if m2 == "clear" or m2 == "dodge" and not (b2 > from) then
+                if not skip then skip = m2 == "clear" and "next-clear" or "next-behind" end
+                break
+            end
+            local steep = m2 == "dodge" and not shiftFits(s, lane, o2, b2 - from - 1)
+            -- 陡坡（shiftFits 放行跑道 3 倍陡）在轉角前後不能信：弧長座標在彎內外差很多，渡鴉溪廢車全留時 5.4 m 內橫移 6.5 m 也算
+            -- 過得去。這裡只決定要不要停下來看，用不陡的 S 彎長（√(6·側移·rMin)）比
+            local run2, side6 = (b2 - from) * (b2 - from), 6 * math.abs(lane - o2)
+            local stuck = m2 ~= "dodge" or steep or run2 < side6 * vp.rMin
+            -- 小車（rMin 2.2 m）方向盤打死，5.2 m 內再往內側擠 2 m 剛好「過得去」，沒停下看就卡在第一道門柱前（實機 3/14）：轉角區內照
+            -- 轉角區的半徑下限再比一次。只多這一種停下看，不在轉角區或看過了就照舊往後看
+            if stuck or run2 < side6 * TUNE.CORNER_ZONE_R0_M then
+                if q > 1 or not steep or zwhy then
+                    -- 同一個轉角一趟只為看出口停一次：看過沒有，倒車後再停只是白耗脫困次數
+                    thru = not Drive.cutWasLooked(s, kx, ky) and Drive.cutLookZone(s, pts, iK, b2, vx, vy)
+                    if thru then skip = nil elseif stuck and not skip then skip = steep and zwhy or "next-blocked" end
+                end
+                if stuck or thru then break end
+            end
+            skip = "next-fits"
+            lane, from = o2, c2
+        end
     end
     local tr = s.cornerCutTried
     if not skip and tr and not tr.thin and tr.att == s.episodeAttempts and math.abs(tr.x - kx) < 1 and math.abs(tr.y - ky) < 1 then
@@ -17138,31 +17518,51 @@ function Drive.cutDefer(s, vehicle, playerNum, mode, a, b, c, d, offL)
         local ix, iy = kx - pts[2 * iK - 3], ky - pts[2 * iK - 2]
         local ox, oy = pts[2 * iK + 1] - kx, pts[2 * iK + 2] - ky
         local li, lo = sqrt(ix * ix + iy * iy), sqrt(ox * ox + oy * oy)
-        skip = Drive.cutArmsWhy(pts, iK, ix / li, iy / li, ox / lo, oy / lo, -(arm + MDADSensor.CORRIDOR_HALF - s.needHalf),
-            3 * arm)
+        local uOut = 3 * arm
+        if thru then -- 出臂直走到斜回原路線，或接得上下一個彎（同 Drive.cornerCutTry 的 hop）；中間另有小彎＝兩種都拼不上
+            local nk = Drive.cutNextK(pts, iK)
+            uOut = TUNE.CUT_LOOK_OUT_M + arm
+            if nk and uOut > nk.u - arm then uOut = nk.u - 0.1 end
+        end
+        skip = thru and s.returnActive and "owner-return" -- 回線中設的停點同一幀就被清掉：照承諾，由繞行接手
+            or Drive.cutArmsWhy(pts, iK, ix / li, iy / li, ox / lo, oy / lo, -(arm + MDADSensor.CORRIDOR_HALF - s.needHalf), uOut)
     end
     if not skip then
-        nc, np = Drive.cutGrid(s, pts, iK, dh, TUNE.CORNER_CUT_MAX, false)
+        if thru then
+            nc, np = Drive.cutThruGrid(s, pts, iK, dh, vx, vy, TUNE.CUT_LOOK_HALF, 1, nil)
+        else
+            nc, np = Drive.cutGrid(s, pts, iK, dh, TUNE.CORNER_CUT_MAX, false)
+        end
         if nc < 1 then skip = "grid" end
     end
     local v = vehicle:getCurrentSpeedKmHour()
     local av = finite(v) and (v < 0 and -v or v) or 99
     local decel = s.safeBrake
     if not finite(decel) or decel <= 0 then decel = 2 end
-    if not skip and b - s.lastSNow - vp.halfL < (av / 3.6) ^ 2 / (2 * decel) then skip = "brake" end
+    -- 看出口的可以停進 b 前面那 1 m 間隙（Corridor.plan 的 GAP；停住就地看，不用再側移）。更晚才煞得住的，煞停路上淨空就照樣停（1228u：小車快，在 b 前煞不住就
+    -- 照承諾開進轉角，停在第一道門前沒有空間轉）
+    local stop = (av / 3.6) ^ 2 / (2 * decel)
+    local reach = s.lastSNow + vp.halfL + stop
+    if not skip and reach > b + (thru and 1 or 0) and not (thru and Drive.cutBrakeClear(s, vehicle, pts, iK, av, stop)) then
+        skip = "brake"
+    end
     if skip then
+        Drive.cutLookClear(s)
         Drive.cutSkip(s, playerNum, "defer", skip, kx, ky, kd, arm)
         return mode, a
     end
     local bStop = b - Drive.blockStopDist(s) + vp.halfL
-    local block = s.blocked or av < TUNE.WIDE_SCAN_KMH
-        and MDADDynamics.approachCapKmh(bStop - s.lastSNow - vp.halfL, 0, 0.5, s.safeBrake) < MDADDynamics.MIN_EXEC_KMH
-    if not block then
-        local reach = s.lastSNow + vp.halfL + (av / 3.6) ^ 2 / (2 * decel)
-        if bStop < reach then bStop = reach end
+    local block
+    if thru then -- 看出口的線要早轉，每往前開 1 m 就少一批、也少一截擺正的路：在煞得住的最近處停，停住就地判堵（Drive.cutStopNote）
+        bStop, block = reach, av < TUNE.WIDE_SCAN_KMH
+    else
+        block = s.blocked or av < TUNE.WIDE_SCAN_KMH
+            and MDADDynamics.approachCapKmh(bStop - s.lastSNow - vp.halfL, 0, 0.5, s.safeBrake) < MDADDynamics.MIN_EXEC_KMH
+        if not block and bStop < reach then bStop = reach end
     end
-    s.cutDefer = { x = ex, y = ey, att = s.episodeAttempts }
-    diagEvent(s, playerNum, "cut", { phase = "trap", why = block and "block" or "defer", kx = kx, ky = ky,
+    s.cutDefer = { x = ex, y = ey, att = s.episodeAttempts, thru = thru, kx = kx, ky = ky, b = bStop, at = b, c = c, d = d,
+        t0 = av < TUNE.WIDE_SCAN_KMH and getTimestampMs() or nil }
+    diagEvent(s, playerNum, "cut", { phase = "trap", why = block and "block" or "defer", side = thru and "thru" or nil, kx = kx, ky = ky,
         nc = nc, np = np, d = sFrom, l = L0, b2 = b2, o2 = o2, b = bStop, rs = s.lastSNow })
     if block then
         s.dodgeBlockReason, s.blockSteepM = "cut", -1
@@ -17170,6 +17570,125 @@ function Drive.cutDefer(s, vehicle, playerNum, mode, a, b, c, d, offL)
     end
     Drive.deferDodge(s, playerNum, "cut", bStop, c, d)
     return "clear", a
+end
+
+-- 為了看出口而停的車（s.cutDefer.thru），這次嘗試在那個轉角試過改線前不承諾別的線：減速中、停下後候選和出口點每輪都會跳，
+-- 放行就白停。車還在動回 "defer"（照同一個停點），停住回 "blocked"。
+-- 出口（回 nil）：Drive.cutLookEnd
+function Drive.cutLookHold(s, vehicle, playerNum)
+    local cd = s.cutDefer
+    if not (cd and cd.thru) or Drive.cutLookEnd(s, vehicle, playerNum) then return nil end
+    local v = vehicle:getCurrentSpeedKmHour()
+    return finite(v) and math.abs(v) < TUNE.WIDE_SCAN_KMH and "blocked" or "defer"
+end
+
+-- 為了看出口的停等該結束了沒：nil＝還要等；owner（別的主人接手，Drive.cutFreeWhy，或回線中）、attempt（換嘗試）、tried（這次嘗試試過了）、
+-- off（車不在那個轉角的入臂上：已經過彎、改走別處、玩家開走過）、passed（開過停點 2 m：煞停帽被別的狀態清掉）、wait（停住
+-- TUNE.CUT_LOOK_WAIT_MS 還輪不到，例如寬帶沒看全）
+function Drive.cutLookOver(s, vehicle)
+    local cd, tr = s.cutDefer, s.cornerCutTried
+    if cd.att ~= s.episodeAttempts then return "attempt" end
+    if s.returnActive or Drive.cutFreeWhy(s) then return "owner" end
+    if tr and not tr.thin and tr.att == cd.att and math.abs(tr.x - cd.kx) < 1 and math.abs(tr.y - cd.ky) < 1
+            and not (s.blocked and (tr.wait or Drive.wideRaises(s, tr.lvl))) then return "tried" end -- 寬帶還會升級：等最寬那級也看過
+    local pts, on = s.profileRoute.pts, false
+    for i = 2, #pts / 2 - 1 do
+        if pts[2 * i - 1] == cd.kx and pts[2 * i] == cd.ky
+                and Drive.cutInArm(pts, i, vehicle:getX(), vehicle:getY(), TUNE.CUT_LOOK_FROM_M + 5, TUNE.CUT_LOOK_HALF) then on = true end
+    end
+    if not on then return "off" end
+    if s.lastSNow + s.vehicleProfile.halfL > cd.b + 2 then return "passed" end
+    return cd.t0 and getTimestampMs() - cd.t0 >= TUNE.CUT_LOOK_WAIT_MS and "wait" or nil
+end
+
+-- 為了看出口設的停點作廢：延後紀錄和它拉長的停止線（Drive.cutStopNote）
+function Drive.cutLookClear(s)
+    if s.cutDefer and s.cutDefer.thru then s.cutDefer = nil end
+    if s.cutStop and s.cutStop.thru then s.cutStop = nil end
+end
+
+-- 停住的車掃描輪要不要重判（stepFollow）：等完了，或寬帶剛看完新的一級（點雲沒變簽章就相同，不重判等於沒看過出口）
+function Drive.cutLookAgain(s, vehicle, playerNum)
+    if Drive.cutLookEnd(s, vehicle, playerNum) then return true end
+    local cd, lvl = s.cutDefer, s.sensor.wideDone and (s.sensor.wideDoneLevel or 1)
+    if not (cd and cd.thru and lvl) or cd.lvl == lvl then return false end
+    cd.lvl = lvl
+    return true
+end
+
+-- 為了看出口的停等該結束就清掉紀錄、回 true。停住的車點雲不變就不會重判（簽章相同），所以 stepFollow 掃描輪也問一次、回 true 就重判
+function Drive.cutLookEnd(s, vehicle, playerNum)
+    local cd = s.cutDefer
+    if not (cd and cd.thru) then return false end
+    local v = vehicle:getCurrentSpeedKmHour()
+    if s.followHold then
+        cd.t0 = nil -- 在等人、動物或會車（各有自己的停等上限）：不算看出口的時間，放行後重新起算
+    elseif not cd.t0 and finite(v) and math.abs(v) < TUNE.WIDE_SCAN_KMH then
+        cd.t0 = getTimestampMs() -- 停住起算
+    end
+    local why = Drive.cutLookOver(s, vehicle)
+    if not why then return false end
+    Drive.cutLookClear(s)
+    if why == "wait" then
+        Drive.cutLookedAdd(s, cd.kx, cd.ky)
+        Drive.cutSkip(s, playerNum, "look", "wait", cd.kx, cd.ky,
+            sqrt((vehicle:getX() - cd.kx) ^ 2 + (vehicle:getY() - cd.ky) ^ 2), nil)
+    end
+    return true
+end
+
+-- 這一趟為了看出口停過（或順便試過）的轉角；新目標清空
+function Drive.cutLookedAdd(s, kx, ky)
+    if Drive.cutWasLooked(s, kx, ky) then return end
+    local t = s.cutLooked
+    if not t then
+        t = {}
+        s.cutLooked = t
+    end
+    t[#t + 1] = { x = kx, y = ky }
+end
+
+function Drive.cutWasLooked(s, kx, ky)
+    local t = s.cutLooked
+    for i = 1, t and #t or 0 do
+        if math.abs(t[i].x - kx) < 1 and math.abs(t[i].y - ky) < 1 then return true end
+    end
+    return false
+end
+
+-- 剖面弧長 at 那一點在第 iK 個頂點前 CUT_LOOK_IN_M 到後 CUT_LOOK_OUT_M 之間，而且車已經近到停下來掃得到那一段（Drive.cutDefer：
+-- 陷阱要在這個轉角裡、停了看得到才停）。路口的門和路障不隨車的大小變，用固定距離、不用臂長
+function Drive.cutLookZone(s, pts, iK, at, vx, vy)
+    local prof = s.profile
+    local j = MDADFollower.segIndexAt(prof, at)
+    local t = math.min(at - prof.s[j], prof.segLen[j])
+    local kx, ky = pts[2 * iK - 1], pts[2 * iK]
+    local dx, dy = prof.x[j] + cos(prof.segH[j]) * t - kx, prof.y[j] + sin(prof.segH[j]) * t - ky
+    local ix, iy = kx - pts[2 * iK - 3], ky - pts[2 * iK - 2]
+    local ox, oy = pts[2 * iK + 1] - kx, pts[2 * iK + 2] - ky
+    local li, lo = sqrt(ix * ix + iy * iy), sqrt(ox * ox + oy * oy)
+    local uv = ((vx - kx) * ix + (vy - ky) * iy) / li
+    if uv >= -0.5 or not Drive.cutInArm(pts, iK, vx, vy, TUNE.CUT_LOOK_FROM_M, TUNE.CUT_LOOK_HALF) then return false end -- 已經過彎，或太遠
+    -- 車現在跟到路線的第幾段（路線會繞回隔壁街，不能拿整條找最近的）；在圓角上就看比較靠近哪一臂（1228q）
+    local jn = MDADFollower.segIndexAt(prof, s.lastSNow)
+    local ia, leg = prof.segSourceA[jn], {}
+    for i = ia, math.min(prof.segSourceB[jn] + 1, #pts / 2) do leg[#leg + 1], leg[#leg + 2] = pts[2 * i - 1], pts[2 * i] end
+    local _, near = Drive.routeDist({ pts = leg }, vx, vy)
+    near = ia + near - 1
+    if near >= iK then return false end
+    for n = near + 1, iK - 1 do -- 和入臂之間還有一個彎：還沒轉進來，停了也不能從這裡切（1228m）
+        if math.abs(Drive.routeTurnAt(pts, n) or 0) >= TUNE.CORNER_CUT_MIN_RAD then return false end
+    end
+    if ((vx - kx) * ox + (vy - ky) * oy) > 0 and math.abs((vy - ky) * ox - (vx - kx) * oy) / lo
+            < math.abs((vy - ky) * ix - (vx - kx) * iy) / li then return false end -- 靠左或靠右開在出臂上：比較靠近出臂
+    local vi, vo = math.abs(-dx * iy + dy * ix) / li, math.abs(-dx * oy + dy * ox) / lo
+    if vi > TUNE.CUT_LOOK_HALF and vo > TUNE.CUT_LOOK_HALF then return false end -- 後面另一條平行的路
+    if vi <= vo then
+        local u = (dx * ix + dy * iy) / li
+        return u >= -TUNE.CUT_LOOK_IN_M and u <= TUNE.CUT_LOOK_IN_M
+    end
+    local u = (dx * ox + dy * oy) / lo
+    return u >= 0 and u <= TUNE.CUT_LOOK_OUT_M
 end
 
 -- 轉角窄線先停下找更寬的路（1225w；作者 2026-12-25 卡 #638：只能是先後順序，找不到就走回原線、不拒絕通行）。replan 在承諾前（cutDefer
@@ -17190,7 +17709,7 @@ function Drive.thinFirst(s, vehicle, playerNum, mode, a, b, nb)
             or s.sensor.hardOverflow or s.waitAccumMs >= TUNE.AUTO_DETOUR_MS or Drive.cutFreeWhy(s) then return mode, a end
     local prof, vp, sen, pts = s.profile, s.vehicleProfile, s.sensor, s.profileRoute.pts
     local vx, vy, att = vehicle:getX(), vehicle:getY(), s.episodeAttempts
-    if s.cornerCut and not Drive.cutPassed(s.cornerCut, vx, vy) then return mode, a end
+    if s.cornerCut and not Drive.cutDone(s.cornerCut, vx, vy) then return mode, a end
     local j = MDADFollower.segIndexAt(prof, b)
     local t = math.min(b - prof.s[j], prof.segLen[j])
     local px, py = prof.x[j] + cos(prof.segH[j]) * t, prof.y[j] + sin(prof.segH[j]) * t
@@ -17231,6 +17750,15 @@ function Drive.thinFirst(s, vehicle, playerNum, mode, a, b, nb)
     h.hx, h.hy = nil, nil -- 這一輪的判堵錨由 Drive.thinAnchor 記
     s.dodgeBlockReason, s.blockSteepM, s.towOnlyFixed = "thin", -1, false
     return "blocked", b
+end
+
+-- (x, y) 在第 iK 個頂點的入臂上、離轉角不超過 far、橫向不超過 lat（Drive.cornerCutPlan）
+function Drive.cutInArm(pts, iK, x, y, far, lat)
+    local kx, ky = pts[2 * iK - 1], pts[2 * iK]
+    local ix, iy = kx - pts[2 * iK - 3], ky - pts[2 * iK - 2]
+    local li = sqrt(ix * ix + iy * iy)
+    local u, v = ((x - kx) * ix + (y - ky) * iy) / li, ((y - ky) * ix - (x - kx) * iy) / li
+    return u < 0 and u > -far and math.abs(v) <= lat
 end
 
 -- 還擋著的窄線，沒有回 nil
@@ -17309,9 +17837,18 @@ function Drive.cutStopNote(s, vehicle, playerNum)
         return
     end
     local att = s.episodeAttempts
-    if cs and cs.x == hx and cs.y == hy and cs.att == att then return end
     local sen, vp = s.sensor, s.vehicleProfile
     local pts, vx, vy = route.pts, vehicle:getX(), vehicle:getY()
+    local cd = s.cutDefer
+    if cd and cd.thru and not Drive.cutLookOver(s, vehicle) then
+        -- 停下來看出口的那種（Drive.cutDefer）：停住了停止線就是現在這裡，還在減速就是原本的停點；試過就退回一般的（blockStopDist）
+        local v = vehicle:getCurrentSpeedKmHour()
+        local rem = finite(v) and math.abs(v) < TUNE.WIDE_SCAN_KMH and -1 or math.max(0, cd.b - s.lastSNow - vp.halfL)
+        s.cutStop = { x = hx, y = hy, kx = cd.kx, ky = cd.ky, att = att, thru = true,
+            d = sqrt((hx - vx) * (hx - vx) + (hy - vy) * (hy - vy)) - rem }
+        return
+    end
+    if cs and cs.x == hx and cs.y == hy and cs.att == att then return end
     local iK, dh, kd, arm, zwhy = Drive.cornerZoneOf(pts, hx, hy, vx, vy, vp.rMin * TUNE.KIN_PROOF_RMIN_K, s.bodyReach,
         sen.corridorHalf or MDADSensor.CORRIDOR_HALF)
     if not iK or zwhy then
@@ -17320,7 +17857,7 @@ function Drive.cutStopNote(s, vehicle, playerNum)
     end
     local kx, ky = pts[2 * iK - 1], pts[2 * iK]
     local held = s.cornerCut
-    if held and Drive.cutPassed(held, vx, vy) then
+    if held and Drive.cutDone(held, vx, vy) then
         Drive.cornerCutDrop(s, playerNum, "passed")
         held = nil
     end
@@ -17514,12 +18051,86 @@ function Drive.towExitSpeed(s, vx, vy, target)
     return target
 end
 
--- 一側的改線（1225a；side nil＝內圈、"out"＝外圈，各呼叫一次）：算格網、記 cut plan、依成本序逐條驗（Drive.cornerCutTry），最多掃
+-- 改線過了轉角從哪裡斜回原路（1227z；承諾時由 Drive.cornerCutPlan 問；只有離原路線比一般帶還遠的內圈線與看出口的線）：預設的斜回段常正好穿過
+-- 下一排車（實機 y1：渡鴉溪 58 m 外那台；一般規劃是照斜回段左右挪，挪不出去）。照已看到的擋點（出臂座標過了掃掠窗 c.uW 的）挑：斜率 3、2、
+-- 1.2，起點每 CUT_MERGE_STEP_M 往後一格，第一個斜得過去的（離擋點 needHalf＋DODGE_THIN_M）；沒有就第一個勉強過得去的（needHalf）；都沒有＝照
+-- 預設的。外側平行段和併回一個臂長後的東西一般規劃自己會繞，不算。下一個轉角（pts 的 iK 之後）前照樣留一個臂長。換了位置就整條重驗一次（Drive.cornerCutTry），不過就用原本的。回改線（mb＝斜回段離擋點的淨距，沒重挑＝nil）
+function Drive.cutMerge(s, g, c, pts, iK)
+    if c.hop or not c.wide then return c end
+    local sen = s.sensor
+    local lo, zarm, nq, qu, qv, qr = c.lout, g.zarm, 0, {}, {}, {}
+    local _, nkU = Drive.cutNextK(pts, iK)
+    for i = 1, sen.hardN or 0 do
+        local dx, dy = sen.hardX[i] - c.kx, sen.hardY[i] - c.ky
+        local u, v = dx * c.ox + dy * c.oy, dy * c.ox - dx * c.oy
+        if u > c.uW and v > (lo < 0 and lo or 0) - 3 and v < (lo > 0 and lo or 0) + 3 then
+            nq = nq + 1
+            qu[nq], qv[nq], qr[nq] = u, v, sen.hardR[i] or 0
+        end
+    end
+    local function gap(uB, uM) -- 斜回段的淨距：從起點前一個車身到併回後一個臂長（留得出再挪開的空間）；連 needHalf 都沒有就不用再算
+        local len = uM - uB
+        local cs, u0, u1, d = len / math.sqrt(len * len + lo * lo), uB - s.bodyReach, uM + zarm, 1e9
+        for i = 1, nq do
+            local u = qu[i]
+            if u > u0 and u < u1 then
+                local e = qv[i] - (u <= uB and lo or u >= uM and 0 or lo * (uM - u) / len)
+                e = (e < 0 and -e or e) * (u > uB and u < uM and cs or 1) - qr[i]
+                if e < d then
+                    d = e
+                    if d < s.needHalf then break end
+                end
+            end
+        end
+        return d
+    end
+    local want, best = s.needHalf + TUNE.DODGE_THIN_M, gap(c.uB, c.uM)
+    local tB, tM = nil, nil
+    if best < s.needHalf then best = nil end
+    for q = 1, 3 do
+        local len = math.max(zarm, (q == 1 and 3 or q == 2 and 2 or 1.2) * (lo < 0 and -lo or lo))
+        for uB = c.uB, c.uB + TUNE.CUT_MERGE_M, TUNE.CUT_MERGE_STEP_M do
+            if best and best >= want or nkU and uB + len > nkU - zarm then break end
+            local d = gap(uB, uB + len)
+            if d >= (best and want or s.needHalf) then
+                local oB, oM = c.uB, c.uM
+                c.uB, c.uM = uB, uB + len
+                local ok = Drive.cornerCutRoute(g.route, c)
+                c.uB, c.uM = oB, oM
+                if not ok then break end -- 併回點超過路線終點
+                tB, tM, best = uB, uB + len, d
+            end
+        end
+    end
+    if not tB then return c end
+    g.uNeed, g.fails = c.need, nil
+    local _, c2 = Drive.cornerCutTry(s, g, c.lin, lo, c.wIn, c.wOut, tB, tM)
+    if not c2 or c2.tailHit then return c end -- 換了還是撞：照舊
+    c2.mb = best - s.vehicleProfile.halfW
+    return c2
+end
+
+-- 看出口的那種試一次（1227x）：有解回 r（同 Drive.cutSide），全滅＝自己的 cut none（side=thru）、記住這個轉角看過、回 nil
+function Drive.cutThruTry(s, playerNum, g, pts, iK, dh)
+    local r = Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CUT_THRU_MAX, "thru")
+    if r.cut then return r end
+    Drive.cutNone(s, playerNum, g, r, "thru", nil)
+    Drive.cutLookedAdd(s, g.kx, g.ky)
+end
+
+-- 一側的改線（1225a；side nil＝內圈、"out"＝外圈、"thru"＝看出口的，各呼叫一次）：算格網、記 cut plan、依成本序逐條驗（Drive.cornerCutTry），最多掃
 -- maxSweep 條。g＝車與轉角的幾何，兩臂方向這裡填。回 r＝{ cut（nil＝全滅）, why（全滅時最深的一關）, notes（前 4 條摘要）,
 -- nsk（同一硬點略過的條數）, roomed（有候選只差進場長）, nc, np, ms, sweeps }。
 function Drive.cutSide(s, playerNum, g, pts, iK, dh, maxSweep, side)
     local t0, sweeps0 = getTimestampMs(), s.sweepCount or 0
-    local nc, np, ix, iy, ox, oy, zarm, adh = Drive.cutGrid(s, pts, iK, dh, TUNE.CORNER_CUT_POOL, side == "out")
+    g.uNeed, g.nextK = nil, nil
+    local nc, np, ix, iy, ox, oy, zarm, adh
+    if side == "thru" then
+        nc, np, ix, iy, ox, oy, zarm, adh = Drive.cutThruGrid(s, pts, iK, dh, g.vx, g.vy,
+            s.sensor.corridorHalf or MDADSensor.CORRIDOR_HALF, TUNE.CORNER_CUT_POOL, g)
+    else
+        nc, np, ix, iy, ox, oy, zarm, adh = Drive.cutGrid(s, pts, iK, dh, TUNE.CORNER_CUT_POOL, side == "out")
+    end
     g.ix, g.iy, g.ox, g.oy, g.zarm, g.adh, g.fails = ix, iy, ox, oy, zarm, adh, nil
     g.uC = (g.vx - g.kx) * ix + (g.vy - g.ky) * iy
     g.lP = (g.vx - g.kx) * -iy + (g.vy - g.ky) * ix -- 車在入臂的橫向（法向 (−iy, ix)，同格網的 l）
@@ -17530,7 +18141,7 @@ function Drive.cutSide(s, playerNum, g, pts, iK, dh, maxSweep, side)
     local why, cut, notes, nn, nsk, swept, roomed = "grid", nil, {}, 0, 0, 0, false
     for q = 1, nc do
         g.swept = false
-        local w, c = Drive.cornerCutTry(s, g, sc.lin[q], sc.lout[q], sc.win[q], sc.wout[q])
+        local w, c = Drive.cornerCutTry(s, g, sc.lin[q], sc.lout[q], sc.win[q], sc.wout[q], nil, nil)
         if c and c.tailHit then
             -- 斜回原路線那段已知會撞（Drive.cutTail）：同一條線把出臂直線拉長再試，過了那個路邊物才斜回；算在 maxSweep 裡。
             -- 不先挑掉「撞點在 uB 之前」的：B 有圓角，車從 uB 前好幾公尺就開始往回偏，拉長照樣閃得掉
@@ -17539,7 +18150,7 @@ function Drive.cutSide(s, playerNum, g, pts, iK, dh, maxSweep, side)
                 g.dB = math.max(past, TUNE.CUT_TAIL_STEP_M) + (i - 1) * TUNE.CUT_TAIL_STEP_M
                 if swept + 1 >= maxSweep or g.dB > TUNE.CUT_TAIL_MAX_M then break end
                 g.swept = false
-                local w2, c2 = Drive.cornerCutTry(s, g, sc.lin[q], sc.lout[q], sc.win[q], sc.wout[q])
+                local w2, c2 = Drive.cornerCutTry(s, g, sc.lin[q], sc.lout[q], sc.win[q], sc.wout[q], nil, nil)
                 if g.swept then swept = swept + 1 end
                 if c2 and not c2.tailHit then c = c2 end
                 if c == c2 or w2 == "route" or w2 == "cover" then break end -- 再長就接不回出臂／還沒掃描到
@@ -17707,7 +18318,7 @@ function Drive.exitArmTry(s, vehicle, playerNum)
     local vx, vy, att = vehicle:getX(), vehicle:getY(), s.episodeAttempts
     if att < 1 or s.dodgeHandoffHold or Drive.cutStopWhy(s, vehicle, vx, vy) then return false end
     if s.cornerCut then -- 過完的舊改線不擋（1227t）：cornerCutPlan 的清理排在這裡後面，等它就錯過這一輪
-        if not Drive.cutPassed(s.cornerCut, vx, vy) then return false end
+        if not Drive.cutDone(s.cornerCut, vx, vy) then return false end
         Drive.cornerCutDrop(s, playerNum, "passed")
     end
     local shaped, why, kx, ky, u, l, ae = Drive.exitArmRoute(s, vx, vy, Drive.headingOf(vehicle))
@@ -17749,7 +18360,8 @@ end
 -- 出口：升級＝新的一級、倒車＝新的嘗試，都從內圈重來；倒不了或要改道了，由 Drive.cutOutDue 叫一次重判、直接試外圈（內圈不重跑）。
 -- 外圈也全滅＝自己的 cut none（side=out），判堵階梯照舊。
 -- 內圈有解但餘裕 < TUNE.CORNER_THIN_M：同一次停車多試一次外圈，外圈餘裕嚴格較大、而且不會丟掉前饋（comp，同 Drive.cutSide 的先後）才換，
--- 否則照用內圈（1225y；卡 #638）。
+-- 否則照用內圈（1225y；卡 #638）。為了看出口停的，內圈貼縫、看出口又無解時，寬帶還會升級就先不用貼縫的（tr.wait＝look），最寬那級也看過
+-- 才用（1228s；渡鴉溪廢車全留：第一級收 0.02 m 的內圈、卡在第二道門前，同一個停點第二級看得到 0.17 m 的）。
 -- 判堵其實是擋著一條窄線（Drive.thinFirst）時，兩種都不等、當場試外圈；都無解或沒比窄線寬就放行原線。那次的 cornerCutTried 帶 thin：
 -- 之後真的堵住要從頭試（升級、倒車都還沒做過）。
 -- ponytail: 內外兩臂不混搭（一臂內、一臂外）、拖車排除（有自己的 T.shape）。
@@ -17765,12 +18377,23 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     local pts, vx, vy = route.pts, vehicle:getX(), vehicle:getY()
     local R0 = vp.rMin * TUNE.KIN_PROOF_RMIN_K
     local lat = sen.corridorHalf or MDADSensor.CORRIDOR_HALF
-    local iK, dh, kd, arm, zwhy = Drive.cornerZoneOf(pts, th and th.x or hx, th and th.y or hy, vx, vy, R0, s.bodyReach, lat)
+    local ax, ay = th and th.x or hx, th and th.y or hy
+    local iK, dh, kd, arm, zwhy = Drive.cornerZoneOf(pts, ax, ay, vx, vy, R0, s.bodyReach, lat)
     -- 轉角版 chainAhead 攔下的判堵：錨（最近擋線點）可能在轉角區外，改用攔下時的候選出口點找轉角（同一次嘗試）
     local cd = s.cutDefer
     if (not iK or zwhy) and cd and cd.att == s.episodeAttempts then
         local i2, dh2, kd2, arm2, zw2 = Drive.cornerZoneOf(pts, cd.x, cd.y, vx, vy, R0, s.bodyReach, lat)
-        if i2 and (not zw2 or not iK) then iK, dh, kd, arm, zwhy = i2, dh2, kd2, arm2, zw2 end
+        if i2 and (not zw2 or not iK) then iK, dh, kd, arm, zwhy, ax, ay = i2, dh2, kd2, arm2, zw2, cd.x, cd.y end
+    end
+    local far = false
+    if (not iK or zwhy) and not th and cd and cd.thru and cd.att == s.episodeAttempts then -- 為了看出口停的：就看那個轉角
+        for i = 2, #pts / 2 - 1 do
+            local ix, iy = cd.kx - pts[2 * i - 3], cd.ky - pts[2 * i - 2]
+            if pts[2 * i - 1] == cd.kx and pts[2 * i] == cd.ky and (vx - cd.kx) * ix + (vy - cd.ky) * iy < 0 then
+                iK, dh, kd, zwhy, far = i, Drive.routeTurnAt(pts, i), sqrt((vx - cd.kx) ^ 2 + (vy - cd.ky) ^ 2), "zone", true
+                arm = Drive.cutArm(R0, math.abs(dh), s.bodyReach)
+            end
+        end
     end
     if not iK then
         Drive.thinRelease(s, playerNum, "zone")
@@ -17779,15 +18402,21 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     local kx, ky = pts[2 * iK - 1], pts[2 * iK]
     local skip = Drive.cutStopWhy(s, vehicle, vx, vy)
     if not skip and s.cornerCut then
-        if Drive.cutPassed(s.cornerCut, vx, vy) then Drive.cornerCutDrop(s, playerNum, "passed") else skip = "held" end
+        if Drive.cutDone(s.cornerCut, vx, vy) then Drive.cornerCutDrop(s, playerNum, "passed") else skip = "held" end
     end
-    skip = skip or zwhy
+    -- 擋點在入臂上、比一個臂長遠但在 TUNE.CUT_ARM_M 內（德克丹檢查站往南：崗亭在轉角前 16.5 m）：內外圈照舊不試，只試看出口的那種（1227x）
+    far = far or zwhy == "zone" and not th and Drive.cutInArm(pts, iK, hx, hy, TUNE.CUT_ARM_M, lat)
+        and Drive.cutInArm(pts, iK, vx, vy, TUNE.CUT_LOOK_FROM_M + 5, TUNE.CUT_LOOK_HALF)
+    skip = skip or not far and zwhy or nil
     local lvl, att = sen.wideDoneLevel or 1, s.episodeAttempts
     local tr = s.cornerCutTried
     if tr and (tr.thin and not th or not (tr.att == att and math.abs(tr.x - kx) < 1 and math.abs(tr.y - ky) < 1)) then tr = nil end
     -- 這一組的內圈驗過、外圈還在等（tr.wait）：不重跑內圈，只問外圈輪到了沒
-    local again = tr ~= nil and tr.wait ~= nil and tr.lvl == lvl
-    if not skip and tr and (tr.all or tr.lvl == lvl) and not again then skip = "tried" end
+    local wait = tr ~= nil and tr.lvl == lvl and tr.wait or nil
+    local again = wait ~= nil and wait ~= "look"
+    local raises = Drive.wideRaises(s, lvl)
+    -- look 等不到升級了＝這一級從頭重跑，用原本那條貼縫的
+    if not skip and tr and (tr.all or tr.lvl == lvl) and not again and (raises or wait == nil) then skip = "tried" end
     if skip then
         Drive.cutSkip(s, playerNum, "plan", skip, kx, ky, kd, arm)
         if skip ~= "wide" and skip ~= "moving" and skip ~= "stop" then Drive.thinRelease(s, playerNum, skip) end
@@ -17801,7 +18430,8 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     -- 結構預檢（1114n）：拼不上的轉角（入臂車到 K、出臂 K 到 3·臂長＝uM 下限，Drive.cutArmsAt）不試候選＝cut none why=route、rw＝理由，
     -- 不記進場差額（cornerCutTry 先判 room：車停在 K 旁時拼不上的轉角每條都回 room、記成倒車多退）
     local rw = Drive.cutArmsAt(pts, iK, vx, vy, 3 * arm)
-    if rw then
+    local only = not th and (far or rw == "bend-out") -- 內外圈的線形用不上，只剩看出口的那種
+    if rw and (th or rw ~= "bend-out") then
         diagEvent(s, playerNum, "cut", { phase = "none", why = "route", rw = rw, kx = kx, ky = ky, lvl = lvl, attempt = att,
             wms = Drive.replanElapsed(s) })
         tr.wait = nil
@@ -17809,24 +18439,53 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
         return
     end
     local sw = route.segWidth
+    local ox, oy = pts[2 * iK + 1] - kx, pts[2 * iK + 2] - ky
     local g = { kx = kx, ky = ky, vx = vx, vy = vy, R0 = R0, lvl = lvl, att = att,
+        uH = not far and ((ax - kx) * ox + (ay - ky) * oy) / sqrt(ox * ox + oy * oy) or nil, -- 擋點在轉角區外的只試看出口，掃 uNeed
         inW = finite(sw and sw[iK - 1]) and sw[iK - 1] or 0, outW = finite(sw and sw[iK]) and sw[iK] or 0 }
-    local side, r = nil, not again and Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_MAX, nil) or nil
-    if not (r and r.cut) then
+    local side, r = nil, nil
+    if not again and not only then r = Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_MAX, nil) end
+    -- 看出口的那種（1227x）：為了看出口停的，內圈無解就看；其他停車等外圈也無解才看（1225a 的先後不變）
+    local look = only or not th and cd and cd.thru and cd.att == att and cd.kx == kx and cd.ky == ky
+    local t
+    local i = r and r.cut
+    -- only 時不管 again：等外圈的期間判堵錨移到轉角區外，剩看出口這種可試（1228q；試完 tr.wait 就清掉，最多多試一次）
+    if look and (only or not again) and (not i or i.m < TUNE.CORNER_THIN_M) then -- 內圈貼縫的也比一次，取寬的（1227z）
+        if r and not i then Drive.cutNone(s, playerNum, g, r, nil, "thru") end
+        t = Drive.cutThruTry(s, playerNum, g, pts, iK, dh)
+        if i and t then
+            local wider = t.cut.m > i.m
+            Drive.cutLose(s, playerNum, g, wider and r or t, not wider and "thru" or nil, "narrower")
+            if not wider then t = nil end
+        elseif i and raises then
+            Drive.cutLose(s, playerNum, g, r, nil, "look")
+            tr.wait = "look"
+            return
+        end
+    end
+    if t then
+        side, r, tr.wait = "thru", t, nil
+    elseif only then
+        tr.wait = nil -- 不等外圈；寬帶升級時級數不同會再試（Drive.cutLookOver 也等它）
+        return
+    elseif not (r and r.cut) then
         if r then tr.room = tr.room or r.roomed end
         -- 解除武裝＝這一幀換了堵點（Drive.blockedAtStop），會重新武裝重掃
-        tr.wait = not th and ((Drive.wideRaises(s, lvl) or not s.wideArmed) and "wide"
+        tr.wait = not th and ((raises or not s.wideArmed) and "wide"
             or tr.room and not tr.due and Drive.cutCanReverse(s) and "room") or nil
-        if r then Drive.cutNone(s, playerNum, g, r, nil, tr.wait or "out") end
+        if r and not look then Drive.cutNone(s, playerNum, g, r, nil, tr.wait or "out") end
         if tr.wait then
             if again then Drive.cutSkip(s, playerNum, "plan", "tried", kx, ky, kd, arm) end
             return
         end
         side, r = "out", Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_OUT_MAX, "out")
         if not r.cut then
-            Drive.cutNone(s, playerNum, g, r, side, nil)
-            Drive.thinRelease(s, playerNum, "none")
-            return
+            Drive.cutNone(s, playerNum, g, r, side, not look and not th and "thru" or nil)
+            side, r = "thru", not look and not th and Drive.cutThruTry(s, playerNum, g, pts, iK, dh) or nil
+            if not r then
+                Drive.thinRelease(s, playerNum, "none")
+                return
+            end
         end
     elseif r.cut.m < TUNE.CORNER_THIN_M then
         local lose = Drive.cutSide(s, playerNum, g, pts, iK, dh, TUNE.CORNER_CUT_OUT_MAX, "out")
@@ -17841,6 +18500,10 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
         Drive.cutLose(s, playerNum, g, lose, not side and "out" or nil, why)
     end
     local cut = r.cut
+    local far10 = side ~= "thru" and math.abs(cut.lout) >= TUNE.CUT_FAR_M -- 斜回段已經掃過、拉長過（Drive.cutTail），掃得過就不用再挑
+    if side ~= "out" and not (far10 and not cut.tailHit) then
+        cut = Drive.cutMerge(s, g, cut, pts, iK)
+    end
     if th then
         th.m = cut.m
         local _, _, pad = sweepGeom(s, nil)
@@ -17857,11 +18520,15 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     cut.cap = math.max(MDADDynamics.crawlFloorKmh(cut.m, TUNE.DODGE_COMMIT_MIN_KMH, TUNE.DODGE_CRAWL_MID_KMH,
         TUNE.DODGE_CRAWL_MID_MARGIN_M), MDADDynamics.clearanceCapKmh(cut.m, TUNE.DODGE_CLEARANCE_RESERVE, 0.3, aLat,
         math.sin(g.adh * 0.5)))
-    -- 平移很大、斜回段沒有已知的障礙（1227rd）：要靠斜回段走回原路線，途中不收偏航重算（Drive.holdWideReroute），內圈也照外圈限速、走到底
-    cut.out, cut.far = side ~= nil, math.abs(cut.lout) >= TUNE.CUT_FAR_M and not cut.tailHit or nil
-    if side or cut.far then -- 外圈整段限速：車尾過了併回原路線那一點（uM）、以及斜回段那個比入彎還窄的硬點（有的話）才算過完
+    -- 內外圈平移很大、斜回段沒有已知的障礙（1227rd）：要靠斜回段走回原路線，途中不收偏航重算（Drive.holdWideReroute），內圈也照外圈限速、走到底
+    -- 內圈斜回段已知會撞的（c.tailHit）不走到底，但離路遠（c.wide）照樣留形狀、壓偏航重算到併回點：開到那裡再找縫。收下新線＝車還在路外就丟了
+    -- 改線（1228zd 離線：渡鴉溪廢車全留轎車過第二道門 89/90 → 81/90）
+    cut.out, cut.far = side == "out", far10 and not cut.tailHit or nil
+    if cut.out or cut.far or cut.hop then -- 整段限速：車尾過了併回原路線那一點（uM）、以及斜回段那個比入彎還窄的硬點（有的話）才算過完
         cut.cap = math.min(cut.cap, TUNE.CORNER_CUT_OUT_KMH)
-        cut.outU = math.max(cut.passU, Drive.cutPassU(cut, cut.uM, s.sensor, cut.tailI, vp.halfL, nil))
+        cut.outU = math.max(cut.passU, Drive.cutPassU(cut, cut.uM, s.sensor, cut.tailI, vp.halfL, nil)) -- 接到下一臂的看 cut.outS（Drive.cornerCutNote）
+    elseif cut.wide then
+        cut.keepU = cut.uM
     end
     s.cornerCut = cut
     s.pendingRouteWhy, s.nextRouteMs = "cut", 0
@@ -17869,7 +18536,7 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
     local fresh, rcv = Drive.cutLadderReset(s, kx, ky)
     local w = math.min(cut.wIn, cut.wOut)
     diagEvent(s, playerNum, "cut", { phase = "commit", side = side, kx = kx, ky = ky, tx = cut.tx, ty = cut.ty, lin = cut.lin,
-        lout = cut.lout, w = w < MDADCorridor.CUT_BIG and w or nil, r = cut.r, tier = cut.tier, lvl = lvl, np = r.np,
+        lout = cut.lout, mb = cut.mb, w = w < MDADCorridor.CUT_BIG and w or nil, r = cut.r, tier = cut.tier, lvl = lvl, np = r.np,
         nc = r.nc, sweeps = r.sweeps, wms = Drive.replanElapsed(s), ms = r.ms, m = cut.m, cap = cut.cap, comp = cut.comp,
         mo = cut.mo, fresh = fresh, rcv = rcv, -- 1114k comp：圓角追線落後前饋（右正、往彎外；0＝前饋過頭那條掃不過），mo：前饋過頭那條的淨距
         -- 1227rd：b＝出臂直線尾端 uB；detail＝斜回段 tail（沒有已知的障礙、走到底）／tail-hit（已知會撞，當退路）；hitX／hitY＝撞到的點
@@ -17908,7 +18575,7 @@ function Drive.cornerCutFor(s, playerNum, vehicle, targetChanged)
     local why = (targetChanged and "target")
         or ((s.pendingDetour or rw == "detour" or rw == "towturn" or rw == "towcorner") and "detour")
         or ((type(s.tow) == "table" or s.rehitch) and "tow")
-        or (Drive.cutPassed(c, vehicle:getX(), vehicle:getY()) and "passed") or nil
+        or (Drive.cutDone(c, vehicle:getX(), vehicle:getY()) and "passed") or nil
     if why then
         Drive.cornerCutDrop(s, playerNum, why)
         return nil
@@ -17922,7 +18589,9 @@ end
 -- 交替「承諾→換線→拼不上」，只靠時間型的停等預算收斂；改成 all＝同一嘗試直接 skip tried，判堵階梯照舊倒車、換嘗試才再試）。
 -- T 的圓角（最近 T 的弧段所在的連續弧段）在新剖面的弧長範圍記在候選上（u.compA／compB；剖面 s 還沒建，照 pts 弦長從 s0 累加＝
 -- stepBuild 的同一個 s），cutover 後 Drive.cutCompApply 用它套追線落後前饋（1114k）。
-function Drive.cornerCutNote(s, playerNum, profile, why)
+-- 接到下一臂的（u.hop，1228b）：u.outS＝第二個彎（併回點 M）的圓角尾加半個車長，車過了這個弧長才算過完（route＝剖面的來源路線）。不看座標和車頭：連兩個彎時
+-- 車在第一個彎前就可能算過完，後面馬上再轉彎時又永遠等不到。走在路外的（u.keepU）記 u.joinS＝併回點的弧長（Drive.holdWideReroute）。
+function Drive.cornerCutNote(s, playerNum, profile, why, route)
     local u = Drive.cutUsed
     Drive.cutUsed = nil
     if u == false then
@@ -17953,6 +18622,16 @@ function Drive.cornerCutNote(s, playerNum, profile, why)
             acc = acc + sqrt(dx * dx + dy * dy)
         end
         u.compB = acc
+    end
+    u.outS, u.joinS = nil, nil -- 上一條剖面的弧長
+    if u.hop or u.keepU then
+        local acc, iM = finite(profile.s0) and profile.s0 or 0, #route.pts / 2 - u.tailN
+        for k = 1, n - 1 do
+            if profile.segSourceA[k] >= iM and kind[k] ~= MDADDynamics.SEG_ARC then break end
+            local dx, dy = pp[2 * k + 1] - pp[2 * k - 1], pp[2 * k + 2] - pp[2 * k]
+            acc = acc + sqrt(dx * dx + dy * dy)
+        end
+        if u.hop then u.outS = acc + s.vehicleProfile.halfL else u.joinS = acc end
     end
     diagEvent(s, playerNum, "cut", { phase = "apply", why = why, kx = u.kx, ky = u.ky, r = r,
         rd = r and u.r and math.abs(r - u.r) or nil })
@@ -18864,8 +19543,10 @@ local function replan(s, vehicle, playerNum)
                 LOG, playerNum, s.lastRouteErr * TUNE.DEG_PER_RAD, offL))
         end
     end
+    s.trafficDefer = false
     if mode == "dodge" and not s.dodging
             and Drive.trafficBlocksDodge(s, a, d, offL, vehicle:getCurrentSpeedKmHour()) then
+        s.trafficDefer = true
         -- 理由見 Drive.trafficBlocksDodge：對向車會進繞行段＝停在 a 前讓車，下一輪再問
         mode = "clear"
         s.planSig = -1
@@ -19151,8 +19832,9 @@ local function replan(s, vehicle, playerNum)
     -- 只在「全滅的群起點在 c 之後」才 stay-hold（2026-09-04 st174,068：群就在車前 rs≈a，
     -- 煞停 envelope 算成 0 → 車停在 c 前 26 秒、不 blocked 不倒車，直到手動停）；群已在
     -- c 之前＝停留 lane 本身被擋，走一般 blocked 流程（停等／倒車）。
-    -- 停穩交接中（dodgeHandoffHold，1227rc）不走這裡：車已停在下一群的停點，再給正的帽＝沒有線可走還往前爬。
-    if s.laneChained and finite(s.stayHoldEndS) and s.lastSNow < s.stayHoldEndS and not s.dodgeHandoffHold
+    local look = s.cutDefer and s.cutDefer.thru and Drive.cutLookOver(s, vehicle) == nil -- 停下看出口期間（1227z）：就地判堵，兩種都不走
+    -- 停穩交接中（dodgeHandoffHold，1227rc）也不走這裡：車已停在下一群的停點，再給正的帽＝沒有線可走還往前爬。
+    if s.laneChained and not look and not s.dodgeHandoffHold and finite(s.stayHoldEndS) and s.lastSNow < s.stayHoldEndS
             and finite(a) and a > s.stayHoldEndS then
         s.planSig = -1
         s.planMode = "stay-hold"
@@ -19174,7 +19856,7 @@ local function replan(s, vehicle, playerNum)
     local anchorLat = s.lastLatSigned
     local anchorDiff = finite(anchorLat) and (laneBiasOf(s) - anchorLat) or 0
     if anchorDiff < 0 then anchorDiff = -anchorDiff end
-    if s.laneChained and not s.cornerLatch and anchorDiff > 0.5 then
+    if s.laneChained and not s.cornerLatch and anchorDiff > 0.5 and not look then
         -- 重錨在車的實際橫向位置、鏈不放（2026-09-04 s@173404／173555：解鏈把 laneBias 設回
         -- 常駐 1.5、車卻在 −3.25 → 下一輪從 1.5 算 dl=0.5 過陡坡閘、線建在車 4.75m 外 →
         -- commit 即 guard 判死 → blocked 停等 → 倒車；使用者「這次反而沒那麼順」）。
@@ -19381,7 +20063,7 @@ local function stepUnstick(s, vehicle, playerNum, now)
         s.progressState = "disarmed"
         if s.sensor and type(MDADSensor) == "table"
                 and type(MDADSensor.reset) == "function" then MDADSensor.reset(s.sensor) end
-        Drive.softStopClear(s)
+        Drive.softStopClear(s, false)
         s.mode = s.profile.ready == true and "follow" or "build"
         -- 1013c 分段倒車：uturn-room 這一段倒成了＝倒車時間不補進停等預算（成功不受罰；分段不會在中途被 15 秒交還），
         -- 記這次調頭已倒距離；調頭中每次倒車成功都等車周重探（rotateProbe 把 "probe" 放回 false）才再算下一段
@@ -19569,7 +20251,7 @@ local function stepUnstick(s, vehicle, playerNum, now)
                 commandForceBrake(s, vehicle, now, kind == "swing" and "unstick-swing" or "contact-settle")
             else
                 if kind == "swing" then commandForceBrake(s, vehicle, now, "unstick-swing") end
-                s.blockRetryDone = true
+                s.blockRetryDone, s.rearX, s.rearY = true, vx, vy -- 起步前探得過、一動就探到：一樣退不了（Drive.noWayHint）
                 s.mode = s.profile.ready == true and "follow" or "build"
                 s.progressState = "disarmed"
                 s.progressSince = 0
@@ -19694,7 +20376,7 @@ function Drive.rehitchDone(s, playerNum, vehicle, now)
     s.blocked, s.blockFixed, s.blockedNotified, s.currentBlocked = false, false, false, false
     s.planSig, s.clearStreak = -1, 0
     if s.sensor and type(MDADSensor) == "table" and type(MDADSensor.reset) == "function" then MDADSensor.reset(s.sensor) end
-    Drive.softStopClear(s)
+    Drive.softStopClear(s, false)
     invalidateReturnControl(s) -- 須在感知重設之後（同讓位恢復）
     Drive.invalidateCommandState(s, vehicle:getCurrentSpeedKmHour(), "TRACK")
     s.progressState, s.progressSince, s.routeFarSince = "disarmed", 0, 0
@@ -20283,6 +20965,7 @@ local function stepFollow(s, vehicle, playerNum, now)
             diagEvent(s, playerNum, "takeover", { phase = "resume", x = vx, y = vy, lat = latSigned,
                 fi = s.fstate.idx, s = s.lastSNow, ms = s.resumeLogMs })
             s.resumeLogMs = nil
+            Drive.cutAstray(s, vx, vy)
         end
         local segI = s.fstate.idx
         if not finite(segI) then segI = 1 end
@@ -20508,8 +21191,8 @@ local function stepFollow(s, vehicle, playerNum, now)
                 -- 拖車：判堵的暫時理由可能好了；放行的範圍內冒出沒驗過的硬物格（簽章只是總和，換位置會剛好抵銷）。先算：簽章同一輪也變時一樣要重給機會
                 local towAgain = s.tow and (s.blocked and Drive.towRetry(s, now)
                     or not s.blocked and Drive.towNewHard(s))
-                if not s.driveway and (s.sensor.sig ~= s.planSig or s.clearStreak > 0 or s.dodging or towAgain
-                        or s.thinHold and s.thinHold.retry) then
+                if not s.driveway and (Drive.cutLookAgain(s, vehicle, playerNum) or s.sensor.sig ~= s.planSig or s.clearStreak > 0
+                        or s.dodging or towAgain or s.thinHold and s.thinHold.retry) then -- 看出口的計時每輪都要問，放最前面
                     s.planSig = s.sensor.sig
                     -- replan 牆鐘（現場分佈，歸因用 GameProfiler）：前後各讀一次時鐘，最多每 REPLAN_CLOCK_MS 量一次；
                     -- 掃掠數 sweepLine 自己累加。結果進樣本（collectPhys 的 replan*）與 replan 內的 blocked／dodge 事件。
@@ -21308,8 +21991,8 @@ local function stepFollow(s, vehicle, playerNum, now)
             and type(MDAD.HUD) == "table" and type(MDAD.HUD.autoDetour) == "function"
             and MDAD.HUD.autoDetour() == true
             and not Drive.runwayRetryFirst(s)
-        if Drive.thinDue(s, playerNum) then
-            -- 擋著轉角窄線：停等由它自己的時限收尾
+        if Drive.thinDue(s, playerNum) or s.cutDefer and s.cutDefer.thru then
+            -- 擋著轉角窄線、還在看轉角的出口（原線還在）：不倒車、不改道，由它們自己的時限收尾（Drive.cutLookEnd）
         elseif Drive.cutOutDue(s, now, autoDetourNow) then
             -- 轉角外圈還沒試過：先等這一輪掃描試完，沒有才改道
         elseif autoDetourNow then
@@ -21332,6 +22015,8 @@ local function stepFollow(s, vehicle, playerNum, now)
             requestRecover(s, "blocked-retry")
         end
         if s.softGiveUp and postAction == nil then postAction = "animal" end -- 動物爬行到上限仍擋著
+        Drive.noWayHint(s, playerNum, vehicle, now, (blockedStop or (s.currentBlocked or Drive.nearHeld(s, now)) and not reached)
+            and avProgress < 1 and postAction == nil)
 
         local skipProgressCompare = false
         if s.verifyArmPending then
@@ -21671,7 +22356,7 @@ local function stepFollow(s, vehicle, playerNum, now)
             and sensorReady and fresh
             and not (s.followHold or s.currentBlocked
                 or (s.recoverWhy ~= nil and not s.recoverPulse) or blockedStop or reached)
-            and Drive.returnCoastClear(s, vehicle, fwd, fx, fy, actualSpeed)
+            and Drive.returnCoastClear(s, vehicle, fwd, fx, fy, actualSpeed, nil)
         if (s.followHold or s.currentBlocked
                 or (s.recoverWhy ~= nil and not s.recoverPulse)
                 or s.returnHold or blockedStop or reached) and not returnHoldCoast then
@@ -22355,7 +23040,7 @@ function Drive.resumeReset(s, vehicle)
     if s.sensor and type(MDADSensor) == "table" and type(MDADSensor.reset) == "function" then
         MDADSensor.reset(s.sensor)
     end
-    Drive.softStopClear(s)
+    Drive.softStopClear(s, false)
     -- RETURN 的掃描帶錨在這裡重設（內含 Sensor reset 後寫 scanBias），須排在上面的感知重設之後
     invalidateReturnControl(s)
     Drive.invalidateCommandState(s, vehicle:getCurrentSpeedKmHour(), "TRACK")
@@ -22364,6 +23049,7 @@ function Drive.resumeReset(s, vehicle)
     s.resumeProgressPhase, s.resumeProgressUntil = nil, 0
     s.routeFarSince = 0 -- 讓位前的離線計時不帶過來（Drive.routeFarWatch）
     s.stillX, s.stillY, s.stillBlk = nil, nil, nil -- 讓位中沒量停住處（Drive.stillTrack）；車還停著，下一幀就重記
+    s.cutDefer, s.cutStop = nil, nil -- 轉角前的延後停點是讓位前的車位算的
     s.tiltSince, s.tiltClear, s.tiltMin = nil, nil, nil -- 傾斜停輸出中被讓位接手：放手後不接著停、不把讓位時間算進停輸出
 end
 
@@ -22458,6 +23144,8 @@ function Drive.handleManual(s, vehicle, playerNum, player, now)
         end
         s.mode = "yield"
         if s.detourWait then Drive.detourEnd(s, playerNum, "drop", "yield") end -- 玩家接手：恢復時從頭判堵、改道
+        Drive.noWayClear(s, playerNum, "yield")
+        if s.cornerCut and s.cornerCut.hop then s.cornerCut.outDone = nil end -- 玩家可能倒回彎前，讓位中換線也照套；換線後照弧長重判（1228q）
         -- 背景換窗的候選是照讓位前的車位建的：玩家可能開到它的錨點之前（1108g 複審），恢復後照車位重來
         s.slide, s.rewindow = nil, s.rewindow and {} or nil
         s.yieldResumeMs = resumeMs
@@ -22624,6 +23312,7 @@ local function onPlayerUpdate(player, viaTick)
     -- （沒油）也要把車停好，不能半路放手。isStopped＝|速度|<0.8 且沒踩油門
     -- （BaseVehicle.java:4357-4359；原版同門檻 ISStopVehicle.lua:12）
     if s.mode == "arrive" then
+        Drive.noWayClear(s, playerNum, "arrive")
         if s.summon then
             -- 召喚：沒有駕駛，強制煞車沒有作用；推力已歸零（park() 煞住）。直接收尾，停穩後才交還（Drive.summonTick 的欠帳）
             s.summon.code = "ARRIVED"
@@ -22869,7 +23558,7 @@ local function onPlayerUpdate(player, viaTick)
             -- 一樣當場清掉
             s.cutFreshK, s.cornerCutTried, s.exitArmTried, s.thinHold = nil, nil, nil, nil
             s.towExitX, s.towExitY, s.towExitVis = nil, nil, nil
-            s.cutDefer, s.cutSkipSeen, s.cutStop, s.cutRunway = nil, nil, nil, nil
+            s.cutDefer, s.cutSkipSeen, s.cutStop, s.cutRunway, s.cutLooked = nil, nil, nil, nil, nil
             -- 舊目標的改線當場丟（1114m）：pendingRouteWhy 被改寫成 target，主 MOD 這次還回舊 identity 時本幀不 cutover，
             -- 舊制留到下一次 cutover 才由 Drive.cornerCutFor 判——那時 targetChanged 已是假，新目標的路線經過 K 就被重套
             if s.cornerCut then Drive.cornerCutDrop(s, playerNum, "target") end
@@ -23029,7 +23718,7 @@ local function onPlayerUpdate(player, viaTick)
             if routeWhy == nil then routeWhy = targetChanged and "target" or "deviation" end
             s.pendingRouteWhy = nil
             if exitRoute then diagEvent(s, playerNum, "cut", { phase = "apply", kind = exitKind or s.towExitGuard and "tow-exit" or "tow-bend" }) end
-            Drive.cornerCutNote(s, playerNum, profile, routeWhy)
+            Drive.cornerCutNote(s, playerNum, profile, routeWhy, profileRoute)
             s.pendingDetour = false
             s.routeGen = s.routeGen + 1
             Drive.disarmWide(s) -- 武裝點是舊路線的弧長
@@ -23151,7 +23840,7 @@ local function onPlayerUpdate(player, viaTick)
             s.targetPrev, s.steerPrev = 0, 0
             s.clearStreak = 0
             s.followHold = false
-            Drive.softStopClear(s) -- 舊路線弧長；新路線首輪掃完再判
+            Drive.softStopClear(s, routeWhy == "cut") -- 舊路線弧長；新路線首輪掃完再判
             s.softGentleS, s.softAnimalAnchorS = nil, nil -- 同上（弧長座標系換了）
             -- 同目標 route cutover **不清停等預算**（階段 2 主體 1：這正是舊制
             -- 40s+ 續命的其中一條逃逸路徑）；但下面 lastSNow 歸零＝換了弧長
@@ -23262,6 +23951,7 @@ local function onPlayerUpdate(player, viaTick)
         return
     end
 
+    if s.noWayOn and s.mode ~= "follow" then Drive.noWayClear(s, playerNum, s.mode) end -- 換線、倒車不跑 Drive.noWayHint
     -- 終點窗調頭迴圈的實測最小距離（Drive.endLoopKey）：建表、倒車、settle、讓位幀也量，不只跟線幀
     if s.uturnLoopEnd then Drive.endLoopTrack(s, vehicle:getX(), vehicle:getY()) end
 
@@ -23599,6 +24289,7 @@ Drive.PAUSE_KEYS = {
     "cleanSinceMs", "yieldSinceMs", -- 讓位放手後的恢復倒數
     "returnHoldSince", "returnUnloadedSince", "returnBlockUntil", -- 回線停等、交還與冷卻
     "startGuardOkMs", "rotSettleMs", "alignSince", "visFrontSince", -- 起步近物限速、轉穩、對正、可視前緣停住
+    "noWaySince", -- 提前提示的連續成立起點
     "zombiePushSince", "zombieLaneMs", "trafficLaneMs", "trafficHoldUntil", -- 推殭屍、軟縫與會車側移（步長）、會車保持
     "trfKnownT", "trfFlipT", "trfGuardT", "trfSideT", "lowFpsSince", -- 認得的前車、倒車保護、旁車跟車；低幀判定
 }
@@ -23623,6 +24314,8 @@ function Drive.pauseTick()
             for mo, t in pairs(s.walkinHeld) do s.walkinHeld[mo] = t + dt end
             local w = s.detourWait
             if w then w.t0, w.accMs = w.t0 + dt, w.accMs + dt end
+            local cd = s.cutDefer
+            if cd and cd.t0 then cd.t0 = cd.t0 + dt end -- 停下看出口最多等多久（Drive.cutLookOver）
         end
     end
 end

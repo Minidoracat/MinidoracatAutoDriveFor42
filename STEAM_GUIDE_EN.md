@@ -231,11 +231,12 @@ Plus a screwdriver.
 [list]
 [*] [b]When stuck[/b]: tries another gap, or reverses after checking behind.
 [*] [b]Blocked or tight corner[/b]: if there is no way past on the inside, or less than 30 cm to spare, it stops and looks for a wider way. It creeps around the outside at up to 10 km/h when it fits; if nothing is wider, it goes slowly through the same gap (not while towing).
+[*] [b]Blocked right after a corner[/b] (not while towing): it stops before the corner for a second or two to look for a way out, then creeps around if it fits, sometimes past the shoulder. It is checking ahead, not frozen. With no way out it still backs up, reroutes or hands back.
 [*] [b]Whole road blocked, shoulders included[/b]: goes around across grass or open ground, driving straight over bushes.
 [*] [b]Automatic reroute[/b]: if it still can't pass, it takes a route around the blockage ("Reroute automatically when blocked", can be turned off).
 [*] [b]Manual reroute[/b]: when it brakes to a stop for a blockage, a [b]Reroute[/b] button appears on the HUD.
 [*] [b]Stuck in a right-angle turn[/b]: before handing back, it searches once more for a route that avoids that turn (not while towing).
-[*] [b]Hand back[/b]: only with no route.
+[*] [b]Hand back[/b]: when it can't find a way and can't back up anymore, a message tells you to get ready to take over while it keeps trying. It hands back after about 15 seconds only if there is still no way out.
 [/list]
 [h3]Towing a trailer[/h3]
 {{img:tow-trailer-turn.gif}}

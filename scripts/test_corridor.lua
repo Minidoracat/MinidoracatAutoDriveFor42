@@ -1130,6 +1130,88 @@ do
 end
 
 -- =====================================================================
+scenario("看出口的改線格網 cornerThrough（1227x）：出口要淨空到 uNeed、兩臂左右不限、整條都寬的先送、零配置")
+do
+    -- 同上面的 L 型：K=(0,0)、入彎臂往東、左轉出彎臂往 −y（出臂座標 u′＝−y、l_out＝x）；車在入臂 u=−25 的中心線上
+    local function newSc() return { lin = {}, lout = {}, cost = {}, win = {}, wout = {}, tIn = {}, tOut = {} } end
+    local NEED, LIM, STEP, ARM, RUN, LOOK = 1.2, 12, 0.5, 9, 7, 30
+    local function run(P, sc, look, uCar, lCar)
+        local px, py, pr = {}, {}, {}
+        for i, q in ipairs(P) do px[i], py[i], pr[i] = q[1], q[2], q[3] or 0.15 end
+        sc = sc or newSc()
+        local found, tried = C.cornerThrough(px, py, pr, #P, 0, 0, 1, 0, 0, -1, NEED, LIM, LIM, STEP, uCar or -25, lCar or 0, RUN,
+            look or LOOK, ARM, 4, sc)
+        return found, tried, sc
+    end
+    local function wall(P, x0, x1, y) for x = x0, x1, 0.5 do P[#P + 1] = { x, y } end end
+    -- (free) 空的：原線第一名
+    local found, tried, sc = run({})
+    checkTrue(found == 4 and sc.lin[1] == 0 and sc.lout[1] == 0 and tried == 49 * 49, "(free) 沒有障礙：原線第一名（found=" .. found
+        .. " tried=" .. tried .. " lin=" .. tostring(sc.lin[1]) .. " lout=" .. tostring(sc.lout[1]) .. "）")
+    -- (exit) 轉角後 25 m 一排路障，只留 x −10..−5 的缺口：出臂線要對準缺口（l_out ∈ (−10＋1.35, −5−1.35)）。違規證明：只看到 uNeed 10＝紅
+    local P = {}
+    wall(P, -20, -10, -25)
+    wall(P, -5, 20, -25)
+    found, _, sc = run(P)
+    local inGap = found >= 1
+    for q = 1, found do if sc.lout[q] < -8.65 or sc.lout[q] > -6.35 then inGap = false end end
+    checkTrue(inGap, "(exit) 出臂線都對準 25 m 外的缺口（found=" .. found .. " lout=" .. tostring(sc.lout[1]) .. "）")
+    found, _, sc = run(P, nil, 10)
+    checkTrue(found >= 1 and sc.lout[1] == 0, "(exit) 對照：只看 10 m 就照原線（lout=" .. tostring(sc.lout[1]) .. "）")
+    -- (shut) 缺口也封：0 條
+    wall(P, -10, -5, -25)
+    checkEq(run(P), 0, "(shut) 出口整排封死：0 條")
+    -- (short) 下一個彎很近（uNeed 11.8）、中間整排封死：交點不能落在要看的那一段之後（德克丹那種短出臂）。違規證明：不限交點＝紅
+    local S = {}
+    wall(S, -20, 20, -9.5)
+    checkEq(run(S, nil, 11.8), 0, "(short) 短出臂整排封死：0 條")
+    -- (mixed) 入臂內側與原線封死（只剩外側 ＋y）、出口缺口在內側（−x）：兩側混搭也找得到（cornerCut 不混搭）
+    P = {}
+    for y = -14, 1.5, 0.5 do P[#P + 1] = { -15, y } end
+    wall(P, -20, -9, -25)
+    wall(P, -4, 20, -25)
+    found, _, sc = run(P, nil, nil, -50)
+    checkTrue(found >= 1 and sc.lin[1] > 0 and sc.lout[1] < 0, "(mixed) 入臂偏外、出臂偏內（found=" .. found .. " lin="
+        .. tostring(sc.lin[1]) .. " lout=" .. tostring(sc.lout[1]) .. "）")
+    -- (slant) 入臂只剩 l=4 的缺口（u=−5），車還在斜切過去的 u=−20 那裡、正對缺口有一根柱：不算這條線的。違規證明：照樣算＝0 條、紅
+    P = {}
+    for y = -14, 14, 0.5 do if y < 2.5 or y > 5.5 then P[#P + 1] = { -5, y } end end
+    P[#P + 1] = { -20, 4 }
+    found, _, sc = run(P)
+    checkTrue(found >= 1 and sc.lin[1] == 4, "(slant) 斜切過去那段的柱不擋（found=" .. found .. " lin=" .. tostring(sc.lin[1]) .. "）")
+    -- (room) 車離 T 不到最短進場長：不送。車在 u=−5、RUN=7：入臂 ut＝−l_out（出臂往外 l_out ≥ 2 才夠）
+    found, _, sc = run({}, nil, nil, -5)
+    local far = found >= 1
+    for q = 1, found do if sc.lout[q] < 2 then far = false end end
+    checkTrue(far, "(room) 進場長不夠的不送（found=" .. found .. " lout=" .. tostring(sc.lout[1]) .. "）")
+    -- (wide) 原線剛好擠得過（兩側各 1.4 m）、旁邊 2.5 m 外整條都寬：寬的先送
+    P = {}
+    for y = -28, -4, 0.5 do
+        P[#P + 1] = { 1.4, y }
+        P[#P + 1] = { -1.4, y }
+    end
+    found, _, sc = run(P)
+    checkTrue(found >= 1 and sc.lout[1] ~= 0, "(wide) 擠得過的原線不排第一（lout=" .. tostring(sc.lout[1]) .. "）")
+    -- (bad) 壞輸入 0 條；大點雲不配置 table
+    checkEq(run({ { 0 / 0, 0 } }), 0, "(bad) NaN 點＝0 條")
+    checkEq(C.cornerThrough({}, {}, {}, 0, 0, 0, 1, 0, 1, 0, NEED, LIM, LIM, STEP, -25, 0, RUN, LOOK, ARM, 4, newSc()), 0,
+        "(bad) 兩臂同向＝0 條")
+    P = {}
+    for k = 1, 500 do P[k] = { -20 + k % 40, -k * 0.1 } end
+    local bx, by, br, bs = {}, {}, {}, newSc()
+    for i, q in ipairs(P) do bx[i], by[i], br[i] = q[1], q[2], 0.15 end
+    local function again() return C.cornerThrough(bx, by, br, 500, 0, 0, 1, 0, 0, -1, NEED, LIM, LIM, STEP, -25, 0, RUN, LOOK, ARM, 4, bs) end
+    again()
+    collectgarbage()
+    collectgarbage("stop")
+    local k0 = collectgarbage("count")
+    for _ = 1, 20 do again() end
+    local grown = collectgarbage("count") - k0
+    collectgarbage("restart")
+    checkTrue(grown < 1, "(alloc) 重複呼叫不配置（" .. string.format("%.2f", grown) .. " KB）")
+end
+
+-- =====================================================================
 closeScenario()
 print()
 print("情境 " .. scenarios .. " 個、斷言 " .. assertions .. " 項")
