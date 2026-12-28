@@ -176,7 +176,8 @@ local EK = {
     "miss", "opuW", "tickW",
     -- 1017b traffic lead-lost（Driver Drive.followLead）：有沒有進單輪保持、當下帶內車輛格數 vehN、帶內有沒有行進車
     "hold", "vn", "mv",
-    -- takeover yield／manual（1009）：玩家用了哪個輸入（steer／steer-key／brake／forward／backward，Driver manualInput）
+    -- takeover yield／manual（1009）：玩家用了哪個輸入（steer／steer-key／brake／forward／backward；手把 pad-forward／
+    -- pad-backward／pad-brake，Driver manualInput）
     "key",
     -- takeover manual／hint（1020e，Drive.manualHintNote）：接手當下距最後異常 ms（這趟沒異常＝缺）、剩餘 m（剖面重建中＝缺）；
     -- manual 的 why＝提示條件擋下接手紀錄（hint-anom／hint-rem）
