@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228zd"
+Drive.REV = "1228ze"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -18484,9 +18484,9 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
         TUNE.DODGE_CRAWL_MID_MARGIN_M), MDADDynamics.clearanceCapKmh(cut.m, TUNE.DODGE_CLEARANCE_RESERVE, 0.3, aLat,
         math.sin(g.adh * 0.5)))
     -- 內外圈平移很大、斜回段沒有已知的障礙（1227rd）：要靠斜回段走回原路線，途中不收偏航重算（Drive.holdWideReroute），內圈也照外圈限速、走到底
-    -- 斜回段已知會撞的（c.tailHit）照貼著路走的改線：不留形狀、不壓偏航重算，照常收新線
+    -- 內圈斜回段已知會撞的（c.tailHit）不走到底，但離路遠（c.wide）照樣留形狀、壓偏航重算到併回點：開到那裡再找縫。收下新線＝車還在路外就丟了
+    -- 改線（1228zd 離線：渡鴉溪廢車全留轎車過第二道門 89/90 → 81/90）
     cut.out, cut.far = side == "out", far10 and not cut.tailHit or nil
-    if cut.tailHit then cut.wide = nil end
     if cut.out or cut.far or cut.hop then -- 整段限速：車尾過了併回原路線那一點（uM）、以及斜回段那個比入彎還窄的硬點（有的話）才算過完
         cut.cap = math.min(cut.cap, TUNE.CORNER_CUT_OUT_KMH)
         cut.outU = math.max(cut.passU, Drive.cutPassU(cut, cut.uM, s.sensor, cut.tailI, vp.halfL, nil)) -- 接到下一臂的看 cut.outS（Drive.cornerCutNote）
