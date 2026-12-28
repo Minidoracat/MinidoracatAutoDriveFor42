@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1229p"
+Drive.REV = "1229r"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -1918,13 +1918,15 @@ end
 
 -- 手把的油門（RT）、倒車煞車（LT）、手煞車（B），讀法同車子（CarController.java:962-971：駕駛自己的那支、固定這三個鍵）。
 -- 開著介面也算，車子真的會動；引擎這時不讀輸入的不算：世界地圖、螢幕鍵盤（isBlockMovement，BaseVehicle.java:4671）、舉長槍瞄準
--- （RT 這時是開槍）與裝彈（Drive.handsBusy）。B 在介面裡是「返回」：按下那一刻有介面開著（Drive.padUi）就不算，放開再按才算。
+-- 與裝彈（Drive.handsBusy）。拿槍瞄準時按的扳機是開槍（Drive.padRt／padLt）、介面裡的 B 是「返回」（Drive.padUi）：那一下不算，放開再按才算。
 function Drive.padInput(vehicle)
     local pad = vehicle:getJoypad()
     if pad < 0 then return false end -- 沒有手把＝-1，傳進 isJoypad* 會變成任何一支都算（JoypadManager.checkOrAnyJoypad）
     local driver = vehicle:getDriver()
-    local key = isJoypadRTPressed(pad) and "pad-forward" or isJoypadLTPressed(pad) and "pad-backward"
-        or JoypadButton.B:isDown(pad) and not Drive.padUi[driver:getPlayerNum()] and "pad-brake"
+    local pn = driver:getPlayerNum()
+    local key = isJoypadRTPressed(pad) and Drive.padRt[pn] ~= pad and "pad-forward"
+        or isJoypadLTPressed(pad) and Drive.padLt[pn] ~= pad and "pad-backward"
+        or JoypadButton.B:isDown(pad) and not Drive.padUi[pn] and "pad-brake"
     if not key or driver:isBlockMovement() or Drive.handsBusy(vehicle) then return false end
     return key
 end
@@ -1936,11 +1938,19 @@ end
 -- 看傳單的視窗是 PZAPI 元件，沒有 isReallyVisible，拿掉後 isVisible 還是 true，要查畫面清單（PrintMedia.lua onKeyRelease）。別的 MOD 會拿 parent 記別的東西。
 -- 自己開的世界地圖另外看：它第一次畫出來才拿焦點，同一幀的最後就會收到 B（ISWorldMap.lua updateJoypad）。不看 isBlockMovement：
 -- 別人開地圖也鎖住全部本機玩家（ShowWorldMap）。
-Drive.padB, Drive.padUi = {}, {}
+-- 扳機同樣每幀記（padRt、padLt[玩家編號]），按下那一刻就定、放開才清：主手是槍又在瞄準＝開槍，記下那支手把的編號，收槍後手指沒放還是同一下
+-- （使用者裁定，卡 #741 e12028）；不是＝false，之後才瞄準也還是油門、煞車——讓位中踩著油門瞄準一下，不能當成放手、開始倒數恢復。
+-- 看瞄準鍵 isAimControlActive：isAiming 要到這一幀後面的玩家更新才換（IsoPlayer.java:4367），同一幀推搖桿又扣扳機會漏掉。
+Drive.padB, Drive.padUi, Drive.padRt, Drive.padLt = {}, {}, {}, {}
 function Drive.padTick()
     for pn = 0, 3 do
         local p = getSpecificPlayer(pn)
         local pad = p and p:getJoypadBind() or -1
+        local rt, lt = pad >= 0 and isJoypadRTPressed(pad), pad >= 0 and isJoypadLTPressed(pad)
+        local w = (rt or lt) and p:isAimControlActive() and p:getPrimaryHandItem()
+        local shot = w and instanceof(w, "HandWeapon") and w:isRanged() and pad or false
+        if not rt then Drive.padRt[pn] = nil elseif Drive.padRt[pn] == nil then Drive.padRt[pn] = shot end
+        if not lt then Drive.padLt[pn] = nil elseif Drive.padLt[pn] == nil then Drive.padLt[pn] = shot end
         if pad < 0 or not JoypadButton.B:isDown(pad) then
             Drive.padB[pn], Drive.padUi[pn] = nil, nil
         elseif Drive.padB[pn] ~= pad then

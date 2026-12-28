@@ -1031,6 +1031,7 @@ local function newPlayer(opts)
     function p:getSecondaryHandItem() return self._hand2 end
     -- 1109 Drive.handsBusy：IsoPlayer.isAiming（IsoPlayer.java:3813）／getVariableBoolean("isLoading")（裝彈中）
     function p:isAiming() return self._aiming == true end
+    function p:isAimControlActive() return self._aimKey == true end -- 瞄準鍵（手把＝推右搖桿）；isAiming 晚一幀才跟上
     function p:getVariableBoolean(k) return k == "isLoading" and self._loading == true end
     -- 已學會的配方（IsoGameCharacter.getKnownRecipes()＝IsoGameCharacter.java:11531；
     -- learnRecipe(name, checkMetaRecipe) 就是往這條 list 加，:11583-11585）
@@ -49357,8 +49358,8 @@ function drive.scenarioPadTakeover()
     local function arm(label)
         pad, other = {}, {}
         drive.pads, drive.focus = { [0] = pad, [1] = other }, {}
-        dp._pad, dp._blockMove, dp._num, Dr.padB, Dr.padUi = 0, false, 0, {}, {}
-        dp._aiming, dp._loading, dp._hand, dp._hand2 = false, false, nil, nil
+        dp._pad, dp._blockMove, dp._num, Dr.padB, Dr.padUi, Dr.padRt, Dr.padLt = 0, false, 0, {}, {}, {}, {}
+        dp._aimKey, dp._aiming, dp._loading, dp._hand, dp._hand2 = false, false, false, nil, nil
         checkTrue(armDrive(), label .. "：自駕啟動")
         s = Dr.debugSession(0)
     end
@@ -49503,26 +49504,97 @@ function drive.scenarioPadTakeover()
         end
         tick(false, "(pad-rebind) " .. c[1] .. "後按 B：交還")
     end
-    -- 舉長槍瞄準、裝彈時引擎不讀輸入（IsoPlayer.updateWhileInVehicle）：RT 是開槍；放下槍、手指還按著車子才收到
-    local rifle = { _class = "HandWeapon", isRanged = function() return true end, isTwoHandWeapon = function() return true end }
-    local pistol = { _class = "HandWeapon", isRanged = function() return true end, isTwoHandWeapon = function() return false end }
-    for _, key in ipairs({ "rt", "lt", "b" }) do
-        arm("(pad-aim " .. key .. ")")
-        dp._aiming, dp._hand, dp._hand2, pad[key] = true, rifle, rifle, true
-        tick(true, "(pad-aim) 舉長槍瞄準時按 " .. key .. "：照開")
-        dp._aiming, dp._loading = false, true
-        tick(true, "(pad-aim) 裝彈中按著 " .. key .. "：照開")
-        dp._loading = false
-        tick(false, "(pad-aim) 裝完、手指沒放 " .. key .. "：交還")
+    -- 裝彈、舉長槍瞄準時引擎不讀輸入（IsoPlayer.updateWhileInVehicle）；裝完、收槍，手指還按著車子才收到
+    local function gun(ranged, two)
+        return { _class = "HandWeapon", isRanged = function() return ranged end, isTwoHandWeapon = function() return two end }
     end
-    arm("(pad-aim pistol)")
-    dp._aiming, dp._hand, pad.rt = true, pistol, true
-    tick(false, "(pad-aim) 舉手槍時按 RT（車子照樣加速）：交還")
-    arm("(pad-aim one hand)")
-    dp._aiming, dp._hand, pad.rt = true, rifle, true
-    tick(false, "(pad-aim) 單手拿長槍時按 RT（引擎照樣讀）：交還")
-    -- 還沒開自駕時也照記：起步準備中關介面的那一下不能取消行程（TRIP.stepPrep 也讀接手輸入）
-    drive.focus[0], pad.b, pad.rt, dp._aiming = nil, nil, nil, false
+    local rifle, pistol, bat = gun(true, true), gun(true, false), gun(false, false)
+    -- 瞄準：這一幀推搖桿，isAiming 到這一幀的玩家更新才跟上
+    local function aim(on, label, active)
+        dp._aimKey = on
+        tick(active, label)
+        dp._aiming = on
+    end
+    for _, key in ipairs({ "rt", "lt", "b" }) do
+        arm("(pad-load " .. key .. ")")
+        dp._loading, pad[key] = true, true
+        tick(true, "(pad-load) 裝彈中按著 " .. key .. "：照開")
+        dp._loading = false
+        tick(false, "(pad-load) 裝完、手指沒放 " .. key .. "：交還")
+    end
+    arm("(pad-rifle b)")
+    dp._hand, dp._hand2 = rifle, rifle
+    aim(true, "(pad-rifle) 舉長槍瞄準", true)
+    pad.b = true
+    tick(true, "(pad-rifle) 舉長槍瞄準時按 b：照開")
+    dp._aimKey, dp._aiming = false, false
+    tick(false, "(pad-rifle) 收槍、手指沒放 b：交還")
+    -- 主手是槍、在瞄準：扳機是開槍，收槍後手指沒放還是同一下，放開再按才算
+    for _, c in ipairs({ { "手槍", pistol }, { "長槍", rifle, rifle }, { "單手拿的長槍", rifle } }) do
+        for key, other2 in pairs({ rt = "lt", lt = "rt" }) do
+            local t = "(pad-gun " .. key .. ") " .. c[1] .. "："
+            arm(t)
+            dp._hand, dp._hand2 = c[2], c[3]
+            aim(true, t .. "只瞄準", true)
+            pad[key] = true
+            for i = 1, 3 do tick(true, t .. "瞄準時按著（第 " .. i .. " 幀）照開") end
+            checkTrue(Dr.steersFor(dp), t .. "瞄準時按著：看書照放行")
+            aim(false, t .. "收槍的那一幀、手指沒放：照開", true)
+            for i = 1, 3 do tick(true, t .. "收槍後手指沒放（第 " .. i .. " 幀）：照開") end
+            pad[other2] = true
+            tick(false, t .. "收槍後手指沒放、改按另一個扳機：交還")
+            arm(t)
+            dp._hand, dp._hand2, pad[key] = c[2], c[3], true
+            aim(true, t .. "推搖桿和扣扳機在同一幀：照開", true)
+            aim(false, t .. "收槍", true)
+            pad[key] = nil
+            tick(true, t .. "放開")
+            pad[key] = true
+            tick(false, t .. "收槍後放開再按：交還")
+        end
+    end
+    -- 開槍的那支手把直接換成另一支也扣著扳機的：那是另一支的油門、煞車
+    for _, key in ipairs({ "rt", "lt" }) do
+        arm("(pad-gun rebind)")
+        dp._hand, pad[key] = pistol, true
+        aim(true, "(pad-gun rebind) 拿手槍瞄準時按 " .. key .. "：照開", true)
+        aim(false, "(pad-gun rebind) 收槍、手指沒放：照開", true)
+        dp._pad, other[key] = 1, true
+        tick(false, "(pad-gun rebind) 換成另一支也按著 " .. key .. " 的手把：交還")
+    end
+    -- 手槍瞄準時，其他接手照算（引擎照樣讀）
+    for _, c in ipairs({
+        { "按 B", "pad-brake", function() pad.b = true end },
+        { "扣著扳機按 B", "pad-brake", function() pad.rt, pad.b = true, true end },
+        { "推左搖桿", "steer", function() dveh._steering = 0.5 end },
+        { "按鍵盤的前進", "forward", function() drive.keys.Forward = true end },
+    }) do
+        arm("(pad-gun other)")
+        dp._hand = pistol
+        aim(true, "(pad-gun other) 舉手槍瞄準", true)
+        c[3]()
+        tick(false, "(pad-gun other) 舉手槍瞄準時" .. c[1] .. "：交還")
+        checkEq(s.manualKey, c[2], "(pad-gun other) " .. c[1] .. "：接手的鍵")
+        dveh._steering, drive.keys.Forward = 0, nil
+    end
+    -- 沒在瞄準、主手不是槍：扳機就是油門、煞車（空手也能推右搖桿看四周，isAiming 照樣是 true）
+    for _, c in ipairs({ { "空手瞄準", nil, true }, { "拿球棒瞄準", bat, true }, { "主手拿書瞄準", { _class = "Literature" }, true },
+        { "手槍拿在副手", nil, true, pistol }, { "拿著手槍沒瞄準", pistol, false } }) do
+        for _, key in ipairs({ "rt", "lt" }) do
+            arm("(pad-nogun)")
+            dp._hand, dp._hand2 = c[2], c[4]
+            aim(c[3], "(pad-nogun) " .. c[1], true)
+            pad[key] = true
+            tick(false, "(pad-nogun) " .. c[1] .. "時按 " .. key .. "：交還")
+        end
+    end
+    -- 還沒開自駕時也照記：起步準備中關介面的那一下、收槍後還扣著的扳機都不能取消行程（TRIP.stepPrep 也讀接手輸入）
+    dp._hand, dp._aimKey, pad.rt, pad.lt = pistol, true, true, nil
+    poll()
+    dp._aimKey = false
+    poll()
+    checkFalse(Dr.manualInput(dveh), "(pad-idle) 沒開自駕時開完槍收槍、手指沒放：不算")
+    drive.focus[0], pad.b, pad.rt, dp._aimKey, dp._aiming, dp._hand = nil, nil, nil, false, false, nil
     poll()
     drive.focus[0], pad.b = ui(), true
     poll()
@@ -49561,6 +49633,13 @@ function drive.scenarioPadTakeover()
     checkTrue(Dr.steersFor(dp), "(pad-split) 第一位的手把按著：第二位還能看書")
     pad.rt = true
     second(false, "第二位按自己的 RT：交還")
+    armSecond()
+    first._hand, first._aimKey, other.rt, pad.rt = pistol, true, true, true
+    second(false, "第一位拿手槍開槍，不影響第二位的 RT：交還")
+    first._hand, first._aimKey = nil, false
+    armSecond()
+    dp._hand, dp._aimKey, pad.rt = pistol, true, true
+    second(true, "第二位自己拿手槍開槍：照開")
     armSecond()
     drive.focus[0], other.b, pad.b = ui(), true, true
     second(false, "第一位按 B 關介面，不影響第二位的 B：交還")
@@ -49619,6 +49698,24 @@ function drive.scenarioPadTakeover()
     checkTrue(s.mode == "follow" and s.profile.ready == true and Dr.isActive(0), "(pad-build-resume) 建完就跟線（"
         .. tostring(s.mode) .. "）")
     MDADFollower.stepBuild = stepBuild
+    -- 先踩著油門接手、手指沒放又拿手槍瞄準一下：還是同一下油門，不能當成放手、開始倒數恢復
+    for _, key in ipairs({ "rt", "lt" }) do
+        arm("(pad-own)")
+        dp._hand, pad[key] = pistol, true
+        tick(true, "(pad-own) 按 " .. key .. " 接手")
+        checkEq(s.mode, "yield", "(pad-own) 按 " .. key .. "：讓位")
+        for _, on in ipairs({ true, false }) do
+            aim(on, "(pad-own) 手指沒放、" .. (on and "舉手槍瞄準" or "收槍"), true)
+            nowMs = nowMs + 2100
+            tick(true, "(pad-own) 2 秒後")
+            checkEq(s.mode, "yield", "(pad-own) 還踩著 " .. key .. (on and "瞄準" or "、收槍後") .. " 2 秒：不能接回去開")
+        end
+        pad[key] = nil
+        tick(true, "(pad-own) 放開")
+        nowMs = nowMs + 2100
+        tick(true, "(pad-own) 放開 2 秒後")
+        checkTrue(s.mode ~= "yield", "(pad-own) 放開 " .. key .. " 2 秒後：接回去開")
+    end
     -- 新路線的表已經建好、還沒跑收尾的那一幀就讓位：恢復後補一次收尾，telemetry 的 route ready 恰好一筆
     arm("(pad-ready)")
     local oldEvent, oldSample, ready = MDADDiagnostics.event, MDADDiagnostics.sample, { route = 0, dyn = 0 }
@@ -49665,8 +49762,8 @@ function drive.scenarioPadTakeover()
     tick(false, "(pad-retarget) 等新路線時按 RT：交還")
 
     Dr.stop(0, nil)
-    drive.pads, drive.focus, drive.resumeMs, Dr.padB, Dr.padUi = {}, {}, oldResume, {}, {}
-    dp._pad, dp._blockMove, dp._num, dp._aiming, dp._hand, dp._hand2 = nil, nil, 0, nil, nil, nil
+    drive.pads, drive.focus, drive.resumeMs, Dr.padB, Dr.padUi, Dr.padRt, Dr.padLt = {}, {}, oldResume, {}, {}, {}, {}
+    dp._pad, dp._blockMove, dp._num, dp._aimKey, dp._aiming, dp._hand, dp._hand2 = nil, nil, 0, nil, nil, nil, nil
 end
 drive.scenarioPadTakeover()
 
