@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228w"
+Drive.REV = "1228x"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -17380,13 +17380,17 @@ function Drive.cutDefer(s, vehicle, playerNum, mode, a, b, c, d, offL)
             local steep = m2 == "dodge" and not shiftFits(s, lane, o2, b2 - from - 1)
             -- 陡坡（shiftFits 放行跑道 3 倍陡）在轉角前後不能信：弧長座標在彎內外差很多，渡鴉溪廢車全留時 5.4 m 內橫移 6.5 m 也算
             -- 過得去。這裡只決定要不要停下來看，用不陡的 S 彎長（√(6·側移·rMin)）比
-            if m2 ~= "dodge" or steep or (b2 - from) * (b2 - from) < 6 * math.abs(lane - o2) * vp.rMin then
+            local run2, side6 = (b2 - from) * (b2 - from), 6 * math.abs(lane - o2)
+            local stuck = m2 ~= "dodge" or steep or run2 < side6 * vp.rMin
+            -- 小車（rMin 2.2 m）方向盤打死，5.2 m 內再往內側擠 2 m 剛好「過得去」，沒停下看就卡在第一道門柱前（實機 3/14）：轉角區內照
+            -- 轉角區的半徑下限再比一次。只多這一種停下看，不在轉角區或看過了就照舊往後看
+            if stuck or run2 < side6 * TUNE.CORNER_ZONE_R0_M then
                 if q > 1 or not steep or zwhy then
                     -- 同一個轉角一趟只為看出口停一次：看過沒有，倒車後再停只是白耗脫困次數
                     thru = not Drive.cutWasLooked(s, kx, ky) and Drive.cutLookZone(s, pts, iK, b2, vx, vy)
-                    if thru then skip = nil elseif not skip then skip = steep and zwhy or "next-blocked" end
+                    if thru then skip = nil elseif stuck and not skip then skip = steep and zwhy or "next-blocked" end
                 end
-                break
+                if stuck or thru then break end
             end
             skip = "next-fits"
             lane, from = o2, c2

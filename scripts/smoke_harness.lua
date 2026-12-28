@@ -43282,6 +43282,46 @@ function drive.scenarioCutThru()
             and (st.dodgeDeferCap or -1) >= 0,
         "(thru-stop) 有出口的陷阱：延後、停點在車頭前 " .. string.format("%.1f", (df and df.b or 0) - st.lastSNow - st.vehicleProfile.halfL)
             .. " m（" .. tostring(m) .. " " .. tostring(tr and tr.why) .. "）")
+    -- (thru-tight) 小車（迴轉半徑 2.21 m）：下一群要在 5.24 m 內再往內側擠 2 m，方向盤打死才剛好＝不算過得去，照樣停下來看（實機 3/14 沒停、
+    --   卡在第一道門柱 (5226.5,15411.5) 前）；有 7 m 就照承諾。這樣的一群還在轉角前 12.8 m（不在轉角區）：不停，繼續往後看，後一群在轉角區內
+    --   塞不進照樣停。迴轉半徑 4 m 的車照自己的算。違規證明：照小車自己的迴轉半徑算、不在轉角區就不再往後看、一律當 3 m＝各自紅
+    do
+        local realPlan, C = MDADCorridor.plan, MDADCorridor
+        local function tight(room, rMin, far)
+            local s2 = near(5243.9)
+            local sen, lane = s2.sensor, s2.fstate.offL
+            s2.vehicleProfile.rMin = rMin or 2.21
+            local r = { realPlan(sen.hardS, sen.hardL, sen.hardN, s2.needHalf, sen.corridorHalf, lane, sen.hardR, lane, sen.roadLo,
+                sen.roadHi, false, nil, s2.lastSNow + s2.vehicleProfile.halfL, nil, sen.hardLc, sen.hardW) }
+            local q = 0
+            C.plan = function(_, _, _, _, _, pl, _, _, _, _, _, _, from)
+                q = q + 1
+                if q == 1 then return "dodge", from + 1, from + room, from + room + 4, from + room + 8, pl - 2 end
+                if q == 2 and far then return "dodge", from + 1, from + 2.5, from + 6, from + 9, pl + 2 end
+                return "clear"
+            end
+            s2.dodgeStay = true
+            if far then r[4] = s2.lastSNow + 25.9 - 18 end -- 出口在轉角前 18 m
+            clearEv()
+            local ok, md = pcall(Dr.cutDefer, s2, dveh, 0, r[1], r[2], r[3], r[4], r[5], r[6])
+            C.plan = realPlan
+            if not ok then error(md) end
+            return md, (cutEv("skip") or cutEv("trap", "thru") or {}).why, q
+        end
+        local t1, w1 = tight(5.24)
+        local t2, w2 = tight(7)
+        checkTrue(t1 == "clear" and w1 == "defer" and t2 == "dodge" and w2 == "next-fits",
+            "(thru-tight) 5.24 m 內擠 2 m：停下看（" .. tostring(t1) .. " " .. tostring(w1) .. "）；7 m：照承諾（" .. tostring(t2) .. " " .. tostring(w2) .. "）")
+        local t3, w3, q3 = tight(5.24, nil, true)
+        checkTrue(t3 == "clear" and w3 == "defer" and q3 == 2,
+            "(thru-tight) 擠的那一群還沒到轉角區：看到第 " .. tostring(q3) .. " 群才停（" .. tostring(t3) .. " " .. tostring(w3) .. "）")
+        local t4, w4 = tight(6.5, 4)
+        local t5, w5 = tight(7, 4)
+        checkTrue(t4 == "clear" and w4 == "defer" and t5 == "dodge" and w5 == "next-fits",
+            "(thru-tight) 迴轉半徑 4 m：6.5 m 停、7 m 不停（" .. tostring(w4) .. "、" .. tostring(w5) .. "）")
+        st = near(5243.9)
+        ask(st)
+    end
     -- (thru-hold) 減速中、停住後候選每輪都會跳：看過之前不承諾別的線、不再記一筆；看過（或等太久）就放。違規證明：不 hold＝紅
     local b0 = df and df.b
     fill(st, { cars = { { 5233.22, 15408.5, 12, 3.98, 1.48 } }, lines = {} }, 7, nil, nil) -- 這一輪只看到一台車：照舊制就承諾繞過去
