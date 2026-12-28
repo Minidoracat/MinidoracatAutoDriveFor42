@@ -31240,7 +31240,7 @@ function drive.scenarioProofTight(mode, straight)
     local moving = mode == "rolling" or mode == "start"
     local cut = mode == "yield" or mode == "retarget" -- 停住後中斷一次
     local crawls = mode == nil or cut or moving and not straight
-    local cutAt, resumed = nil, false
+    local cutAt, resumed, tightEnd = nil, false, nil
     local thin, oldEvent, slowest, commitV, tightWhy, tightWd, tightKa, startS, restX, restY =
         T.CORNER_THIN_M, MDADDiagnostics.event, math.huge, 0, nil, nil, nil, nil, nil, nil
     local vanX, vanY, hold, covered = straight and 130 or 76.8, straight and 39 or 36.5, moving or straight, Dr.candidateCovered
@@ -31251,6 +31251,7 @@ function drive.scenarioProofTight(mode, straight)
     end
     MDADDiagnostics.event = function(_, n, a)
         if n == "proof" and a.phase == "tight" then tightWhy, tightWd, tightKa = a.why, a.wd, a.ka end
+        if n == "proof" and a.phase == "tight-end" then tightEnd = a.why end
         if cutAt ~= nil and (n == "takeover" and a.phase == "resume" or n == "route" and a.phase == "cutover" and a.why == "target") then
             resumed = true
         end
@@ -31362,7 +31363,8 @@ function drive.scenarioProofTight(mode, straight)
             Dr.resumeReset(st, dveh)
             checkTrue(st.stillX == nil and st.stillBlk == nil, tag .. "讓位恢復：接手前的停住處作廢（玩家可能開走再開回來）")
         else
-            checkTrue(not armed and not sawCap, tag .. "不武裝、不出現 proof-tight 帽")
+            checkTrue(not armed and not sawCap and tightEnd == nil,
+                tag .. "不武裝、不出現 proof-tight 帽，也不寫解除事件（" .. tostring(tightEnd) .. "）")
             checkTrue(zoneMax > T.PROOF_TIGHT_KMH + 5 and (not straight or zoneMin > T.PROOF_TIGHT_KMH + 5 and dveh._x > vanX + 1),
                 tag .. "行為不變：照繞行帽通過命中點（區內 " .. string.format("%.2f–%.2f", zoneMin, zoneMax)
                 .. " km/h、結束時車在貨車過去 " .. string.format("%.1f", dveh._x - vanX) .. "m）")
@@ -31516,6 +31518,11 @@ function drive.scenarioProofTight(mode, straight)
             checkTrue(Dr.proofTightCap(s, 60, 8, 3, 0) == 60 and s.proofTightCap == nil, "(proof-tight/急彎) 線尾還沒進彎：不壓車速")
         end },
         { "線尾沒動、車位投影退回剛出的 45° 彎", nil, function(s) s.lastSNow = arcB + 3.99 end, nil, nil, 90, arcB + 4.01 },
+        { "線尾先在直路上加長過、之後沒動，車位投影退回剛出的 45° 彎", nil, function(s)
+            s.fstate.ovEndS = 95
+            Dr.proofTightBend(s, 0)
+            s.lastSNow = arcB + 3.99
+        end, nil, nil, 95, arcB + 4.01 },
     }) do
         local armedLate, why, ka = late(c[3], c[4], c[5], c[6], c[7])
         checkTrue(armedLate == (c[2] ~= nil) and why == (c[2] and "arm" or nil) and (c[2] == nil and ka == nil or c[2] and ka and math.abs(ka - c[2]) < 0.01),
