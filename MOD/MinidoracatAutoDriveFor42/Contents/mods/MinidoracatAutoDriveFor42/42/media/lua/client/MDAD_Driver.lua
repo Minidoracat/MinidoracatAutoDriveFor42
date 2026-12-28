@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1229t"
+Drive.REV = "1229u"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -707,6 +707,9 @@ TUNE.PROOF_TIGHT_PASS_M = 0.5
 -- 72 次裡，停在 42–70m 外的 56 次是剛起步 55 次、等對向車 1 次，都不是判堵停的；其餘 16 次離停下點 ≤ 27m，14 次判過堵。
 TUNE.PROOF_TIGHT_LEFT_M = 6
 TUNE.PROOF_TIGHT_NEAR_M = 40
+-- 繞行線範圍內路線方向最多差超過這個角度（20°）＝急彎，沒停過也照舊慢慢過（2026-12-29 使用者裁定「先只修直路，急彎照舊」；
+-- Drive.lineTurn）：直接快快過急彎，車尾會甩近彎外側的東西。只用來分直路和急彎，不是安全界線。
+TUNE.PROOF_TIGHT_TURN_RAD = 0.35
 -- 實測落後量守門（1006c，Drive.lagGuardScan）：|實測橫偏| 低於這個值不預測車身。一般跟線抖動在這以下，而常駐線的硬點
 -- 本來就離規劃車身 ≥ needHalf−halfW（0.3），更小的落後碰不到它。
 TUNE.LAG_GUARD_MIN_M = 0.3
@@ -8798,13 +8801,31 @@ function Drive.stillTrack(s, vehicle, vx, vy, speedKmh, fx, fy)
     if v < k and v > -k then s.stillX, s.stillY, s.stillBlk = vx, vy, s.stillBlk or atStop end
 end
 
+-- 繞行線範圍（車位到 ovEndS）內，路線方向離起點最多差幾弧度；在弧裡承諾從彎前的方向算起。量「離起點最多差多少」，連續反向彎
+-- （頭尾同向）和沒有圓弧的折點都算得到。
+function Drive.lineTurn(s)
+    local p, e, best = s.profile, s.fstate.ovEndS, 0
+    local i = MDADFollower.segIndexAt(p, s.lastSNow)
+    while i > 1 and p.segKind[i] == MDADDynamics.SEG_ARC do i = i - 1 end
+    local h0 = p.segH[i]
+    while i < p.n and p.s[i] < e do
+        local d = p.segH[i] - h0
+        if d > math.pi then d = d - 2 * math.pi elseif d < -math.pi then d = d + 2 * math.pi end
+        if d < 0 then d = -d end
+        if d > best then best = d end
+        i = i + 1
+    end
+    return best
+end
+
 -- 停下之後的下一次承諾（commit 成功、setOffset 已交表）判要不要窄線爬行（TUNE.PROOF_TIGHT_KMH）：停下點是車輛、
 -- 承諾線餘裕 m < need、承諾線（fstate ov 折線）有點離停下點 ≤ bodyReach、車真的在停下點前停過（s.stillX/Y，#21）才武裝
--- s.proofTightX/Y——命中滿三輪只代表證明線一直被擋，不代表車停過。停下點這次就消化掉（之後的換線不再武裝）；換線時先解除舊的。
+-- s.proofTightX/Y——命中滿三輪只代表證明線一直被擋，不代表車停過。急彎（TUNE.PROOF_TIGHT_TURN_RAD）沒停過也武裝，和 0.46.0 一樣；
+-- 停下點這次就消化掉（之後的換線不再武裝）；換線時先解除舊的。
 -- 換路線、換目標、倒車不清停下點：停住處綁著車位，車還停在原地就照爬，走開過就不爬。停下點那台車後來開走也不另查：最壞是剛停過的
 -- 地方多爬一次；反過來拿感知查「車還在不在」會漏爬——Sensor reset（倒車停妥、換路線）後有人坐著的停放車 1.5 秒內不算靜物。
 -- 事件 proof phase=tight 的 why＝arm／not-vehicle／wide／off-line／not-stopped（沒停過或停過又走開）／stop-far（不是停在判堵停點、
--- 離停下點超過 TUNE.PROOF_TIGHT_NEAR_M）；wd＝停住處到停下點。
+-- 離停下點超過 TUNE.PROOF_TIGHT_NEAR_M）；wd＝停住處到停下點；ka＝沒停過時量的路線轉角（°，Drive.lineTurn），arm 帶 ka＝因為急彎。
 function Drive.proofTightArm(s, playerNum)
     if s.proofTightX ~= nil then
         s.proofTightX, s.proofTightY = nil, nil
@@ -8813,7 +8834,7 @@ function Drive.proofTightArm(s, playerNum)
     local x, y = s.proofStopX, s.proofStopY
     if x == nil then return end
     s.proofStopX, s.proofStopY = nil, nil
-    local m, need, fs, why, wd = s.dodgeMargin, s.dodgeNeed, s.fstate, "off-line", nil
+    local m, need, fs, why, wd, turn = s.dodgeMargin, s.dodgeNeed, s.fstate, "off-line", nil, nil
     if s.proofStopVeh ~= true then
         why = "not-vehicle"
     elseif not (finite(m) and finite(need) and m < need) then
@@ -8825,15 +8846,23 @@ function Drive.proofTightArm(s, playerNum)
             if dx * dx + dy * dy <= r2 then why = "arm" break end
         end
     end
-    if why == "arm" and s.stillX == nil then
-        why = "not-stopped"
-    elseif why == "arm" then
-        local dx, dy = s.stillX - x, s.stillY - y
-        wd = sqrt(dx * dx + dy * dy)
-        if not s.stillBlk and wd > TUNE.PROOF_TIGHT_NEAR_M then why = "stop-far" end
+    if why == "arm" then
+        if s.stillX == nil then
+            why = "not-stopped"
+        else
+            local dx, dy = s.stillX - x, s.stillY - y
+            wd = sqrt(dx * dx + dy * dy)
+            if not s.stillBlk and wd > TUNE.PROOF_TIGHT_NEAR_M then why = "stop-far" end
+        end
+        -- shortcut: 急彎沒停過也慢慢過，急彎修法（#23）上線時連 Drive.lineTurn、TUNE.PROOF_TIGHT_TURN_RAD 一起拿掉
+        if why ~= "arm" then
+            turn = Drive.lineTurn(s)
+            if turn > TUNE.PROOF_TIGHT_TURN_RAD then why = "arm" end
+        end
     end
     if why == "arm" then s.proofTightX, s.proofTightY = x, y end
-    diagEvent(s, playerNum, "proof", { phase = "tight", why = why, x = x, y = y, m = m, need = need, wd = wd, rs = s.lastSNow })
+    diagEvent(s, playerNum, "proof", { phase = "tight", why = why, x = x, y = y, m = m, need = need, wd = wd,
+        ka = turn and turn * TUNE.DEG_PER_RAD, rs = s.lastSNow })
 end
 
 -- 窄線爬行帽（每幀，Drive.lagGuardCap 之後）：車心到停下點的世界距扣 bodyReach（車身任何一點最遠伸到的距離）處降到
