@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228zc"
+Drive.REV = "1228zd"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -14557,14 +14557,15 @@ end
 -- 交接停住（dodgeHandoffHold：舊線剛在群前交出、下一群還沒有線）同樣先不收（1006；正式服 1005h clip：寬帶路外爬行
 -- release next-group 後 0.05 秒偏航重算換線，車離新線 7.5m 起 RETURN、回線帶被擋 hold 到玩家接手）——交接停住後走
 -- 判堵停點寬帶重判，舊線仍是這次判堵的基準；一般帶交接離線遠不到偏航門檻，實際只擋路外交接。
--- 走在路外的轉角改線還沒併回原路線（c.joinS，剖面弧長）也一樣（1227rd、1228r）：離原路線 12 m 以上就觸發偏航重算、每 3 秒一次，新線不經過原轉角
+-- 走在路外的轉角改線還沒併回原路線也一樣（1227rd、1228r；要走到底的 c.far 到過完為止，看出口的到併回點 c.joinS）：離原路線 12 m 以上就觸發偏航重算、每 3 秒一次，新線不經過原轉角
 -- ＝拼不上、改線當場被丟（卡 #567 門北院子 snapDist 12.98／13.32），或丟掉改線上正在繞的那條、小車以 18 km/h 擦到路燈（渡鴉溪廢車全留）。併回前
 -- 開始的繞行走完才收。過完（c.outDone）、承諾後倒過車（c.rev，Drive.cutReversed）、玩家接手、車離線太遠（routeFarWatch）照收。平移小的外圈照舊。
 function Drive.holdWideReroute(s, sameTarget, sameVersion)
     if not (sameTarget and sameVersion and s.pendingRouteWhy == nil and not s.pendingDetour) or type(s.tow) == "table" then return false end
     if s.dodging == true and s.dodgeWide == true or s.dodgeHandoffHold == true then return true end
     local c, at = s.cornerCut, s.lastSNow
-    if not c or not c.joinS or c.rev or c.outDone or s.mode == "yield" or s.routeFarSince ~= 0 then return false end
+    if not c or not (c.far or c.joinS) or c.rev or c.outDone or s.mode == "yield" or s.routeFarSince ~= 0 then return false end
+    if c.far then return true end -- 併回點後馬上又轉彎時，圓角尾比車尾清過的那一點早
     if s.dodging and finite(s.fstate.offA) then at = math.min(at, s.fstate.offA) end
     return at < c.joinS
 end
@@ -14572,7 +14573,7 @@ end
 -- 改線途中壓下偏航重算：每條改線記一筆 cut hold（snapDist＝主 MOD 新線離車多遠）
 function Drive.cutHoldNote(s, playerNum, route)
     local c = s.cornerCut
-    if not c or not c.joinS or c.held or s.dodging and s.dodgeWide or s.dodgeHandoffHold then return end
+    if not c or not (c.far or c.joinS) or c.held or s.dodging and s.dodgeWide or s.dodgeHandoffHold then return end
     c.held = true
     diagEvent(s, playerNum, "cut", { phase = "hold", why = "deviation", kx = c.kx, ky = c.ky, s = s.lastSNow,
         snapDist = route.snapDist })
@@ -18483,7 +18484,9 @@ function Drive.cornerCutPlan(s, vehicle, playerNum)
         TUNE.DODGE_CRAWL_MID_MARGIN_M), MDADDynamics.clearanceCapKmh(cut.m, TUNE.DODGE_CLEARANCE_RESERVE, 0.3, aLat,
         math.sin(g.adh * 0.5)))
     -- 內外圈平移很大、斜回段沒有已知的障礙（1227rd）：要靠斜回段走回原路線，途中不收偏航重算（Drive.holdWideReroute），內圈也照外圈限速、走到底
+    -- 斜回段已知會撞的（c.tailHit）照貼著路走的改線：不留形狀、不壓偏航重算，照常收新線
     cut.out, cut.far = side == "out", far10 and not cut.tailHit or nil
+    if cut.tailHit then cut.wide = nil end
     if cut.out or cut.far or cut.hop then -- 整段限速：車尾過了併回原路線那一點（uM）、以及斜回段那個比入彎還窄的硬點（有的話）才算過完
         cut.cap = math.min(cut.cap, TUNE.CORNER_CUT_OUT_KMH)
         cut.outU = math.max(cut.passU, Drive.cutPassU(cut, cut.uM, s.sensor, cut.tailI, vp.halfL, nil)) -- 接到下一臂的看 cut.outS（Drive.cornerCutNote）
@@ -18550,7 +18553,7 @@ end
 -- T 的圓角（最近 T 的弧段所在的連續弧段）在新剖面的弧長範圍記在候選上（u.compA／compB；剖面 s 還沒建，照 pts 弦長從 s0 累加＝
 -- stepBuild 的同一個 s），cutover 後 Drive.cutCompApply 用它套追線落後前饋（1114k）。
 -- 接到下一臂的（u.hop，1228b）：u.outS＝第二個彎（併回點 M）的圓角尾加半個車長，車過了這個弧長才算過完（route＝剖面的來源路線）。不看座標和車頭：連兩個彎時
--- 車在第一個彎前就可能算過完，後面馬上再轉彎時又永遠等不到。走在路外的（u.keepU、u.far）記 u.joinS＝併回點的弧長（Drive.holdWideReroute）。
+-- 車在第一個彎前就可能算過完，後面馬上再轉彎時又永遠等不到。走在路外的（u.keepU）記 u.joinS＝併回點的弧長（Drive.holdWideReroute）。
 function Drive.cornerCutNote(s, playerNum, profile, why, route)
     local u = Drive.cutUsed
     Drive.cutUsed = nil
@@ -18584,7 +18587,7 @@ function Drive.cornerCutNote(s, playerNum, profile, why, route)
         u.compB = acc
     end
     u.outS, u.joinS = nil, nil -- 上一條剖面的弧長
-    if u.hop or u.keepU or u.far then
+    if u.hop or u.keepU then
         local acc, iM = finite(profile.s0) and profile.s0 or 0, #route.pts / 2 - u.tailN
         for k = 1, n - 1 do
             if profile.segSourceA[k] >= iM and kind[k] ~= MDADDynamics.SEG_ARC then break end

@@ -41331,7 +41331,11 @@ function drive.scenarioCutTail()
 
     local wall = {} -- 只封斜回段走得到的那一截，沒有封滿整個掃描帶
     for x = 47, 57 do wall[#wall + 1] = { x, -40, 0.5 } end
-    local _, c2, e2, n2 = plan(row(45.5, 51.5), wall)
+    local w2, c2, e2, n2 = plan(row(45.5, 51.5), wall)
+    -- 違規證明：tailHit 不清 wide＝紅（知道會撞還壓著偏航重算、收了新線又拼回來）
+    checkTrue(c2 ~= nil and c2.tailHit and not Dr.holdWideReroute(w2, true, true) and c2.keepU == nil
+            and Dr.cornerCutRoute({ pts = { 60, -30, 60, -150 }, segSurface = { "paved" }, segWidth = { 8 } }, c2) == nil,
+        "(ct-all) 斜回段已知會撞：偏航重算照收、不拼回這條線")
     checkTrue(c0 ~= nil and c2 ~= nil and c2.lout == c0.lout and c2.uB == c0.uB and c2.tailHit == true and c2.outU == nil
             and e2.detail == "tail-hit" and e2.hitY == -40,
         "(ct-all) 斜回段整排擋死、拉長也過不了：照舊承諾、記下撞點、過完判定照舊（" .. say(c2, n2) .. "）")
@@ -41417,7 +41421,7 @@ function drive.scenarioCutTail()
         "(ct-hold) 過完之後再倒車：速度帽不回來（折回 u=10 時目標 " .. tostring(v6) .. "）")
     -- 外圈：平移 <10 m 的不壓偏航重算；≥10 m 的倒車後不再壓，限速與過完判定照舊
     local near = { out = true, lout = 8, outU = 50, uB = 20, uM = 47, passU = 22, kx = 60, ky = 0, ox = 0, oy = -1, cap = 10 }
-    local far = { out = true, far = true, joinS = 1e9, lout = 11, outU = 60, uB = 20, uM = 57, passU = 22, kx = 60, ky = 0, ox = 0, oy = -1, cap = 10 }
+    local far = { out = true, far = true, lout = 11, outU = 60, uB = 20, uM = 57, passU = 22, kx = 60, ky = 0, ox = 0, oy = -1, cap = 10 }
     s6.cornerCut = near
     local holdNear = Dr.holdWideReroute(s6, true, true)
     s6.cornerCut = far
