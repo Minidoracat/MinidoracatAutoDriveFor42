@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1227q"
+Drive.REV = "1228ye"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -694,6 +694,13 @@ TUNE.PROOF_HIT_SAME_M = 2.5
 -- （車頭向量投影，世界座標）、承諾釋放或換線就解除（Drive.proofTightCap）。
 TUNE.PROOF_TIGHT_KMH = 3
 TUNE.PROOF_TIGHT_PASS_M = 0.5
+-- 「停下來過」（#21，2026-10-06 使用者裁定只在停下後爬）：停住＝|車速| < BLOCK_HOLD_STILL_KMH；判堵而且已開到停點用
+-- WIDE_SCAN_KMH（最後一段還在滾就可能承諾，寬帶掃描也用它認定停下）。車心離開停住處超過 LEFT_M 就不算（Drive.stillTrack）：舊紀錄
+-- 判堵停住後到承諾，121 次挪動 ≤ 4.3m（擺正、倒車讓跑道），其餘 17 次 20m 起。在判堵停點停的多遠都算（拖長掛車、長軸距車停得遠，還會
+-- 連退幾次）；其他停法（跟在停著的前車後面、等對向車、剛起步）離停下點 ≤ NEAR_M 才算（Drive.proofTightArm）：舊制會爬、6m 內又停過的
+-- 72 次裡，停在 42–70m 外的 56 次是剛起步 55 次、等對向車 1 次，都不是判堵停的；其餘 16 次離停下點 ≤ 27m，14 次判過堵。
+TUNE.PROOF_TIGHT_LEFT_M = 6
+TUNE.PROOF_TIGHT_NEAR_M = 40
 -- 實測落後量守門（1006c，Drive.lagGuardScan）：|實測橫偏| 低於這個值不預測車身。一般跟線抖動在這以下，而常駐線的硬點
 -- 本來就離規劃車身 ≥ needHalf−halfW（0.3），更小的落後碰不到它。
 TUNE.LAG_GUARD_MIN_M = 0.3
@@ -8680,9 +8687,32 @@ function Drive.proofHitTrack(s, x, y, n, veh)
     end
 end
 
+-- 車停住的位置（s.stillX/Y，世界座標；s.stillBlk＝停在這裡時已開到判堵停點；stepFollow 每幀、規劃之前）：開走或倒車離開
+-- TUNE.PROOF_TIGHT_LEFT_M 就忘掉（先忘再記：同一幀又停住也不沿用旗標），繞回原處也要再停一次。判堵停點要 s.blocked 與 s.wideArmed
+-- 都成立：判堵在遠處就成立，慢慢開近、剛起步的 1–5 km/h 不是停住；讓位恢復只清判堵、武裝還留著，玩家退開後放手滑行也不是。車速表
+-- 讀 0 時照剛體的縱向速度判：引擎會把它歸零而車照開（原因見 Drive.zeroedKmh；那支給轉向用，倒退與 1 km/h 以下不回值）。建剖面、等改道、
+-- 倒車中不呼叫：倒車停妥由 stepUnstick 的 settle 記新位置，其他的回到跟線第一幀先過這裡才規劃；讓位中玩家可能開走再開回來，恢復時清掉
+-- （Drive.resumeReset）。
+function Drive.stillTrack(s, vehicle, vx, vy, speedKmh, fx, fy)
+    if s.stillX ~= nil then
+        local dx, dy = vx - s.stillX, vy - s.stillY
+        if dx * dx + dy * dy > TUNE.PROOF_TIGHT_LEFT_M * TUNE.PROOF_TIGHT_LEFT_M then
+            s.stillX, s.stillY, s.stillBlk = nil, nil, nil
+        end
+    end
+    local atStop = s.blocked and s.wideArmed
+    local k = atStop and TUNE.WIDE_SCAN_KMH or TUNE.BLOCK_HOLD_STILL_KMH
+    local v = speedKmh == 0 and Drive.forwardKmh(vehicle, fx, fy) or speedKmh
+    if v < k and v > -k then s.stillX, s.stillY, s.stillBlk = vx, vy, s.stillBlk or atStop end
+end
+
 -- 停下之後的下一次承諾（commit 成功、setOffset 已交表）判要不要窄線爬行（TUNE.PROOF_TIGHT_KMH）：停下點是車輛、
--- 承諾線餘裕 m < need、承諾線（fstate ov 折線）有點離停下點 ≤ bodyReach 才武裝 s.proofTightX/Y。停下點這次就消化掉
--- （之後的換線不再武裝）；換線時先解除舊的。事件 proof phase=tight 的 why＝arm／not-vehicle／wide／off-line。
+-- 承諾線餘裕 m < need、承諾線（fstate ov 折線）有點離停下點 ≤ bodyReach、車真的在停下點前停過（s.stillX/Y，#21）才武裝
+-- s.proofTightX/Y——命中滿三輪只代表證明線一直被擋，不代表車停過。停下點這次就消化掉（之後的換線不再武裝）；換線時先解除舊的。
+-- 換路線、換目標、倒車不清停下點：停住處綁著車位，車還停在原地就照爬，走開過就不爬。停下點那台車後來開走也不另查：最壞是剛停過的
+-- 地方多爬一次；反過來拿感知查「車還在不在」會漏爬——Sensor reset（倒車停妥、換路線）後有人坐著的停放車 1.5 秒內不算靜物。
+-- 事件 proof phase=tight 的 why＝arm／not-vehicle／wide／off-line／not-stopped（沒停過或停過又走開）／stop-far（不是停在判堵停點、
+-- 離停下點超過 TUNE.PROOF_TIGHT_NEAR_M）；wd＝停住處到停下點。
 function Drive.proofTightArm(s, playerNum)
     if s.proofTightX ~= nil then
         s.proofTightX, s.proofTightY = nil, nil
@@ -8691,7 +8721,7 @@ function Drive.proofTightArm(s, playerNum)
     local x, y = s.proofStopX, s.proofStopY
     if x == nil then return end
     s.proofStopX, s.proofStopY = nil, nil
-    local m, need, fs, why = s.dodgeMargin, s.dodgeNeed, s.fstate, "off-line"
+    local m, need, fs, why, wd = s.dodgeMargin, s.dodgeNeed, s.fstate, "off-line", nil
     if s.proofStopVeh ~= true then
         why = "not-vehicle"
     elseif not (finite(m) and finite(need) and m < need) then
@@ -8703,8 +8733,15 @@ function Drive.proofTightArm(s, playerNum)
             if dx * dx + dy * dy <= r2 then why = "arm" break end
         end
     end
+    if why == "arm" and s.stillX == nil then
+        why = "not-stopped"
+    elseif why == "arm" then
+        local dx, dy = s.stillX - x, s.stillY - y
+        wd = sqrt(dx * dx + dy * dy)
+        if not s.stillBlk and wd > TUNE.PROOF_TIGHT_NEAR_M then why = "stop-far" end
+    end
     if why == "arm" then s.proofTightX, s.proofTightY = x, y end
-    diagEvent(s, playerNum, "proof", { phase = "tight", why = why, x = x, y = y, m = m, need = need, rs = s.lastSNow })
+    diagEvent(s, playerNum, "proof", { phase = "tight", why = why, x = x, y = y, m = m, need = need, wd = wd, rs = s.lastSNow })
 end
 
 -- 窄線爬行帽（每幀，Drive.lagGuardCap 之後）：車心到停下點的世界距扣 bodyReach（車身任何一點最遠伸到的距離）處降到
@@ -19218,6 +19255,7 @@ local function stepUnstick(s, vehicle, playerNum, now)
         releaseDodge(s)
         s.blocked, s.blockFixed = false, false
         s.blockedNotified = false
+        s.stillX, s.stillY = vx, vy -- 停在新位置（Drive.stillTrack 倒車中不跑，下一幀可能還有 0.5–1 km/h）；停在判堵停點的旗標沿用
         s.planSig = -1 -- sensor reset 後即使 hardN=0／sig=0 也必重套 episode ban
         s.clearStreak = 0
         s.progressState = "disarmed"
@@ -20062,6 +20100,7 @@ local function stepFollow(s, vehicle, playerNum, now)
         -- control 回 steer, targetSpeed, remaining, reached, headingError, lateralSq
         local heading = MDADFollower.headingFromForward(fx, fy)
         s.lastVehicleHeading = heading
+        Drive.stillTrack(s, vehicle, vx, vy, speedKmh, fx, fy)
         updateTraction(s, now, speedKmh, heading, s.lastHeadingError, s.lastLatDev)
         if s.dynamicsFault then postAction = "dynamics-fault" end
         -- 所有已掃掠繞行線都追切線；只有貼縫仍加倍位置環，普通繞行不放大增益。
@@ -22202,6 +22241,7 @@ function Drive.resumeReset(s, vehicle)
     s.progressSince = 0
     s.resumeProgressPhase, s.resumeProgressUntil = nil, 0
     s.routeFarSince = 0 -- 讓位前的離線計時不帶過來（Drive.routeFarWatch）
+    s.stillX, s.stillY, s.stillBlk = nil, nil, nil -- 讓位中沒量停住處（Drive.stillTrack）；車還停著，下一幀就重記
     s.tiltSince, s.tiltClear, s.tiltMin = nil, nil, nil -- 傾斜停輸出中被讓位接手：放手後不接著停、不把讓位時間算進停輸出
 end
 

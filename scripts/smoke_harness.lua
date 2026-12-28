@@ -30580,6 +30580,11 @@ drive.scenarioProofStop(true)
 --   承諾之前成立（誘發「停下→窄線承諾」的順序；武裝、帽、解除走的都是 production）。位置選在起步點往前挪 0–1.9 m 都會承諾的
 --   那一塊（1222a：原本的 76.3, 36.6 在 16 個起步點只有 2 個成立，一輪掃描早一幀完成就整組紅）。mode：nil＝車輛；"rock"＝命中物不是車
 --   （proofHitTrack 收到 veh=false）；"wide"＝承諾餘裕不窄（武裝判定時把 m 看成 need）——後兩者帽不得出現、照原速度帳通過。
+--   #21（1228yd）：上面三種都是轉角窄線先停下找更寬的（Drive.thinFirst）停住約 1 秒才承諾＝真的停過。"rolling"＝把那條規則關掉，邊開邊
+--   承諾同一台 van 旁的窄線；"start"＝先在 van 前約 38m 停一下，開走超過 PROOF_TIGHT_LEFT_M 才放行窄線承諾——這兩種一樣不得爬行，
+--   事件原因 not-stopped。"yield"／"retarget"＝停住後玩家碰一下鍵盤（讓位 2 秒恢復）／換目標：感知重掃、車還停在原地，照樣爬。
+--   違規證明（temp/vp）：proofTightArm 不看停住處＝rolling、start 紅；stillTrack 離開不忘＝start 紅；停住不記＝nil 紅；
+--   讓位或換目標清掉停下點＝yield／retarget 紅。
 function drive.scenarioProofTight(mode)
     scenario("停下之後窄線經過命中的車：通過前壓 3 km/h、車尾過了解除" .. (mode and "（對照：" .. mode .. "）" or ""))
     local Dr = MDAD.Drive
@@ -30587,6 +30592,19 @@ function drive.scenarioProofTight(mode)
     local realTrack, realArm = Dr.proofHitTrack, Dr.proofTightArm
     local stopX, stopY, stopVeh, narrow, armed, sawCap, contactV = nil, nil, nil, nil, false, false, nil
     local zoneMax, zoneReg, relF, relDodging = 0, 0, nil, nil
+    local moving = mode == "rolling" or mode == "start"
+    local cut = mode == "yield" or mode == "retarget" -- 停住後中斷一次
+    local crawls = mode == nil or cut
+    local cutAt, resumed = nil, false
+    local thin, oldEvent, slowest, commitV, tightWhy, tightWd, startS, restX, restY =
+        T.CORNER_THIN_M, MDADDiagnostics.event, math.huge, 0, nil, nil, nil, nil, nil
+    if mode == "rolling" then T.CORNER_THIN_M = 0 end
+    MDADDiagnostics.event = function(_, n, a)
+        if n == "proof" and a.phase == "tight" then tightWhy, tightWd = a.why, a.wd end
+        if cutAt ~= nil and (n == "takeover" and a.phase == "resume" or n == "route" and a.phase == "cutover" and a.why == "target") then
+            resumed = true
+        end
+    end
     -- 停下點在達標那輪記（同一幀內就可能被承諾消化掉，逐幀讀 s.proofStopX 會漏）
     Dr.proofHitTrack = function(s, x, y, n, veh)
         realTrack(s, x, y, n, mode ~= "rock" and veh)
@@ -30603,13 +30621,37 @@ function drive.scenarioProofTight(mode)
     local rounds = T.PROOF_STOP_ROUNDS
     T.PROOF_STOP_ROUNDS = 2
     drive.proofVanRun("(proof-tight)", 76.8, 36.5, 30, function(st, sCar, elapsed)
+        st.diag = true
+        if mode == "start" and T.CORNER_THIN_M > 0 then
+            if startS == nil then
+                if sCar >= 48 then dveh._speed, startS = 0, sCar end
+            else
+                dveh._speed = 30
+                -- 放行窄線；點雲沒變時規劃不會自己重跑，一併作廢簽章
+                if sCar > startS + T.PROOF_TIGHT_LEFT_M + 0.5 then T.CORNER_THIN_M, st.planSig = 0, -1 end
+            end
+        end
+        if cut and cutAt == nil and stopX ~= nil and narrow == nil and dveh._speed < 0.1 then
+            cutAt = elapsed
+            local r = drive.nav.route
+            if mode == "yield" then
+                drive.keys.Left = true
+            else -- 主 MOD 換目標會給新的路線表（這裡同一條線）
+                drive.nav.tx, drive.nav.route = drive.nav.tx - 1, { pts = r.pts, segSurface = r.segSurface, segWidth = r.segWidth }
+            end
+        elseif cutAt ~= nil then
+            drive.keys.Left = nil
+        end
+        -- 承諾前的最低速：rolling 從頭算起（真的一路沒停），其他從停下點成立算起
+        if (stopX ~= nil or mode == "rolling") and narrow == nil and dveh._speed < slowest then slowest = dveh._speed end
         if drive.traceProof and (math.floor(elapsed * 50 + 0.5) % 10 == 0) then
             io.stderr:write(string.format("  [tight%s] t=%.2f s=%.2f x=%.2f y=%.2f v=%.1f reg=%s cap=%s ptc=%s ptx=%s dg=%s m=%s n=%s it=%s\n",
                 mode or "", elapsed, sCar, dveh._x, dveh._y, dveh._speed, tostring(dveh._regSpeed),
                 tostring(st.lastCapReason), tostring(st.proofTightCap), tostring(st.proofTightX), tostring(st.dodging),
                 tostring(st.dodgeMargin), tostring(st.proofHitN), tostring(st.intentShadow)))
         end
-        if narrow == nil and st.dodging then narrow = st.dodgeMargin < st.dodgeNeed end
+        if narrow == nil and dveh._speed < 5 then restX, restY = dveh._x, dveh._y end -- 承諾前最後停住的車位（獨立量，對事件的 wd）
+        if narrow == nil and st.dodging then narrow, commitV = st.dodgeMargin < st.dodgeNeed, dveh._speed end
         if st.lastCapReason == "proof-tight" then sawCap = true end
         if st.proofTightX ~= nil then armed = true end
         if armed and relF == nil and st.proofTightX == nil then
@@ -30626,7 +30668,7 @@ function drive.scenarioProofTight(mode)
             end
         end
         if st.currentBlocked then contactV = dveh._speed return true end
-        if mode == nil then return relF ~= nil end
+        if crawls then return relF ~= nil end
         return narrow ~= nil and not st.dodging
     end, function(st)
         local pass = st.vehicleProfile.halfL + T.PROOF_TIGHT_PASS_M
@@ -30634,29 +30676,90 @@ function drive.scenarioProofTight(mode)
         checkTrue(stopX ~= nil and stopVeh == (mode ~= "rock") and narrow == true,
             tag .. "前置：持續命中停下（命中物是車 " .. tostring(stopVeh) .. "）後承諾窄線（m<need " .. tostring(narrow) .. "）")
         checkNil(contactV, tag .. "通過 van 沒有接觸")
-        if mode == nil then
+        local stood = slowest < T.BLOCK_HOLD_STILL_KMH
+        checkTrue((commitV > 20) == moving and stood == (mode ~= "rolling"), tag .. "前置："
+            .. (mode == "rolling" and "一路沒停、開著承諾" or moving and "停過、開走之後才承諾" or "停住過才承諾")
+            .. string.format("（承諾時 %.1f、之前最低 %.2f km/h）", commitV, slowest))
+        checkEq(tightWhy, crawls and "arm" or mode == "rock" and "not-vehicle" or mode == "wide" and "wide" or "not-stopped",
+            tag .. "事件寫得出原因")
+        checkTrue(cut == resumed, tag .. "前置：停住後" .. (cut and "真的中斷又恢復過" or "沒有中斷"))
+        if crawls then
             checkTrue(armed and sawCap, tag .. "窄線經過命中的車：武裝、capReason proof-tight")
             checkTrue(zoneReg > 0 and zoneReg <= T.PROOF_TIGHT_KMH and zoneMax <= T.PROOF_TIGHT_KMH + 0.5,
                 tag .. "車身碰得到命中點的範圍內 regulator ≤ 3、實速 ≤ 3.5（不被 MIN_EXEC 抬回；命令 "
                 .. tostring(zoneReg) .. "、實速 " .. string.format("%.2f", zoneMax) .. "）")
             checkTrue(relDodging == true and relF ~= nil and relF < -pass and relF > -pass - 0.3,
                 tag .. "承諾中、車尾越過命中點 PROOF_TIGHT_PASS_M 才解除（解除時命中點在車心前 " .. tostring(relF) .. "m）")
+            local wd = restX ~= nil and math.sqrt((restX - stopX) ^ 2 + (restY - stopY) ^ 2) or -99
+            checkTrue(tightWd ~= nil and math.abs(tightWd - wd) < 0.1, tag .. "事件的 wd＝停住的車位到停下點（"
+                .. string.format("%.2f，另外量 %.2f m）", tightWd or -1, wd))
+            -- 倒車停妥、還有 0.8 km/h 就交回跟線：當場記新車位，不能把舊的忘掉又沒記到新的；停在判堵停點的旗標沿用
+            st.mode, st.settleUntil, st.unstickStartedAt, st.unstickX, st.unstickY = "settle", 1e15, nowMs, dveh._x, dveh._y
+            st.stillX, st.stillY, st.stillBlk, dveh._speed = dveh._x - 9, dveh._y, true, -0.8
+            for _ = 1, 2 do driveTick(dp, dveh) end
+            checkTrue(st.mode == "follow" and st.stillX ~= nil and math.abs(st.stillX - dveh._x) < 0.5 and st.stillBlk == true,
+                tag .. "倒車停妥：停住處改成新車位（mode=" .. tostring(st.mode) .. " still=" .. tostring(st.stillX) .. " 車=" .. dveh._x .. "）")
+            Dr.resumeReset(st, dveh)
+            checkTrue(st.stillX == nil and st.stillBlk == nil, tag .. "讓位恢復：接手前的停住處作廢（玩家可能開走再開回來）")
         else
             checkTrue(not armed and not sawCap, tag .. "不武裝、不出現 proof-tight 帽")
             checkTrue(zoneMax > T.PROOF_TIGHT_KMH + 5, tag .. "行為不變：照繞行帽通過命中點（區內最高 "
                 .. string.format("%.2f", zoneMax) .. " km/h）")
         end
     end)
-    Dr.proofHitTrack, Dr.proofTightArm, T.PROOF_STOP_ROUNDS = realTrack, realArm, rounds
-    if mode ~= nil then return end
-    -- 單元：武裝條件與解除（承諾換線／釋放／車尾越過）
-    local function arming(over)
-        local s = { proofStopX = 10, proofStopY = 0, proofStopVeh = true, dodgeMargin = 0.4, dodgeNeed = 0.8,
+    Dr.proofHitTrack, Dr.proofTightArm, T.PROOF_STOP_ROUNDS, T.CORNER_THIN_M = realTrack, realArm, rounds, thin
+    if mode ~= nil then MDADDiagnostics.event = oldEvent return end
+    -- 單元：武裝條件與解除（承諾換線／釋放／車尾越過）。path＝承諾前每幀的 { 車心 x, y, 車速表 km/h, 判堵（true＝已開到停點、
+    -- "far"＝還沒到停點、"old"＝沒判堵但到停點的記號還在：讓位恢復後）, 實際 km/h（省略＝同車速表）}，餵真的 Drive.stillTrack；
+    -- 停下點在 (10, 0)，預設停在它前面 10m
+    local function arming(over, path)
+        local s = { proofStopX = 10, proofStopY = 0, proofStopVeh = true, dodgeMargin = 0.4, dodgeNeed = 0.8, diag = true,
             bodyReach = 4, lastSNow = 0, fstate = { ovN = 5, ovX = { 8, 9, 10, 11, 12 }, ovY = { 3, 3, 3, 3, 3 } } }
         for k, v in pairs(over or {}) do s[k] = v end
+        for _, q in ipairs(path or { { 0, 0, 0 } }) do
+            s.blocked, s.wideArmed = q[4] == true or q[4] == "far", q[4] == true or q[4] == "old"
+            local veh = { getLinearVelocity = function(_, out) return out:set((q[5] or q[3]) / 3.6, 0, 0) end }
+            Dr.stillTrack(s, veh, q[1], q[2], q[3], 1, 0)
+        end
         Dr.proofTightArm(s, 0)
         return s
     end
+    -- #21：真的在停下點前停過才爬。不爬也照樣把停下點消化掉（不留給之後的換線）；事件寫得出是哪一種、停住處多遠。
+    -- 門檻（0.5／5 km/h、6／40 m）與距離都用字面值，不從 TUNE 算：門檻被改掉這裡要紅
+    for _, c in ipairs({
+        { "一路沒停", "not-stopped", nil, { { -20, 0, 45 }, { 0, 0, 45 } } },
+        { "慢到 0.5 km/h 還在動（前進、倒退）", "not-stopped", nil, { { 0, 0, 0.5 }, { 0, 0, -0.5 } } },
+        { "0.49 km/h＝停住", "arm", 10, { { 0, 0, 0.49 } } },
+        { "車速表讀 0、實際 8 km/h", "not-stopped", nil, { { 0, 0, 0, false, 8 } } },
+        { "車速表讀 0、實際 0.8 km/h", "not-stopped", nil, { { 0, 0, 0, false, 0.8 } } },
+        { "車速表讀 0、實際倒退 2 km/h", "not-stopped", nil, { { 0, 0, 0, false, -2 } } },
+        { "判堵停點、車速表讀 0、實際 8 km/h", "not-stopped", nil, { { 0, 0, 0, true, 8 } } },
+        { "判堵停點、最後一段 4.9 km/h 還在滾", "arm", 10, { { 0, 0, 4.9, true } } },
+        { "判堵停點、5 km/h", "not-stopped", nil, { { 0, 0, 5, true } } },
+        { "判堵、還沒到停點，4.9 km/h 慢慢開近", "not-stopped", nil, { { 0, 0, 4.9, "far" } } },
+        { "判堵、還沒到停點就停在 51m 外", "stop-far", 51, { { -41, 0, 0, "far" } } },
+        { "讓位恢復、到停點的記號還在，3 km/h 滑行", "not-stopped", nil, { { 0, 0, 3, "old" } } },
+        { "讓位恢復、到停點的記號還在，停在 51m 外", "stop-far", 51, { { -41, 0, 0, "old" } } },
+        { "停過、斜著挪 5.9m 就承諾", "arm", 10, { { 0, 0, 0 }, { 3.5, 4.75, 9 } } },
+        { "停過、斜著開走 6.1m", "not-stopped", nil, { { 0, 0, 0 }, { 3.5, 5, 9 } } },
+        { "停過、開走、沒停就繞回原處", "not-stopped", nil, { { 0, 0, 0 }, { 7, 0, 20 }, { 0.5, 0, 20 } } },
+        { "停過、倒車退開 6.1m 還在滑", "not-stopped", nil, { { 0, 0, 0 }, { -6.1, 0, -0.8 } } },
+        { "停過、倒車退開又停住", "arm", 17, { { 0, 0, 0 }, { -6.1, 0, -0.8 }, { -7, 0, -0.2 } } },
+        { "不是判堵、停在斜前方 40m", "arm", 40, { { -14, 32, 0 } } },
+        { "不是判堵、停在斜前方 41m", "stop-far", 41, { { 1, 40, 0 } } },
+        { "剛起步 3m，車在 51m 外", "stop-far", 51, { { -41, 0, 0 }, { -38, 0, 16 } } },
+        { "停在判堵停點、離 51m（拖長掛車連退幾次）", "arm", 51, { { -41, 0, 0, true } } },
+        { "停在判堵停點、解除判堵時還停著", "arm", 51, { { -41, 0, 0, true }, { -41, 0, 0 } } },
+        { "判堵停過、開走，又為別的事停在 51m 外", "stop-far", 51, { { -60, 0, 0, true }, { -50, 0, 20 }, { -41, 0, 0 } } },
+        { "判堵停過、離開 6m 的那一幀剛好又停住", "stop-far", 51, { { -47.1, 0, 0, true }, { -41.2, 0, 9 }, { -41, 0, 0 } } },
+    }) do
+        tightWhy, tightWd = nil, nil
+        local s = arming(nil, c[4])
+        checkTrue(tightWhy == c[2] and (s.proofTightX ~= nil) == (c[2] == "arm") and s.proofStopX == nil
+                and (c[3] == nil and tightWd == nil or c[3] ~= nil and tightWd ~= nil and math.abs(tightWd - c[3]) < 1e-9),
+            "(proof-tight) " .. c[1] .. "：" .. c[2] .. "（實得 " .. tostring(tightWhy) .. "、停住處離停下點 " .. tostring(tightWd) .. "m）")
+    end
+    MDADDiagnostics.event = oldEvent
     local s = arming()
     checkTrue(s.proofTightX == 10 and s.proofTightY == 0 and s.proofStopX == nil,
         "(proof-tight) 車輛＋窄線＋線經過停下點：武裝，停下點消化掉")
@@ -30669,7 +30772,7 @@ function drive.scenarioProofTight(mode)
     s = arming()
     s.dodging, s.lastVehicleHeading, s.vehicleProfile, s.safeBrake = true, 0, { halfL = 2.9, centerOfMassZ = 0 }, 6
     local far = Dr.proofTightCap(s, 60, -40, 3, 0)
-    checkTrue(far == 60 and s.proofTightCap > 60, "(proof-tight) 遠處：包絡高於目標、不壓（" .. tostring(s.proofTightCap) .. "）")
+    checkTrue(far == 60 and (s.proofTightCap or 0) > 60, "(proof-tight) 遠處：包絡高於目標、不壓（" .. tostring(s.proofTightCap) .. "）")
     checkEq(Dr.proofTightCap(s, 60, 10 + 2.9 + T.PROOF_TIGHT_PASS_M - 0.05, 0, 0), T.PROOF_TIGHT_KMH,
         "(proof-tight) 車尾還沒越過命中點＋餘裕：帽 3")
     checkEq(s.lastCapReason, "proof-tight", "(proof-tight) capReason 用自己的名字")
@@ -30691,6 +30794,10 @@ end
 drive.scenarioProofTight()
 drive.scenarioProofTight("rock")
 drive.scenarioProofTight("wide")
+drive.scenarioProofTight("rolling")
+drive.scenarioProofTight("start")
+drive.scenarioProofTight("yield")
+drive.scenarioProofTight("retarget")
 
 -- (thin-back) 1225w：轉角窄線先停下找更寬的（Drive.thinFirst）——窄線是一般帶看到的、寬帶輪看不到：試完改線要回一般帶走原線。
 --   版面＝(proof-tight) 的 Z 形錯位（真 Sensor、真候選鏈），內外圈都無解。mode：nil＝照走；"latch"＝寬帶輪候選全滅鎖了 latch（車沒前進，
@@ -32675,6 +32782,7 @@ function drive.scenario0929p()
             and st.wideArmed ~= true and st.sensor.wideDone ~= true,
         "(wide) 起步判堵但群在 25m 外：不武裝寬帶、維持一般帶（armed=" .. tostring(st.wideArmed)
         .. " half=" .. tostring(st.sensor.corridorHalf) .. "）")
+    checkTrue(st.stillX == 15 and not st.stillBlk, "(wide) 停著、判堵，但還沒開到停點：記得停住處，不算停在判堵停點（#21）")
     -- 開到停點（車心離牆 9m ≤ BLOCK_STOP_DIST）停住：這一幀就武裝，下一輪寬帶
     dveh._x = 31
     driveReset(dveh)
@@ -37153,6 +37261,24 @@ function drive.scenarioReapproach()
         end
         return n
     end
+    -- 停等滿 5 秒 → blocked-retry 倒車（每幀退 0.5m）→ settle → 成功
+    local function backUp(st)
+        if st.mode ~= "unstick" then
+            nowMs = nowMs + 5500
+            driveReset(dveh)
+            driveTick(dp, dveh)
+        end
+        for _ = 1, 30 do
+            if st.mode ~= "unstick" then break end
+            dveh._x, dveh._speed = dveh._x - 0.5, -3
+            nowMs = nowMs + 100
+            driveReset(dveh)
+            driveTick(dp, dveh)
+        end
+        dveh._speed = 0
+        nowMs = nowMs + 16
+        driveTick(dp, dveh)
+    end
     -- 開到停止線判堵、寬帶判完、blocked-retry 倒車成功；回 session 與停止線車位 x（倒車後車停在退出來的地方）
     local function backedOut()
         drive.fillWorld(-10, 160, -16, 16)
@@ -37176,21 +37302,7 @@ function drive.scenarioReapproach()
         driveTick(dp, dveh)
         drive.wideRounds(true)
         local stopX = dveh._x
-        if st.mode ~= "unstick" then
-            nowMs = nowMs + 5500
-            driveReset(dveh)
-            driveTick(dp, dveh)
-        end
-        for _ = 1, 30 do -- 倒車：每幀退 0.5m 到 settle
-            if st.mode ~= "unstick" then break end
-            dveh._x, dveh._speed = dveh._x - 0.5, -3
-            nowMs = nowMs + 100
-            driveReset(dveh)
-            driveTick(dp, dveh)
-        end
-        dveh._speed = 0
-        nowMs = nowMs + 16
-        driveTick(dp, dveh) -- settle → success
+        backUp(st)
         for i = #events, 1, -1 do events[i] = nil end
         return st, stopX
     end
@@ -37236,6 +37348,31 @@ function drive.scenarioReapproach()
     checkTrue(st.dodging == true and st.wideArmed == false and type(st.fstate.offL) == "number" and st.fstate.offL < -2,
         "(reap-gap) 左側空出來：延後補掃後承諾左繞、承諾才解除武裝（dodging=" .. tostring(st.dodging) .. " armed="
         .. tostring(st.wideArmed) .. " offL=" .. tostring(st.fstate.offL) .. " defers=" .. count("dodge", "defer") .. "）")
+    MDAD.Drive.stop(0, nil)
+    -- (reap-tight) #21：在停止線停住、連退兩次，牆才讓出縫——停住處跟著兩次倒車走，承諾窄線照樣爬
+    st, stopX = backedOut()
+    local x1, still1, blk1 = dveh._x, st.stillX, st.stillBlk
+    drive.scanRound(true)
+    drive.scanRound(true)
+    drive.wideRounds(true)
+    backUp(st)
+    local x2, still2, blk2 = dveh._x, st.stillX, st.stillBlk
+    checkTrue(stopX - x1 >= 3 and x1 - x2 >= 3 and still1 == x1 and still2 == x2 and blk1 == true and blk2 == true,
+        "(reap-tight) 連退兩次：停住處每次都是新車位、還是算停在判堵停點（車 " .. stopX .. "→" .. x1 .. "→" .. x2 .. "、停住處 "
+        .. tostring(still1) .. "→" .. tostring(still2) .. "、旗標 " .. tostring(blk1) .. "/" .. tostring(blk2) .. "）")
+    for y = -8, -5 do drive.clearCell(40, y) end
+    st.proofStopX, st.proofStopY, st.proofStopVeh = 40.5, -4, true -- 停下點＝縫邊那台車（這個版面規劃直接判堵，證明線不會自己數滿）
+    for _ = 1, 4 do
+        drive.scanRound(true)
+        if st.dodging then break end
+    end
+    local tight = nil
+    for i = 1, #events do
+        if events[i].name == "proof" and events[i].a.phase == "tight" then tight = events[i].a end
+    end
+    checkTrue(st.dodging == true and st.dodgeMargin < st.dodgeNeed and tight ~= nil and tight.why == "arm" and st.proofTightX == 40.5,
+        "(reap-tight) 讓出窄縫：第一次承諾就武裝爬行（餘裕 " .. tostring(st.dodgeMargin) .. "／需要 " .. tostring(st.dodgeNeed) .. "、why "
+        .. tostring(tight and tight.why) .. "、停住處離停下點 " .. tostring(tight and tight.wd) .. "m）")
     MDAD.Drive.stop(0, nil)
     MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
     Dr.keepRightTarget, MDAD.HUD.autoDetour = oldKeep, oldAuto
