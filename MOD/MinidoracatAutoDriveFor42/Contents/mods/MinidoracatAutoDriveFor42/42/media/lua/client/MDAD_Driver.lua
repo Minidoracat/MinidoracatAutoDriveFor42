@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1229v"
+Drive.REV = "1229w"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -8808,7 +8808,7 @@ function Drive.lineTurn(s)
     local i, e = MDADFollower.segIndexAt(p, s.lastSNow - reach), math.min(s.fstate.ovEndS + reach, p.coastStopS or p.length)
     while i > 1 and p.segKind[i] == MDADDynamics.SEG_ARC do i = i - 1 end
     local h0 = p.segH[i]
-    while i < p.n and p.s[i] < e do
+    while i < p.n and p.s[i] <= e do
         local d = p.segH[i] - h0
         if d > math.pi then d = d - 2 * math.pi elseif d < -math.pi then d = d + 2 * math.pi end
         if d < lo then lo = d elseif d > hi then hi = d end
@@ -8817,11 +8817,12 @@ function Drive.lineTurn(s)
     return hi - lo
 end
 
--- 承諾之後線尾往前拉（出口加長、改停留），線裡才出現急彎：沒停過而沒爬的那個停下點補武裝（同 Drive.proofTightArm 的急彎那條）。
--- 守護輪每輪看；線尾沒動時範圍只會越來越短，不會自己冒出急彎。
+-- 承諾之後線尾往前拉（出口加長、改停留），線裡才出現急彎：沒停過而沒爬的那個停下點（s.proofBendX/Y）補武裝，同 Drive.proofTightArm 的
+-- 急彎那條。線尾比量過的（s.proofBendS）長才重量：車位投影倒退一點，量角的起點就會退回剛出的彎裡。
 function Drive.proofTightBend(s, playerNum)
-    local x, y = s.proofBendX, s.proofBendY
-    if x == nil then return end
+    local x, y, e = s.proofBendX, s.proofBendY, s.fstate.ovEndS
+    if x == nil or e <= s.proofBendS then return end
+    s.proofBendS = e
     local turn = Drive.lineTurn(s)
     if turn <= TUNE.PROOF_TIGHT_TURN_RAD then return end
     s.proofTightX, s.proofTightY, s.proofBendX = x, y, nil
@@ -8868,7 +8869,7 @@ function Drive.proofTightArm(s, playerNum)
         -- shortcut: 急彎沒停過也慢慢過，急彎修法（#23）上線時連 Drive.lineTurn、Drive.proofTightBend、TUNE.PROOF_TIGHT_TURN_RAD 一起拿掉
         if why ~= "arm" then
             turn = Drive.lineTurn(s)
-            if turn > TUNE.PROOF_TIGHT_TURN_RAD then why = "arm" else s.proofBendX, s.proofBendY = x, y end
+            if turn > TUNE.PROOF_TIGHT_TURN_RAD then why = "arm" else s.proofBendX, s.proofBendY, s.proofBendS = x, y, fs.ovEndS end
         end
     end
     if why == "arm" then s.proofTightX, s.proofTightY = x, y end
@@ -8879,11 +8880,12 @@ end
 -- 窄線爬行帽（每幀，Drive.lagGuardCap 之後）：車心到停下點的世界距扣 bodyReach（車身任何一點最遠伸到的距離）處降到
 -- TUNE.PROOF_TIGHT_KMH 的接近包絡，煞車基準同其他接近包絡；超過包絡由 Drive.visAssistForce 的 "proof-tight" 帳沿中線
 -- 補減速（不鎖輪）。帽低於 MIN_EXEC 時 intent 歸 CRAWL（stepFollow 的 classifyIntent squeeze 參數），不被 GO 地板抬回。
--- 解除：承諾釋放（release）、車尾越過停下點 PROOF_TIGHT_PASS_M（passed）；換線在 Drive.proofTightArm（reline）。
+-- 解除：承諾釋放（release）、車尾越過停下點 PROOF_TIGHT_PASS_M（passed）；換線在 Drive.proofTightArm（reline）。還沒武裝、等線尾進彎的
+-- 那個停下點（s.proofBendX）同時作廢。
 -- 寫 s.proofTightCap（樣本 ptc），回套用後的目標速度。
 function Drive.proofTightCap(s, targetSpeed, vx, vy, playerNum)
     s.proofTightCap = nil
-    local x, y = s.proofTightX, s.proofTightY
+    local x, y = s.proofTightX or s.proofBendX, s.proofTightY or s.proofBendY
     if x == nil then return targetSpeed end
     local vp, h = s.vehicleProfile, s.lastVehicleHeading
     local dx, dy = x - vx, y - vy
@@ -8891,10 +8893,11 @@ function Drive.proofTightCap(s, targetSpeed, vx, vy, playerNum)
         or finite(h) and dx * cos(h) + dy * sin(h)
             < -(vp.halfL + math.abs(vp.centerOfMassZ or 0) + TUNE.PROOF_TIGHT_PASS_M) and "passed"
     if why then
-        s.proofTightX, s.proofTightY = nil, nil
-        diagEvent(s, playerNum, "proof", { phase = "tight-end", why = why, rs = s.lastSNow })
+        if s.proofTightX ~= nil then diagEvent(s, playerNum, "proof", { phase = "tight-end", why = why, rs = s.lastSNow }) end
+        s.proofTightX, s.proofTightY, s.proofBendX = nil, nil, nil
         return targetSpeed
     end
+    if s.proofTightX == nil then return targetSpeed end
     local decel = s.safeBrake
     if not finite(decel) or decel <= 0 then decel = 0.6 else decel = decel * TUNE.APPROACH_BRAKE_FRAC end
     local cap = MDADDynamics.approachCapKmh(sqrt(dx * dx + dy * dy) - s.bodyReach, TUNE.PROOF_TIGHT_KMH, 0.5, decel)

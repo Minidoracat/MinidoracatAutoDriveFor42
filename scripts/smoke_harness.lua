@@ -31363,7 +31363,7 @@ function drive.scenarioProofTight(mode, straight)
             checkTrue(st.stillX == nil and st.stillBlk == nil, tag .. "讓位恢復：接手前的停住處作廢（玩家可能開走再開回來）")
         else
             checkTrue(not armed and not sawCap, tag .. "不武裝、不出現 proof-tight 帽")
-            checkTrue((straight and zoneMin or zoneMax) > T.PROOF_TIGHT_KMH + 5 and (not straight or dveh._x > vanX + 1),
+            checkTrue(zoneMax > T.PROOF_TIGHT_KMH + 5 and (not straight or zoneMin > T.PROOF_TIGHT_KMH + 5 and dveh._x > vanX + 1),
                 tag .. "行為不變：照繞行帽通過命中點（區內 " .. string.format("%.2f–%.2f", zoneMin, zoneMax)
                 .. " km/h、結束時車在貨車過去 " .. string.format("%.1f", dveh._x - vanX) .. "m）")
         end
@@ -31494,24 +31494,39 @@ function drive.scenarioProofTight(mode, straight)
                 and (c[3] == nil and tightKa == nil or c[3] ~= nil and tightKa ~= nil and math.abs(tightKa - c[3]) < 0.01),
             "(proof-tight/急彎) " .. c[1] .. "：" .. c[2] .. "（實得 " .. tostring(tightWhy) .. "、轉角 " .. tostring(tightKa) .. "°）")
     end
-    -- 承諾時線裡沒有急彎、之後線尾往前拉進急彎（Drive.proofTightBend）：補武裝；換線照樣解除，之前的停下點不再拿出來用
-    local function late(reline)
-        local s = arming(nil, gone, bend, 0, arcA - 4.1)
+    -- 承諾時線裡沒有急彎、之後線尾往前拉進急彎（Drive.proofTightBend）：補武裝。mid(s)＝拉之前先發生的事；回補武裝沒有、事件與轉角
+    local function late(mid, path, p, e, rs)
+        local s = arming(nil, path or gone, p or bend, rs, rs and 90 or arcA - 4.1)
+        s.dodging, s.lastVehicleHeading, s.vehicleProfile, s.safeBrake = true, 0, { halfL = 2.9, centerOfMassZ = 0 }, 6
+        if mid then mid(s) end
+        tightWhy, tightKa, s.fstate.ovEndS = nil, nil, e or arcB + 1
         Dr.proofTightBend(s, 0)
-        local early = s.proofTightX
-        if reline then Dr.proofTightArm(s, 0) end
-        s.fstate.ovEndS, tightWhy, tightKa = arcB + 1, nil, nil
-        Dr.proofTightBend(s, 0)
-        return s, early
+        return s.proofTightX ~= nil, tightWhy, tightKa, s
     end
-    local s, early = late()
-    checkTrue(early == nil and s.proofTightX == 10 and s.proofTightY == 0 and tightWhy == "arm" and math.abs((tightKa or 0) - 45) < 0.01,
-        "(proof-tight/急彎) 線尾往前拉進 45° 彎：補武裝（拉之前 " .. tostring(early) .. "、之後 " .. tostring(s.proofTightX) .. "、事件 "
-            .. tostring(tightWhy) .. " " .. tostring(tightKa) .. "°）")
-    s.proofTightX = nil
+    local function pass(s) Dr.proofTightCap(s, 60, 10 + 2.9 + T.PROOF_TIGHT_PASS_M + 0.05, 0, 0) end
+    for _, c in ipairs({
+        { "線尾往前拉進 45° 彎", 45 },
+        { "停在 51m 外、線尾往前拉進 45° 彎", 45, nil, away },
+        { "線尾往前拉進 21° 彎", 21, nil, nil, road(0, { { 40, 21 } }, true), 60 },
+        { "線尾往前拉進 19° 彎", nil, nil, nil, road(0, { { 40, 19 } }, true), 60 },
+        { "車尾先越過停下點，線尾才進彎", nil, pass },
+        { "承諾先釋放，線尾才進彎", nil, function(s) s.dodging = false Dr.proofTightCap(s, 60, 0, 0, 0) end },
+        { "先換線，線尾才進彎", nil, function(s) Dr.proofTightArm(s, 0) end },
+        { "還沒越過停下點，每幀照樣留著", 45, function(s)
+            checkTrue(Dr.proofTightCap(s, 60, 8, 3, 0) == 60 and s.proofTightCap == nil, "(proof-tight/急彎) 線尾還沒進彎：不壓車速")
+        end },
+        { "線尾沒動、車位投影退回剛出的 45° 彎", nil, function(s) s.lastSNow = arcB + 3.99 end, nil, nil, 90, arcB + 4.01 },
+    }) do
+        local armedLate, why, ka = late(c[3], c[4], c[5], c[6], c[7])
+        checkTrue(armedLate == (c[2] ~= nil) and why == (c[2] and "arm" or nil) and (c[2] == nil and ka == nil or c[2] and ka and math.abs(ka - c[2]) < 0.01),
+            "(proof-tight/急彎) " .. c[1] .. "：" .. (c[2] and "補武裝" or "不武裝") .. "（實得 " .. tostring(armedLate) .. "、" .. tostring(why)
+                .. " " .. tostring(ka) .. "°）")
+    end
+    local _, _, _, s = late()
+    pass(s)
+    s.fstate.ovEndS = s.fstate.ovEndS + 5
     Dr.proofTightBend(s, 0)
-    checkNil(s.proofTightX, "(proof-tight/急彎) 補武裝、車尾越過解除之後：線尾還在彎裡也不再武裝")
-    checkNil(late(true).proofTightX, "(proof-tight/急彎) 換線之後線尾才進彎：前一條線的停下點作廢")
+    checkNil(s.proofTightX, "(proof-tight/急彎) 補武裝、車尾越過解除之後線尾又加長：不再武裝")
     MDADDiagnostics.event = oldEvent
     s = arming()
     checkTrue(s.proofTightX == 10 and s.proofTightY == 0 and s.proofStopX == nil,
@@ -31556,13 +31571,15 @@ drive.scenarioProofTight("yield")
 drive.scenarioProofTight("retarget")
 
 -- 承諾時可視範圍把出口截短、線尾還在彎前＝直路、沒停過不爬；之後真的 replan 把出口加長（fixture 同 (exit-extend)）、線尾進了 90° 彎才補上。
---   對照：同一趟、路線不轉彎＝加長也不武裝。違規證明（temp/vp）：守護輪不呼叫 Drive.proofTightBend＝轉彎那趟紅；它不看轉角＝直路那趟紅。
+--   對照：同一趟、路線不轉彎＝加長也不武裝；"別支"＝線尾是守護輪前面幾步（改停留、降級時的加長）拉長的，這一輪的 Drive.extendDodgeExit 回
+--   false（這裡照樣加長、只把回傳值改成 false）。違規證明（temp/vp）：守護輪不呼叫 Drive.proofTightBend＝轉彎兩趟紅；只在 extendDodgeExit
+--   回 true 時呼叫＝"別支"紅；它不看轉角＝直路那趟紅。
 function drive.scenarioProofTightExtend()
     scenario("停下之後窄線經過命中的車：承諾後出口加長、線尾進了急彎才補上爬行")
     local Dr = MDAD.Drive
     local oldSand, oldPer, oldGear, oldVeh, oldApi = SandboxVars, MDAD.HUD.perceptionDistance, Dr.getGear(0), dveh, MinidoracatMiniMapAPI.navApiVersion
     local oldRoute, oldTx, oldTy, oldState, wasMs = drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state, drive.frameMs(10)
-    local oldEvent, oldSample, realArm = MDADDiagnostics.event, MDADDiagnostics.sample, Dr.proofTightArm
+    local oldEvent, oldSample, realArm, realExt = MDADDiagnostics.event, MDADDiagnostics.sample, Dr.proofTightArm, Dr.extendDodgeExit
     MDADDiagnostics.sample = function() return true end
     setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 120, RightLaneBias = 0 })
     MinidoracatMiniMapAPI.navApiVersion = 5
@@ -31577,8 +31594,9 @@ function drive.scenarioProofTightExtend()
         s.dodgeMargin = m
         if first == nil then first = { d = s.fstate.offD, x = s.proofTightX } end
     end
-    for _, turn in ipairs({ 90, 0 }) do
-        local evs = {}
+    for _, c in ipairs({ { 90 }, { 90, "別支" }, { 0 } }) do
+        local turn, evs = c[1], {}
+        Dr.extendDodgeExit = c[2] and function(...) realExt(...) return false end or realExt
         MDADDiagnostics.event = function(_, n, a)
             if n == "proof" and a.phase == "tight" then evs[#evs + 1] = a.why .. string.format(" %.0f", a.ka or -1) end
         end
@@ -31601,14 +31619,14 @@ function drive.scenarioProofTightExtend()
         for _ = 1, 2 do driveTick(dp, dveh) end
         local st = Dr.debugSession(0)
         for _ = 1, 5 do drive.frameMs(10); drive.scanRound(true) end
-        local got, tag = table.concat(evs, "、"), turn > 0 and "(proof-tight/加長進彎) " or "(proof-tight/加長、直路) "
+        local got, tag = table.concat(evs, "、"), turn > 0 and "(proof-tight/加長進彎" .. (c[2] or "") .. ") " or "(proof-tight/加長、直路) "
         checkTrue(first ~= nil and first.x == nil and st.dodging == true and st.fstate.offD > first.d + 4,
             tag .. "前置：承諾時沒爬，之後出口加長（線尾 " .. tostring(first and first.d) .. " → " .. tostring(st.fstate.offD) .. "）")
         checkTrue(st.proofTightX == (turn > 0 and 32 or nil) and got == (turn > 0 and "not-stopped 0、arm 90" or "not-stopped 0"),
             tag .. (turn > 0 and "線尾進了 90° 彎：補武裝" or "不武裝") .. "（停下點 " .. tostring(st.proofTightX) .. "、事件 " .. got .. "）")
     end
     Dr.stop(0, nil)
-    MDADDiagnostics.event, MDADDiagnostics.sample, Dr.proofTightArm = oldEvent, oldSample, realArm
+    MDADDiagnostics.event, MDADDiagnostics.sample, Dr.proofTightArm, Dr.extendDodgeExit = oldEvent, oldSample, realArm, realExt
     drive.frameMs(wasMs)
     MDAD.HUD.perceptionDistance = oldPer
     Dr.setGear(0, oldGear)
