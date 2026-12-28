@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1229u"
+Drive.REV = "1229v"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -707,8 +707,8 @@ TUNE.PROOF_TIGHT_PASS_M = 0.5
 -- 72 次裡，停在 42–70m 外的 56 次是剛起步 55 次、等對向車 1 次，都不是判堵停的；其餘 16 次離停下點 ≤ 27m，14 次判過堵。
 TUNE.PROOF_TIGHT_LEFT_M = 6
 TUNE.PROOF_TIGHT_NEAR_M = 40
--- 繞行線範圍內路線方向最多差超過這個角度（20°）＝急彎，沒停過也照舊慢慢過（2026-12-29 使用者裁定「先只修直路，急彎照舊」；
--- Drive.lineTurn）：直接快快過急彎，車尾會甩近彎外側的東西。只用來分直路和急彎，不是安全界線。
+-- 繞行線範圍（前後各多看一個車身）內路線方向最多差超過這個角度（20°）＝急彎，沒停過也照舊慢慢過（2026-12-29 使用者裁定「先只修直路，
+-- 急彎照舊」；Drive.lineTurn）：直接快快過急彎，車尾會甩近彎外側的東西。只用來分直路和急彎，不是安全界線。
 TUNE.PROOF_TIGHT_TURN_RAD = 0.35
 -- 實測落後量守門（1006c，Drive.lagGuardScan）：|實測橫偏| 低於這個值不預測車身。一般跟線抖動在這以下，而常駐線的硬點
 -- 本來就離規劃車身 ≥ needHalf−halfW（0.3），更小的落後碰不到它。
@@ -8801,21 +8801,31 @@ function Drive.stillTrack(s, vehicle, vx, vy, speedKmh, fx, fy)
     if v < k and v > -k then s.stillX, s.stillY, s.stillBlk = vx, vy, s.stillBlk or atStop end
 end
 
--- 繞行線範圍（車位到 ovEndS）內，路線方向離起點最多差幾弧度；在弧裡承諾從彎前的方向算起。量「離起點最多差多少」，連續反向彎
--- （頭尾同向）和沒有圓弧的折點都算得到。
+-- 繞行線範圍（車位到 ovEndS，前後各多看一個車身；終點停點之後車開不到，不看）內，路線方向最多差幾弧度：最偏左和最偏右的兩段相差多少，
+-- 連續反向彎和沒有圓弧的折點都算得到。車尾還在弧裡從彎前算起。
 function Drive.lineTurn(s)
-    local p, e, best = s.profile, s.fstate.ovEndS, 0
-    local i = MDADFollower.segIndexAt(p, s.lastSNow)
+    local p, reach, lo, hi = s.profile, s.bodyReach, 0, 0
+    local i, e = MDADFollower.segIndexAt(p, s.lastSNow - reach), math.min(s.fstate.ovEndS + reach, p.coastStopS or p.length)
     while i > 1 and p.segKind[i] == MDADDynamics.SEG_ARC do i = i - 1 end
     local h0 = p.segH[i]
     while i < p.n and p.s[i] < e do
         local d = p.segH[i] - h0
         if d > math.pi then d = d - 2 * math.pi elseif d < -math.pi then d = d + 2 * math.pi end
-        if d < 0 then d = -d end
-        if d > best then best = d end
+        if d < lo then lo = d elseif d > hi then hi = d end
         i = i + 1
     end
-    return best
+    return hi - lo
+end
+
+-- 承諾之後線尾往前拉（出口加長、改停留），線裡才出現急彎：沒停過而沒爬的那個停下點補武裝（同 Drive.proofTightArm 的急彎那條）。
+-- 守護輪每輪看；線尾沒動時範圍只會越來越短，不會自己冒出急彎。
+function Drive.proofTightBend(s, playerNum)
+    local x, y = s.proofBendX, s.proofBendY
+    if x == nil then return end
+    local turn = Drive.lineTurn(s)
+    if turn <= TUNE.PROOF_TIGHT_TURN_RAD then return end
+    s.proofTightX, s.proofTightY, s.proofBendX = x, y, nil
+    diagEvent(s, playerNum, "proof", { phase = "tight", why = "arm", x = x, y = y, ka = turn * TUNE.DEG_PER_RAD, rs = s.lastSNow })
 end
 
 -- 停下之後的下一次承諾（commit 成功、setOffset 已交表）判要不要窄線爬行（TUNE.PROOF_TIGHT_KMH）：停下點是車輛、
@@ -8831,6 +8841,7 @@ function Drive.proofTightArm(s, playerNum)
         s.proofTightX, s.proofTightY = nil, nil
         diagEvent(s, playerNum, "proof", { phase = "tight-end", why = "reline", rs = s.lastSNow })
     end
+    s.proofBendX = nil
     local x, y = s.proofStopX, s.proofStopY
     if x == nil then return end
     s.proofStopX, s.proofStopY = nil, nil
@@ -8854,10 +8865,10 @@ function Drive.proofTightArm(s, playerNum)
             wd = sqrt(dx * dx + dy * dy)
             if not s.stillBlk and wd > TUNE.PROOF_TIGHT_NEAR_M then why = "stop-far" end
         end
-        -- shortcut: 急彎沒停過也慢慢過，急彎修法（#23）上線時連 Drive.lineTurn、TUNE.PROOF_TIGHT_TURN_RAD 一起拿掉
+        -- shortcut: 急彎沒停過也慢慢過，急彎修法（#23）上線時連 Drive.lineTurn、Drive.proofTightBend、TUNE.PROOF_TIGHT_TURN_RAD 一起拿掉
         if why ~= "arm" then
             turn = Drive.lineTurn(s)
-            if turn > TUNE.PROOF_TIGHT_TURN_RAD then why = "arm" end
+            if turn > TUNE.PROOF_TIGHT_TURN_RAD then why = "arm" else s.proofBendX, s.proofBendY = x, y end
         end
     end
     if why == "arm" then s.proofTightX, s.proofTightY = x, y end
@@ -19000,6 +19011,7 @@ local function replan(s, vehicle, playerNum)
             end
             if guardOk and Drive.extendDodgeExit(s, sen, playerNum) then guardMargin = s.dodgeMargin end
             if guardOk then
+                Drive.proofTightBend(s, playerNum) -- 上面幾支（出口加長、改停留）可能剛把線尾往前拉
                 local minBrake, minLat = MDADFollower.minDynamics(
                     s.profile, fs.offA, fs.offD, s.fstate.idx)
                 if finite(s.safeBrake) and s.safeBrake >= 0
