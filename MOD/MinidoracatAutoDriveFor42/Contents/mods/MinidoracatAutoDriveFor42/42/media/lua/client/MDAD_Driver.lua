@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228v"
+Drive.REV = "1228w"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -7702,8 +7702,10 @@ function Drive.walkinHold(s, now, zs, kind)
 end
 
 -- 清掉選定的停等目標（弧長座標換了、或車已經被開到別處）：等新一輪掃完再判。
-function Drive.softStopClear(s)
-    s.softStopS, s.softStopKind, s.softStopMo, s.softStopGo, s.walkinHeld = nil, nil, nil, nil, {}
+-- stay＝車停在原地只換彎法（轉角改線）：車頭前的人還在，等他的記錄留著（Drive.walkinHold 每幀照他的位置重看）。
+function Drive.softStopClear(s, stay)
+    s.softStopS, s.softStopKind, s.softStopMo, s.softStopGo = nil, nil, nil, nil
+    if not stay then s.walkinHeld = {} end
 end
 
 -- 每幀的動物／玩家停等帽：與呼叫端目前的 sensor cap（capIn／whyIn）取小後回 (cap, 理由)；合法停等時設
@@ -17502,7 +17504,11 @@ function Drive.cutLookEnd(s, vehicle, playerNum)
     local cd = s.cutDefer
     if not (cd and cd.thru) then return false end
     local v = vehicle:getCurrentSpeedKmHour()
-    if not cd.t0 and finite(v) and math.abs(v) < TUNE.WIDE_SCAN_KMH then cd.t0 = getTimestampMs() end -- 停住起算
+    if s.followHold then
+        cd.t0 = nil -- 在等人、動物或會車（各有自己的停等上限）：不算看出口的時間，放行後重新起算
+    elseif not cd.t0 and finite(v) and math.abs(v) < TUNE.WIDE_SCAN_KMH then
+        cd.t0 = getTimestampMs() -- 停住起算
+    end
     local why = Drive.cutLookOver(s, vehicle)
     if not why then return false end
     Drive.cutLookClear(s)
@@ -19894,7 +19900,7 @@ local function stepUnstick(s, vehicle, playerNum, now)
         s.progressState = "disarmed"
         if s.sensor and type(MDADSensor) == "table"
                 and type(MDADSensor.reset) == "function" then MDADSensor.reset(s.sensor) end
-        Drive.softStopClear(s)
+        Drive.softStopClear(s, false)
         s.mode = s.profile.ready == true and "follow" or "build"
         -- 1013c 分段倒車：uturn-room 這一段倒成了＝倒車時間不補進停等預算（成功不受罰；分段不會在中途被 15 秒交還），
         -- 記這次調頭已倒距離；調頭中每次倒車成功都等車周重探（rotateProbe 把 "probe" 放回 false）才再算下一段
@@ -20207,7 +20213,7 @@ function Drive.rehitchDone(s, playerNum, vehicle, now)
     s.blocked, s.blockFixed, s.blockedNotified, s.currentBlocked = false, false, false, false
     s.planSig, s.clearStreak = -1, 0
     if s.sensor and type(MDADSensor) == "table" and type(MDADSensor.reset) == "function" then MDADSensor.reset(s.sensor) end
-    Drive.softStopClear(s)
+    Drive.softStopClear(s, false)
     invalidateReturnControl(s) -- 須在感知重設之後（同讓位恢復）
     Drive.invalidateCommandState(s, vehicle:getCurrentSpeedKmHour(), "TRACK")
     s.progressState, s.progressSince, s.routeFarSince = "disarmed", 0, 0
@@ -21819,8 +21825,8 @@ local function stepFollow(s, vehicle, playerNum, now)
             and type(MDAD.HUD) == "table" and type(MDAD.HUD.autoDetour) == "function"
             and MDAD.HUD.autoDetour() == true
             and not Drive.runwayRetryFirst(s)
-        if Drive.thinDue(s, playerNum) then
-            -- 擋著轉角窄線：停等由它自己的時限收尾
+        if Drive.thinDue(s, playerNum) or s.cutDefer and s.cutDefer.thru then
+            -- 擋著轉角窄線、還在看轉角的出口（原線還在）：不倒車、不改道，由它們自己的時限收尾（Drive.cutLookEnd）
         elseif Drive.cutOutDue(s, now, autoDetourNow) then
             -- 轉角外圈還沒試過：先等這一輪掃描試完，沒有才改道
         elseif autoDetourNow then
@@ -22868,7 +22874,7 @@ function Drive.resumeReset(s, vehicle)
     if s.sensor and type(MDADSensor) == "table" and type(MDADSensor.reset) == "function" then
         MDADSensor.reset(s.sensor)
     end
-    Drive.softStopClear(s)
+    Drive.softStopClear(s, false)
     -- RETURN 的掃描帶錨在這裡重設（內含 Sensor reset 後寫 scanBias），須排在上面的感知重設之後
     invalidateReturnControl(s)
     Drive.invalidateCommandState(s, vehicle:getCurrentSpeedKmHour(), "TRACK")
@@ -23666,7 +23672,7 @@ local function onPlayerUpdate(player, viaTick)
             s.targetPrev, s.steerPrev = 0, 0
             s.clearStreak = 0
             s.followHold = false
-            Drive.softStopClear(s) -- 舊路線弧長；新路線首輪掃完再判
+            Drive.softStopClear(s, routeWhy == "cut") -- 舊路線弧長；新路線首輪掃完再判
             s.softGentleS, s.softAnimalAnchorS = nil, nil -- 同上（弧長座標系換了）
             -- 同目標 route cutover **不清停等預算**（階段 2 主體 1：這正是舊制
             -- 40s+ 續命的其中一條逃逸路徑）；但下面 lastSNow 歸零＝換了弧長

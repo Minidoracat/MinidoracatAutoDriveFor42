@@ -10024,6 +10024,21 @@ function drive.scenarioWalkin()
     tick(300)
     checkTrue(s.routeGen ~= gen and s.walkinHeld[W.mo] == nil and s.softStopMo == nil, "(walkin-cut) 換路線：清掉停等的人")
 
+    -- 停在原地換彎法（轉角改線）：人還在車頭前就照等，走開才放。違規證明：照樣清掉＝紅
+    parked()
+    W.x = dveh._x + 1.5
+    rounds(300)
+    gen, s.pendingRouteWhy = s.routeGen, "cut"
+    tick(300)
+    checkTrue(s.routeGen ~= gen and s.softStopMo == nil and s.walkinHeld[W.mo] ~= nil,
+        "(walkin-same) 前置：原地換了彎法、停等目標清掉、人還記著")
+    rounds(T.WALKIN_HOLD_MS + 1500)
+    checkTrue(s.softHoldKind == "player" and s.followHold and s.softStopCapKmh == 0,
+        "(walkin-same) 還在車頭前：照等（kind " .. tostring(s.softHoldKind) .. "）")
+    W.x, W.l = 22.5, 7.5
+    rounds(T.WALKIN_HOLD_MS + 600)
+    checkTrue(s.softHoldKind == nil and not s.followHold, "(walkin-same) 走開：放行")
+
     parked()
     W.x, W.l = 22.5, 7.5
     rounds(300)
@@ -16764,6 +16779,23 @@ do
         s.waitAccumMs, s.waitTickMs = wait, tick
     end
     drive.scenarioTowFixed()
+    -- (retry-look) 還在看轉角的出口（cutDefer.thru，等人時可以超過 5 秒）：不倒車、不自動改道，看完照舊。違規證明：不看 cutDefer.thru＝紅
+    function drive.scenarioRetryLook()
+        local s, Dr, oldAuto = MDAD.Drive.debugSession(0), MDAD.Drive, MDAD.HUD.autoDetour
+        local wait, tick, realEnd, realHold, seen = s.waitAccumMs, s.waitTickMs, Dr.cutLookEnd, Dr.cutLookHold, {}
+        Dr.cutLookEnd, Dr.cutLookHold = function() return false end, function() return "blocked" end
+        s.cutDefer = { thru = true, att = s.episodeAttempts, x = 1e6, y = 0, kx = 1e6, ky = 0, b = 1e9 }
+        for i, auto in ipairs({ true, false }) do
+            MDAD.HUD.autoDetour = function() return auto end
+            s.detourTried, s.waitAccumMs, s.waitTickMs = false, MDAD.Drive.debugTune().AUTO_DETOUR_MS + 500, nowMs
+            driveTick(dp, dveh)
+            seen[i] = s.mode .. "/" .. tostring(s.recoverWhy) .. "/" .. tostring(s.detourTried)
+        end
+        checkEq(table.concat(seen, " "), "follow/nil/false follow/nil/false", "(retry-look) 看完之前不倒車、不改道")
+        Dr.cutLookEnd, Dr.cutLookHold, MDAD.HUD.autoDetour = realEnd, realHold, oldAuto
+        s.cutDefer, s.detourTried, s.waitAccumMs, s.waitTickMs = nil, false, wait, tick
+    end
+    drive.scenarioRetryLook()
     nowMs = nowMs + 5100 - MDAD.Drive.debugSession(0).waitAccumMs -- 累計 5.1 秒：blocked-retry 出手
     driveReset(dveh)
     driveTick(dp, dveh)
@@ -43304,6 +43336,22 @@ function drive.scenarioCutThru()
     checkTrue(m == "blocked" and w0 == false and w1 == true and w2 == false and m2 == "dodge" and Dr.cutWasLooked(st, RAVEN.kx, RAVEN.ky),
         "(thru-wait) 停住 " .. tostring(m) .. "、時間到叫醒一次（" .. tostring(w0) .. "," .. tostring(w1) .. "," .. tostring(w2) .. "）、照承諾 "
             .. tostring(m2))
+    -- (thru-mate) 等人的時間不算看出口的時間：隊友站了 9 秒，走開後照樣有完整的 CUT_LOOK_WAIT_MS 可看。違規證明：照樣計時＝紅
+    st = near(5243.9)
+    ask(st)
+    dveh._speed, dveh._stopped = 0, true
+    st.followHold = true
+    w0 = Dr.cutLookEnd(st, dveh, 0)
+    nowMs = nowMs + T.CUT_LOOK_WAIT_MS + 5000
+    w1 = Dr.cutLookEnd(st, dveh, 0)
+    st.followHold = false
+    w2 = Dr.cutLookEnd(st, dveh, 0)
+    nowMs = nowMs + T.CUT_LOOK_WAIT_MS - 100
+    local w3 = Dr.cutLookEnd(st, dveh, 0)
+    nowMs = nowMs + 200
+    local w4 = Dr.cutLookEnd(st, dveh, 0)
+    checkTrue(not (w0 or w1 or w2 or w3) and w4 == true,
+        string.format("(thru-mate) 等人 %s,%s、走開 %s,%s、時間到 %s", tostring(w0), tostring(w1), tostring(w2), tostring(w3), tostring(w4)))
     -- (thru-level) 寬帶每看完新的一級就重判一次（點雲沒變簽章相同，不叫醒＝沒看過出口就算判完）；單機暫停的時間不算在等待裡；
     --   玩家接手過就重新看（停點、拉長的停止線、接下一個彎的改線都作廢）。違規證明：不看級數、不推 t0、恢復不清＝紅
     st = near(5243.9)
