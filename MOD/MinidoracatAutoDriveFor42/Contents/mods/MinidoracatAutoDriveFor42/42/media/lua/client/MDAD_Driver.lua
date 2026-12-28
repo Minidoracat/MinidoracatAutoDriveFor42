@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1228ze"
+Drive.REV = "1229p"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -1900,16 +1900,60 @@ end
 -- 用例 Vehicles.lua:731），手把的類比轉向也會進到這裡，是唯一跨鍵鼠／手把的轉向觀測點。
 -- 油門／煞車沒有等價觀測（Kahlua 讀不到 clientControls 的 Java instance field，
 -- 且 isGasPedalPressed 在 regulator 供油時本來就是 true，拿來判人為輸入會永遠成立），
--- 所以改看鍵位（CarController.java:938-942 用的就是這幾個綁定名）。
--- 回傳哪個輸入（steer＝類比轉向、steer-key、brake、forward、backward；1009 進 takeover 事件 `key`），沒有＝false。
+-- 所以改看鍵位（CarController.java:938-942 用的就是這幾個綁定名；鍵盤只開第一位玩家的車，分割畫面別人按鍵不算）
+-- 與手把（Drive.padInput）。
+-- 回傳哪個輸入（steer＝類比轉向、steer-key、brake、forward、backward、pad-forward、pad-backward、pad-brake；
+-- 1009 進 takeover 事件 `key`），沒有＝false。
 local function manualInput(vehicle)
     local steering = vehicle:getCurrentSteering()
     if steering > STEER_INPUT_EPS or steering < -STEER_INPUT_EPS then return "steer" end
-    if isKeyDown("Left") or isKeyDown("Right") then return "steer-key" end
-    if isKeyDown("Brake") then return "brake" end
-    if isKeyDown("Forward") then return "forward" end
-    if isKeyDown("Backward") then return "backward" end
-    return false
+    if vehicle:isKeyboardControlled() then
+        if isKeyDown("Left") or isKeyDown("Right") then return "steer-key" end
+        if isKeyDown("Brake") then return "brake" end
+        if isKeyDown("Forward") then return "forward" end
+        if isKeyDown("Backward") then return "backward" end
+    end
+    return Drive.padInput(vehicle)
+end
+
+-- 手把的油門（RT）、倒車煞車（LT）、手煞車（B），讀法同車子（CarController.java:962-971：駕駛自己的那支、固定這三個鍵）。
+-- 開著介面也算，車子真的會動；引擎這時不讀輸入的不算：世界地圖、螢幕鍵盤（isBlockMovement，BaseVehicle.java:4671）、舉長槍瞄準
+-- （RT 這時是開槍）與裝彈（Drive.handsBusy）。B 在介面裡是「返回」：按下那一刻有介面開著（Drive.padUi）就不算，放開再按才算。
+function Drive.padInput(vehicle)
+    local pad = vehicle:getJoypad()
+    if pad < 0 then return false end -- 沒有手把＝-1，傳進 isJoypad* 會變成任何一支都算（JoypadManager.checkOrAnyJoypad）
+    local driver = vehicle:getDriver()
+    local key = isJoypadRTPressed(pad) and "pad-forward" or isJoypadLTPressed(pad) and "pad-backward"
+        or JoypadButton.B:isDown(pad) and not Drive.padUi[driver:getPlayerNum()] and "pad-brake"
+    if not key or driver:isBlockMovement() or Drive.handsBusy(vehicle) then return false end
+    return key
+end
+
+-- 每幀記每位本機玩家的手把 B 按下那一刻有沒有自己的介面開著（padUi[玩家編號]；padB＝按著的是哪一支手把，放開、斷線就清，換一支
+-- 重新看）。掛 OnTickEvenPaused：每幀都比 OnPlayerUpdate 先到，單機暫停也照跑（看世界地圖預設會暫停，關掉時手指還按著）。介面到
+-- 同一幀最後的 OnRenderTick 才收到 B、才關掉（JoyPadSetup.lua onJoypadRenderTick），所以按下的第一幀一定還看得到它。
+-- 從焦點往外，有一層真的在畫面上才算開著：原版有些關法不清焦點（用鍵盤收起地圖輪盤、背包，用 ESC 關傳單），用滑鼠換頁則留在藏起來的舊頁。
+-- 看傳單的視窗是 PZAPI 元件，沒有 isReallyVisible，拿掉後 isVisible 還是 true，要查畫面清單（PrintMedia.lua onKeyRelease）。別的 MOD 會拿 parent 記別的東西。
+-- 自己開的世界地圖另外看：它第一次畫出來才拿焦點，同一幀的最後就會收到 B（ISWorldMap.lua updateJoypad）。不看 isBlockMovement：
+-- 別人開地圖也鎖住全部本機玩家（ShowWorldMap）。
+Drive.padB, Drive.padUi = {}, {}
+function Drive.padTick()
+    for pn = 0, 3 do
+        local p = getSpecificPlayer(pn)
+        local pad = p and p:getJoypadBind() or -1
+        if pad < 0 or not JoypadButton.B:isDown(pad) then
+            Drive.padB[pn], Drive.padUi[pn] = nil, nil
+        elseif Drive.padB[pn] ~= pad then
+            local map = ISWorldMap_instance
+            local ui, open = getJoypadFocus(pn), map ~= nil and map.playerNum == pn and map:isReallyVisible()
+            while type(ui) == "table" and not open do
+                if ui.isReallyVisible then open = ui:isReallyVisible()
+                elseif ui.javaObj then open = ui.javaObj:isVisible() and UIManager.getUI():contains(ui.javaObj) end
+                ui = ui.parent
+            end
+            Drive.padB[pn], Drive.padUi[pn] = pad, open
+        end
+    end
 end
 
 --------------------------------------------------------------------------------
@@ -8417,12 +8461,12 @@ function Drive.bushCancel(s, vehicle, now)
 end
 
 -- 建表幀的樹叢抵消（1202a；onPlayerUpdate build 分支還沒建完的幀）：正式呼叫點排在讓位與傾斜停輸出之後，建表幀在它們之前就
--- return，這裡照同樣的條件先擋——玩家按鍵（召喚除外，同讓位）、傾斜停輸出中或這幀已斜。擋過一次，這次建表剩下的幀都不施
--- （s.bushBuildHold，建完或換路線清）：鍵放開、車身回正不等於正式路徑的讓位、300 ms 回正已走完（AstraOpt 審查）。
+-- return，這裡照同樣的條件先擋——傾斜停輸出中或這幀已斜（玩家按鍵在建表之前就讓位了）。擋過一次，這次建表剩下的幀都不施
+-- （s.bushBuildHold，建完或換路線清）：車身回正不等於正式路徑的 300 ms 回正已走完（AstraOpt 審查）。
 function Drive.buildBushCancel(s, vehicle, now)
     if s.bushBuildHold then return end
     local up = jget(vehicle, "getUpVectorDot")
-    if (not s.summon and manualInput(vehicle)) or s.tiltSince ~= nil or (finite(up) and up < TUNE.TILT_HOLD_DOT) then
+    if s.tiltSince ~= nil or (finite(up) and up < TUNE.TILT_HOLD_DOT) then
         s.bushBuildHold = true
         return
     end
@@ -23915,6 +23959,13 @@ local function onPlayerUpdate(player, viaTick)
     -- 終點窗調頭迴圈的實測最小距離（Drive.endLoopKey）：建表、倒車、settle、讓位幀也量，不只跟線幀
     if s.uturnLoopEnd then Drive.endLoopTrack(s, vehicle:getX(), vehicle:getY()) end
 
+    -- 玩家接手排在建表之前，建表那幾幀才不會漏掉短按；讓位中表沒建完，恢復那幀照 profile.ready 回去接著建
+    s.manualKey = not s.summon and manualInput(vehicle) -- 召喚：走路與開車共用按鍵綁定，召喚者走路不是接手
+    if s.manualKey then
+        Drive.handleManual(s, vehicle, playerNum, player, now)
+        return
+    end
+
     -- 限速剖面分幀建構：ready 之前不控速、不跑跟線；樹叢阻力照樣抵消（見下方 stepBuild）。
     if s.mode == "build" then
         if s.commandControlState ~= "HOLD" then
@@ -23996,11 +24047,6 @@ local function onPlayerUpdate(player, viaTick)
         end
     end
 
-    s.manualKey = not s.summon and manualInput(vehicle) -- 召喚：走路與開車共用按鍵綁定，召喚者走路不是接手
-    if s.manualKey then
-        Drive.handleManual(s, vehicle, playerNum, player, now)
-        return
-    end
     if s.mode == "yield" then
         -- 恢復用「連續乾淨時間」而非幀數：舊制 10 幀（~0.17 秒）等於手一離開鍵盤
         -- 就立刻接管，玩家把車頭調到反向時會瞬間吃到飽和調頭側推、整台車甩出去
@@ -24061,10 +24107,11 @@ local function onPlayerUpdate(player, viaTick)
             s.mode = "rehitch"
             return
         end
-        -- 讓位期間換過路線（cutover 保留 yield）：新 profile 還沒 build 完就先走 build
-        -- 幀，否則 stepFollow 會拿到 ready=false 的剖面；已 ready 的當幀直接跟線。
-        if s.profile.ready ~= true then
+        -- 建表中讓位、或讓位期間換過路線（cutover 保留 yield）：新 profile 還沒 build 完就先走 build
+        -- 幀，否則 stepFollow 會拿到 ready=false 的剖面；已 ready 但還沒記 route ready 的也走一次收尾。都做完的當幀直接跟線。
+        if s.profile.ready ~= true or s.routeReadyEventPending then
             s.mode = "build"
+            if s.rebuildStartMs > 0 then s.rebuildStartMs = s.rebuildStartMs + now - s.yieldSinceMs end -- 讓位那段不算進建表耗時
             return
         end
         s.mode = "follow"
@@ -24282,6 +24329,7 @@ end
 
 Events.OnPlayerUpdate.Add(onPlayerUpdate)
 Events.OnTickEvenPaused.Add(Drive.pauseTick)
+Events.OnTickEvenPaused.Add(Drive.padTick)
 Events.OnTick.Add(Drive.watchdog)
 Drive.installImpulseGuard() -- 其他 MOD 的推力防線（Drive.addImpulse 上方註解）
 

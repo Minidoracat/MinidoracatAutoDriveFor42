@@ -525,7 +525,10 @@ function OnlinePlayersStub:get(index) return drive.online[index + 1] end
 function getOnlinePlayers() return OnlinePlayersStub end
 
 -- UIManager.getSpeedControls：radial wrapper 用呼叫前狀態區分 open／close，另擋暫停。
+-- getUI＝畫面上的最外層介面清單；drive.uiList[javaObj]＝true 表示還在
+drive.uiList = {}
 UIManager = {
+    getUI = function() return { contains = function(_, o) return drive.uiList[o] == true end } end,
     getSpeedControls = function()
         return {
             getCurrentGameSpeed = function()
@@ -546,6 +549,21 @@ end
 
 -- isKeyDown(bindingName)：driver 讀的就是 CarController.java:938-942 那幾個綁定名
 function isKeyDown(name) return drive.keys[name] == true end
+
+-- 手把（GH#22）：drive.pads[編號]＝{ rt, lt, b }；編號 <0＝任何一支都算（JoypadManager.checkOrAnyJoypad），不在表裡＝斷線。
+-- drive.focus[玩家編號]＝那位玩家目前的介面焦點（JoyPadSetup.lua getJoypadFocus）
+drive.pads, drive.focus = {}, {}
+function drive.padDown(pad, key)
+    if pad >= 0 then return drive.pads[pad] ~= nil and drive.pads[pad][key] == true end
+    for _, p in pairs(drive.pads) do
+        if p[key] then return true end
+    end
+    return false
+end
+function isJoypadRTPressed(pad) return drive.padDown(pad, "rt") end
+function isJoypadLTPressed(pad) return drive.padDown(pad, "lt") end
+JoypadButton = { B = { isDown = function(_, pad) return drive.padDown(pad, "b") end } }
+function getJoypadFocus(playerNum) return drive.focus[playerNum] end
 
 -- getDebug()＝Core 的除錯模式旗標（原版各處拿它守門診斷輸出）。driver 的遙測全部
 -- 掛在它下面，所以情境可以直接切換來驗「關閉時是零成本」。
@@ -995,6 +1013,8 @@ local function newPlayer(opts)
     function p:removeFromHands(_) self.removedFromHands = self.removedFromHands + 1 end
     function p:getCurrentSquare() return self._square end
     function p:getPlayerNum() return self._num end
+    function p:isBlockMovement() return self._blockMove == true end -- 世界地圖、螢幕鍵盤（IsoPlayer.java:6620）
+    function p:getJoypadBind() return self._pad or -1 end
     function p:getUsername() return self._username end
     function p:getOnlineID() return self._onlineId end
     function p:isDead() return self._dead end
@@ -1008,6 +1028,7 @@ local function newPlayer(opts)
     function p:getUseableVehicle() return self._useable end
     function p:getNearVehicle() return self._near end
     function p:getPrimaryHandItem() return self._hand end
+    function p:getSecondaryHandItem() return self._hand2 end
     -- 1109 Drive.handsBusy：IsoPlayer.isAiming（IsoPlayer.java:3813）／getVariableBoolean("isLoading")（裝彈中）
     function p:isAiming() return self._aiming == true end
     function p:getVariableBoolean(k) return k == "isLoading" and self._loading == true end
@@ -1246,6 +1267,9 @@ local function newVehicle(opts)
     function v:getSpeed2D() return math.abs(self._speed) / 3.6 end
     -- getCurrentSteering 由 CarController 每幀從 clientControls 寫入（:321）
     function v:getCurrentSteering() return self._steering end
+    -- 鍵盤只開第一位玩家的車；手把＝駕駛綁的那支，沒有＝-1（BaseVehicle.java:4681-4689）
+    function v:isKeyboardControlled() return self._driver ~= nil and self._driver:getPlayerNum() == 0 end
+    function v:getJoypad() return self._driver and self._driver._pad or -1 end
     -- isStopped＝|速度|<0.8 且沒踩油門（BaseVehicle.java:4259-4260）
     function v:isStopped() return self._stopped end
 
@@ -34201,8 +34225,9 @@ function drive.scenario1004d()
     -- (bush-build) 1202a（正式服 1130a P78：繞行壓進路外樹叢時換材質重建剖面 138 ms，35.1→19.6 km/h）：建表期間（s.mode build、
     --   分幀重建還沒完）照樣抵消；建完那一幀只抵消一次——同一幀會往下走到正式的 Drive.bushCancel，兩處都叫＝抵消兩次＝淨前推。
     --   違規證明：build 分支不呼叫＝建表幀 0 次紅；呼叫放在 stepBuild 之前＝建完那幀 4 次紅。
-    -- (bush-build-guard) 建表幀照正式路徑的擋法（AstraOpt 審查）：玩家按煞車（讓位）、車身傾斜（停輸出）＝不施；擋過一次，
-    --   鍵放開、回正後這次建表剩下的幀也不施（s.bushBuildHold），建完清掉。違規證明：拿掉按鍵或傾斜的擋、不閂住、建完不清＝紅。
+    -- (bush-build-guard) 建表幀照正式路徑的擋法（AstraOpt 審查）：車身傾斜（停輸出）＝不施；擋過一次，回正後這次建表剩下的幀
+    --   也不施（s.bushBuildHold），建完清掉。玩家按煞車在建表之前就讓位（GH#22），那幀也不施。
+    --   違規證明：拿掉傾斜的擋、不閂住、建完不清、接手判斷排回建表之後＝紅。
     -- (bush-build-cut) 換路線（cutover）把 physicalOffroad 清成 false、到第一個快照前不更新：建表幀、建完那一幀與跟線都不看它、
     --   照樣抵消（1224a 起鋪面也抵消）。違規證明：加回只在路外才抵消＝紅。
     do
@@ -34221,22 +34246,24 @@ function drive.scenario1004d()
             "(bush-build) 建表幀照樣抵消、建完那一幀只抵消一次（建表 n=" .. tostring(nB) .. " mode=" .. tostring(modeB)
             .. "；建完 n=" .. tostring(nD) .. " mode=" .. tostring(modeD) .. "）")
         local key0, up0, off0, po0 = drive.keys.Brake, dveh._up, dveh._offroad, s.physicalOffroad
-        drive.keys.Brake = true
-        local nK = buildFrame(false)
-        drive.keys.Brake = key0
-        local nK2 = buildFrame(false)
-        local holdK = s.bushBuildHold
-        local nKD = buildFrame(true)
-        local clrK = s.bushBuildHold
         dveh._up = 0.5
         local nT = buildFrame(false)
         dveh._up = up0
         local nT2 = buildFrame(false)
-        buildFrame(true)
-        checkTrue(nK == 0 and nK2 == 0 and holdK == true and nKD == 2 and clrK == nil and nT == 0 and nT2 == 0
-                and s.bushBuildHold == nil and s.mode == "follow" and MDAD.Drive.debugSession(0) == s,
-            "(bush-build-guard) 建表幀按煞車／傾斜＝不施、放開／回正後這次建表也不施、建完恢復（煞車 " .. tostring(nK) .. "→"
-            .. tostring(nK2) .. "、建完 " .. tostring(nKD) .. "；傾斜 " .. tostring(nT) .. "→" .. tostring(nT2) .. "）")
+        local holdT = s.bushBuildHold
+        local nTD = buildFrame(true)
+        checkTrue(nT == 0 and nT2 == 0 and holdT == true and nTD == 2 and s.bushBuildHold == nil and s.mode == "follow"
+                and MDAD.Drive.debugSession(0) == s,
+            "(bush-build-guard) 建表幀傾斜＝不施、回正後這次建表也不施、建完恢復（" .. tostring(nT) .. "→" .. tostring(nT2)
+            .. "、建完 " .. tostring(nTD) .. "）")
+        local resume0 = drive.resumeMs
+        drive.resumeMs = 2000
+        drive.keys.Brake = true
+        local nK, _, _, modeK = buildFrame(false)
+        drive.keys.Brake, drive.resumeMs = key0, resume0
+        s.mode = "follow"
+        checkTrue(nK == 0 and modeK == "yield" and MDAD.Drive.debugSession(0) == s,
+            "(bush-build-guard) 建表幀按煞車＝當幀讓位、不施（n=" .. tostring(nK) .. " mode=" .. tostring(modeK) .. "）")
         s.physicalOffroad, dveh._offroad = false, false
         local nC, nCD = buildFrame(false), buildFrame(true)
         s.mode = "follow"
@@ -34246,11 +34273,11 @@ function drive.scenario1004d()
             .. tostring(nF) .. "）")
         dveh._offroad, s.physicalOffroad = off0, po0
         buildFrame(true)
-        -- (bush-build-reroute) AstraOpt 複審 P2：建表中按過鍵（閂住）→放開→換路線，新剖面也還沒建完：cutover 不清閂鎖，
+        -- (bush-build-reroute) AstraOpt 複審 P2：建表中傾斜過（閂住）→回正→換路線，新剖面也還沒建完：cutover 不清閂鎖，
         --   換路線那一幀（同幀就進建表分支）與之後的建表幀都不施，真正建完才恢復。違規證明：cutover 無條件清閂鎖＝紅。
-        drive.keys.Brake = true
+        dveh._up = 0.5
         local nR0 = buildFrame(false)
-        drive.keys.Brake = key0
+        dveh._up = up0
         local rgR = s.routeGen
         drive.nav.route = newRoute(40, 0, 0, 4, 0)
         nowMs = nowMs + 300
@@ -34265,7 +34292,7 @@ function drive.scenario1004d()
         end
         checkTrue(nR0 == 0 and rgR1 == rgR + 1 and holdR == true and nR1 == 0 and nR2 == 0 and nRB == 0 and nRD == 2
                 and s.bushBuildHold == nil and s.mode == "follow" and MDAD.Drive.debugSession(0) == s,
-            "(bush-build-reroute) 建表中按過鍵後換路線（新剖面也沒建完）：閂鎖留著、換線那幀與之後建表幀都不施、建完恢復（rg "
+            "(bush-build-reroute) 建表中傾斜過後換路線（新剖面也沒建完）：閂鎖留著、換線那幀與之後建表幀都不施、建完恢復（rg "
             .. tostring(rgR) .. "→" .. tostring(rgR1) .. " 換線幀 " .. tostring(nR1) .. "、之後 " .. tostring(nR2) .. "+"
             .. tostring(nRB) .. "、建完 " .. tostring(nRD) .. " mode " .. tostring(s.mode) .. "）")
     end
@@ -49299,6 +49326,349 @@ function drive.scenarioReadHeal()
     SandboxVars, drive.resumeMs = oldSand, oldResume
 end
 drive.scenarioReadHeal()
+
+-- GH#22：手把的油門（RT）、倒車煞車（LT）、手煞車（B）要交還；別人的手把、世界地圖、舉長槍瞄準與裝彈、關介面的那一下 B
+-- 不算；鍵盤只算第一位玩家；重算路線（建表）那幾幀短按也交還
+function drive.scenarioPadTakeover()
+    scenario("GH#22：手把踩油門、倒車煞車、手煞車會交還；關介面的 B、別人的手把不算")
+    local Dr, oldResume = MDAD.Drive, drive.resumeMs
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 40 })
+    players[0], players[1], players[2], players[3] = dp, nil, nil, nil
+    activePlayers = 1
+    Dr.summonReset()
+    installNavApi(2)
+    drive.resumeMs = 0
+    local pad, other, s
+    -- 一個視窗。shown == false＝已經從畫面拿掉：原版只關視窗、收輪盤，焦點元件自己的 isVisible 還是 true
+    local function ui(shown)
+        return { isVisible = function() return true end, isReallyVisible = function() return shown ~= false end }
+    end
+    -- 視窗裡的一頁（焦點通常在這一層）；hidden＝被換掉、藏起來的舊頁
+    local function page(win, hidden)
+        return { parent = { parent = win }, isVisible = function() return not hidden end,
+            isReallyVisible = function() return not hidden and win:isReallyVisible() end }
+    end
+    -- 看傳單的視窗：PZAPI 元件，沒有 isReallyVisible。shown == false＝用 ESC 關掉：只從清單拿掉，isVisible 還是 true（PrintMedia.lua）
+    local function flier(shown)
+        local j = { isVisible = function() return true end }
+        drive.uiList[j] = shown or nil
+        return { javaObj = j }
+    end
+    local function arm(label)
+        pad, other = {}, {}
+        drive.pads, drive.focus = { [0] = pad, [1] = other }, {}
+        dp._pad, dp._blockMove, dp._num, Dr.padB, Dr.padUi = 0, false, 0, {}, {}
+        dp._aiming, dp._loading, dp._hand, dp._hand2 = false, false, nil, nil
+        checkTrue(armDrive(), label .. "：自駕啟動")
+        s = Dr.debugSession(0)
+    end
+    -- 引擎每幀的順序：更新手把狀態 → OnTickEvenPaused → OnPlayerUpdate →（OnRenderTick）介面收到 B
+    local function poll() fire("OnTickEvenPaused") end
+    local function tick(on, label)
+        poll()
+        driveTick(dp, dveh)
+        checkEq(Dr.isActive(0), on, label)
+    end
+
+    for _, c in ipairs({ { "rt", "pad-forward" }, { "lt", "pad-backward" }, { "b", "pad-brake" } }) do
+        arm("(pad-" .. c[1] .. ")")
+        tick(true, "(pad-" .. c[1] .. ") 沒按：照開")
+        checkTrue(Dr.steersFor(dp), "(pad-" .. c[1] .. ") 沒按：可以看書")
+        pad[c[1]] = true
+        poll()
+        checkFalse(Dr.steersFor(dp), "(pad-" .. c[1] .. ") 按下：看書、治療同一刻就不放行")
+        tick(false, "(pad-" .. c[1] .. ") 按下：交還")
+        checkEq(s.manualKey, c[2], "(pad-" .. c[1] .. ") 接手事件記得出是哪個鍵")
+    end
+
+    -- 只讀駕駛自己的那支；沒有手把＝-1 不能傳下去（會變成任何一支都算）
+    arm("(pad-other)")
+    other.rt, other.lt, other.b = true, true, true
+    tick(true, "(pad-other) 別人的手把按著：照開")
+    dp._pad = -1
+    tick(true, "(pad-none) 沒有手把的鍵盤玩家、別人的手把按著：照開")
+    dp._pad = 0
+    pad.rt = true
+    drive.pads[0] = nil
+    tick(true, "(pad-lost) 手把中途斷線：照開")
+
+    -- 引擎不讀輸入的介面（世界地圖、螢幕鍵盤）
+    for _, key in ipairs({ "rt", "lt", "b" }) do
+        arm("(pad-map " .. key .. ")")
+        dp._blockMove, drive.focus[0] = true, ui()
+        pad[key] = true
+        tick(true, "(pad-map) 開著世界地圖按 " .. key .. "：照開")
+        dp._blockMove, drive.focus[0] = false, nil
+        tick(key == "b", "(pad-map) 地圖關掉、手指沒放：" .. (key == "b" and "關地圖的 B 不算" or "車子開始收到，交還"))
+        if key == "b" then
+            pad.b = nil
+            tick(true, "(pad-map) 放開 B")
+            pad.b = true
+            tick(false, "(pad-map) 再按 B：交還")
+        end
+    end
+    -- 關完介面放開，再按下去的那一幀還沒取樣就有人問（滑鼠點 HUD 開始行程：TRIP.stepPrep 比 padTick 早）：不能沿用上一次的「在關介面」
+    arm("(pad-stale)")
+    drive.focus[0], pad.b = ui(), true
+    tick(true, "(pad-stale) 開著介面按 B：照開")
+    drive.focus[0], pad.b = nil, nil
+    tick(true, "(pad-stale) 介面關掉、放開")
+    pad.b = true
+    checkEq(Dr.manualInput(dveh), "pad-brake", "(pad-stale) 再按下去、還沒取樣：算手煞車")
+    -- 剛打開的世界地圖：第一次畫出來才拿焦點，那一幀的最後就收到 B、關掉
+    arm("(pad-mapnow)")
+    ISWorldMap_instance, dp._blockMove, pad.b = { playerNum = 0, isReallyVisible = function() return true end }, true, true
+    tick(true, "(pad-mapnow) 地圖剛開、還沒拿到焦點就按 B：照開")
+    ISWorldMap_instance, dp._blockMove = nil, false
+    tick(true, "(pad-mapnow) 地圖關掉、手指沒放：不算")
+    pad.b = nil
+    tick(true, "(pad-mapnow) 放開")
+    pad.b = true
+    tick(false, "(pad-mapnow) 再按：交還")
+    -- 螢幕鍵盤：焦點在它裡面的按鍵面板上（ISOnScreenKeyboard.lua）
+    arm("(pad-osk)")
+    dp._blockMove, drive.focus[0], pad.b = true, page(ui()), true
+    tick(true, "(pad-osk) 開著螢幕鍵盤按 B：照開")
+    dp._blockMove, drive.focus[0] = false, nil
+    tick(true, "(pad-osk) 螢幕鍵盤關掉、手指沒放：不算")
+    -- 單機看世界地圖會暫停（Core.java:255 預設開）：暫停時 OnPlayerUpdate 不跑，B 按下、地圖關掉都在暫停裡
+    arm("(pad-map-pause)")
+    tick(true, "(pad-map-pause) 開地圖前：照開")
+    drive.paused, dp._blockMove, drive.focus[0] = true, true, ui()
+    poll()
+    pad.b = true
+    poll()
+    drive.paused, dp._blockMove, drive.focus[0] = false, false, nil
+    tick(true, "(pad-map-pause) 地圖關掉、遊戲恢復、手指沒放：關地圖的 B 不算")
+    pad.b = nil
+    tick(true, "(pad-map-pause) 放開 B")
+    pad.b = true
+    tick(false, "(pad-map-pause) 再按 B：交還")
+
+    -- 開著其他介面：扳機車子收得到＝算；B 是返回，放開再按才算
+    for _, key in ipairs({ "rt", "lt" }) do
+        arm("(pad-ui " .. key .. ")")
+        drive.focus[0], pad[key] = ui(), true
+        tick(false, "(pad-ui) 開著介面按 " .. key .. "：交還")
+    end
+    arm("(pad-ui b)")
+    drive.focus[0], pad.b = ui(), true
+    tick(true, "(pad-ui) 開著介面按 B：照開")
+    checkTrue(Dr.steersFor(dp), "(pad-ui) 開著介面按 B：看書照放行")
+    drive.focus[0] = nil
+    for i = 1, 5 do tick(true, "(pad-ui) 介面關掉、手指沒放（第 " .. i .. " 幀）：不算") end
+    pad.b = nil
+    tick(true, "(pad-ui) 放開")
+    pad.b = true
+    tick(false, "(pad-ui) 再按 B：交還")
+    -- 按著手煞車時才開介面：按下的那一刻沒有介面＝算
+    arm("(pad-ui late)")
+    pad.b = true
+    poll()
+    checkFalse(Dr.steersFor(dp), "(pad-ui late) 按下時沒有介面")
+    drive.focus[0] = ui()
+    tick(false, "(pad-ui late) 之後才開介面：照樣交還")
+    -- 原版常不清焦點：看焦點所在的整個視窗還在不在畫面上
+    for _, c in ipairs({
+        { "視窗已經關掉（按地圖鍵收起的輪盤）", ui(false), false },
+        { "已經關掉的視窗裡的分頁", page(ui(false)), false },
+        { "視窗還開著、滑鼠換過頁，焦點在舊頁", page(ui(), true), true },
+        { "開著的傳單", flier(true), true },
+        { "開著的傳單裡的一個元件", { javaObj = flier(false).javaObj, parent = flier(true) }, true },
+        { "用 ESC 關掉的傳單", flier(false), false },
+        { "別的 MOD 的視窗，parent 記的是開它的那個已經關掉的視窗", { parent = ui(false), isVisible = ui().isVisible, isReallyVisible = ui().isReallyVisible }, true },
+        { "已經關掉、parent 記的不是介面", { parent = {}, isVisible = ui().isVisible, isReallyVisible = ui(false).isReallyVisible }, false },
+    }) do
+        arm("(pad-focus)")
+        drive.focus[0], pad.b = c[2], true
+        tick(c[3], "(pad-focus) " .. c[1] .. "按 B：" .. (c[3] and "是返回，照開" or "交還"))
+    end
+    arm("(pad-focus)")
+    drive.focus[0], pad.b = { parent = true, isReallyVisible = ui(false).isReallyVisible }, true
+    checkTrue(pcall(poll), "(pad-focus) 已經關掉、parent 記的是 true：不出錯")
+    -- 按著 B 時手把斷線（編號還在、讀不到鍵）、改回鍵盤（編號 -1）、直接換成另一支也按著 B 的：重新看，不沿用上一次的「在關介面」
+    for _, c in ipairs({
+        { "斷線", function() drive.pads[0] = nil end, function() drive.pads[0] = pad end },
+        { "改回鍵盤", function() dp._pad = -1 end, function() dp._pad = 0 end },
+        { "直接換一支", function() dp._pad, other.b = 1, true end },
+    }) do
+        arm("(pad-rebind)")
+        drive.focus[0], pad.b = ui(), true
+        tick(true, "(pad-rebind) 開著介面按 B：照開")
+        drive.focus[0] = nil
+        c[2]()
+        if c[3] then
+            tick(true, "(pad-rebind) " .. c[1] .. "：照開")
+            c[3]()
+        end
+        tick(false, "(pad-rebind) " .. c[1] .. "後按 B：交還")
+    end
+    -- 舉長槍瞄準、裝彈時引擎不讀輸入（IsoPlayer.updateWhileInVehicle）：RT 是開槍；放下槍、手指還按著車子才收到
+    local rifle = { _class = "HandWeapon", isRanged = function() return true end, isTwoHandWeapon = function() return true end }
+    local pistol = { _class = "HandWeapon", isRanged = function() return true end, isTwoHandWeapon = function() return false end }
+    for _, key in ipairs({ "rt", "lt", "b" }) do
+        arm("(pad-aim " .. key .. ")")
+        dp._aiming, dp._hand, dp._hand2, pad[key] = true, rifle, rifle, true
+        tick(true, "(pad-aim) 舉長槍瞄準時按 " .. key .. "：照開")
+        dp._aiming, dp._loading = false, true
+        tick(true, "(pad-aim) 裝彈中按著 " .. key .. "：照開")
+        dp._loading = false
+        tick(false, "(pad-aim) 裝完、手指沒放 " .. key .. "：交還")
+    end
+    arm("(pad-aim pistol)")
+    dp._aiming, dp._hand, pad.rt = true, pistol, true
+    tick(false, "(pad-aim) 舉手槍時按 RT（車子照樣加速）：交還")
+    arm("(pad-aim one hand)")
+    dp._aiming, dp._hand, pad.rt = true, rifle, true
+    tick(false, "(pad-aim) 單手拿長槍時按 RT（引擎照樣讀）：交還")
+    -- 還沒開自駕時也照記：起步準備中關介面的那一下不能取消行程（TRIP.stepPrep 也讀接手輸入）
+    drive.focus[0], pad.b, pad.rt, dp._aiming = nil, nil, nil, false
+    poll()
+    drive.focus[0], pad.b = ui(), true
+    poll()
+    drive.focus[0] = nil
+    poll()
+    checkFalse(Dr.manualInput(dveh), "(pad-idle) 沒開自駕時關介面的 B、手指沒放：不算")
+    pad.b = nil
+    poll()
+    pad.b = true
+    poll()
+    checkEq(Dr.manualInput(dveh), "pad-brake", "(pad-idle) 再按 B：算")
+
+    -- 分割畫面：第二位玩家開著自駕。他的車不看鍵盤，看他自己的手把（第一位用 1 號手把、第二位用 0 號：玩家編號不是手把編號）
+    local first = newPlayer({ username = "first" })
+    first._pad = 1
+    local function armSecond()
+        arm("(pad-split)")
+        Dr.stop(0, nil)
+        players[0], players[1], activePlayers, dp._num, first._blockMove = first, dp, 2, 1, false
+        checkTrue(Dr.start(dp) and Dr.isActive(1) and not Dr.isActive(0), "(pad-split) 第二位的自駕啟動")
+    end
+    local function second(on, label)
+        poll()
+        driveTick(dp, dveh)
+        checkEq(Dr.isActive(1), on, "(pad-split) " .. label)
+    end
+    armSecond()
+    checkFalse(dveh:isKeyboardControlled(), "(pad-split) 前提：這台不是第一位玩家的車")
+    for _, key in ipairs({ "Left", "Right", "Forward", "Backward", "Brake" }) do
+        drive.keys[key] = true
+        second(true, "第一位按 " .. key .. "：第二位照開")
+        drive.keys[key] = nil
+    end
+    other.rt, other.lt, other.b = true, true, true
+    second(true, "第一位的手把三個鍵都按著：第二位照開")
+    checkTrue(Dr.steersFor(dp), "(pad-split) 第一位的手把按著：第二位還能看書")
+    pad.rt = true
+    second(false, "第二位按自己的 RT：交還")
+    armSecond()
+    drive.focus[0], other.b, pad.b = ui(), true, true
+    second(false, "第一位按 B 關介面，不影響第二位的 B：交還")
+    armSecond()
+    drive.focus[1], pad.b = ui(), true
+    second(true, "第二位自己開著介面按 B：照開")
+    drive.focus[1] = nil
+    second(true, "第二位的介面關掉、手指沒放：不算")
+    -- 第一位開世界地圖：引擎把兩位都鎖住。那是別人的介面，地圖關掉後還按著的 B 車子真的收到＝算
+    armSecond()
+    first._blockMove, dp._blockMove, drive.focus[0], pad.b = true, true, ui(), true
+    ISWorldMap_instance = { playerNum = 0, isReallyVisible = function() return true end }
+    second(true, "第一位開著世界地圖時第二位按 B（引擎不讀）：照開")
+    first._blockMove, dp._blockMove, drive.focus[0], ISWorldMap_instance = false, false, nil, nil
+    second(false, "第一位的地圖關掉、第二位還按著 B：交還")
+    Dr.stop(1, nil)
+    players[0], players[1], activePlayers, dp._num = dp, nil, 1, 0
+
+    -- 重算路線（建表）那幾幀：短按也交還；選了放手恢復的，恢復後把表建完再開
+    local stepBuild = MDADFollower.stepBuild
+    arm("(pad-build)")
+    s.mode, MDADFollower.stepBuild = "build", function() return false end
+    tick(true, "(pad-build) 建表中沒按：照開")
+    drive.focus[0], pad.b = ui(), true
+    tick(true, "(pad-build) 建表中按 B 關介面：照開")
+    drive.focus[0], pad.b, pad.lt = nil, nil, true
+    tick(false, "(pad-build) 建表中按 LT：當幀交還")
+    -- 真的換一條路線：表每幀只建一格，建到一半按 LT
+    drive.resumeMs = 2000
+    MDADFollower.stepBuild = stepBuild
+    arm("(pad-build-resume)")
+    MDADFollower.stepBuild = function(profile) return stepBuild(profile, 1) end
+    drive.nav.route, s.waitTickMs = newRoute(40, 0, 0, 4, 0), nowMs
+    nowMs = nowMs + 300
+    tick(true, "(pad-build-resume) 換路線")
+    checkTrue(s.mode == "build" and s.buildPauseMs == nowMs, "(pad-build-resume) 前提：表沒建完、記著停等暫停的起點（"
+        .. tostring(s.mode) .. "）")
+    pad.lt = true
+    tick(true, "(pad-build-resume) 按 LT")
+    checkEq(s.mode, "yield", "(pad-build-resume) 按 LT：讓位、不結束")
+    pad.lt = nil
+    tick(true, "(pad-build-resume) 放開")
+    nowMs = nowMs + 1000
+    tick(true, "(pad-build-resume) 1 秒後")
+    checkEq(s.mode, "yield", "(pad-build-resume) 倒數沒滿：還在讓位")
+    nowMs = nowMs + 1100
+    tick(true, "(pad-build-resume) 2 秒後")
+    checkEq(s.mode, "build", "(pad-build-resume) 恢復：表還沒建完，接著建")
+    checkTrue(s.waitAccumMs == 0 and s.waitTickMs == 0, "(pad-build-resume) 讓位那段沒有補進停等預算（實得 "
+        .. tostring(s.waitAccumMs) .. "、" .. tostring(s.waitTickMs) .. "）")
+    for _ = 1, 2000 do
+        if s.mode ~= "build" then break end
+        poll()
+        driveTick(dp, dveh)
+    end
+    checkTrue(s.mode == "follow" and s.profile.ready == true and Dr.isActive(0), "(pad-build-resume) 建完就跟線（"
+        .. tostring(s.mode) .. "）")
+    MDADFollower.stepBuild = stepBuild
+    -- 新路線的表已經建好、還沒跑收尾的那一幀就讓位：恢復後補一次收尾，telemetry 的 route ready 恰好一筆
+    arm("(pad-ready)")
+    local oldEvent, oldSample, ready = MDADDiagnostics.event, MDADDiagnostics.sample, { route = 0, dyn = 0 }
+    MDADDiagnostics.sample = function() return true end
+    MDADDiagnostics.event = function(_, name, a)
+        if a and a.phase == "ready" and ready[name] then ready[name], ready.ms = ready[name] + 1, name == "dyn" and a.ms or ready.ms end
+    end
+    s.diag, s.mode, s.routeReadyEventPending = true, "build", true
+    pad.lt = true
+    tick(true, "(pad-ready) 按 LT")
+    checkEq(s.mode, "yield", "(pad-ready) 前提：讓位")
+    pad.lt = nil
+    tick(true, "(pad-ready) 放開")
+    nowMs = nowMs + 2100
+    for _ = 1, 3 do tick(true, "(pad-ready) 恢復") end
+    checkEq(s.mode, "follow", "(pad-ready) 恢復後跟線")
+    checkTrue(ready.route == 1 and ready.dyn == 0, "(pad-ready) 收尾事件恰好一筆（route " .. ready.route .. "、dyn " .. ready.dyn .. "）")
+    -- 重建限速表：先建 40 ms、讓位 2.1 秒、再建 30 ms＝70 ms，讓位那段不算、前面那段不能丟
+    arm("(pad-rebuild)")
+    s.diag, s.mode, s.rebuildStartMs, ready.dyn = true, "build", nowMs, 0
+    MDADFollower.invalidateDynamics(s.profile)
+    MDADFollower.stepBuild = function() return false end
+    tick(true, "(pad-rebuild) 開始重建")
+    nowMs = nowMs + 40
+    pad.lt = true
+    tick(true, "(pad-rebuild) 40 ms 後按 LT")
+    checkEq(s.mode, "yield", "(pad-rebuild) 前提：讓位")
+    pad.lt = nil
+    tick(true, "(pad-rebuild) 放開")
+    nowMs = nowMs + 2100
+    tick(true, "(pad-rebuild) 恢復")
+    checkEq(s.mode, "build", "(pad-rebuild) 恢復：接著建")
+    nowMs = nowMs + 30
+    MDADFollower.stepBuild = stepBuild
+    for _ = 1, 50 do
+        if s.mode == "build" then tick(true, "(pad-rebuild) 30 ms 後接著建") end
+    end
+    checkTrue(ready.dyn == 1 and ready.ms == 70, "(pad-rebuild) 建表耗時＝讓位前後加起來 70 ms（實得 " .. tostring(ready.ms) .. "）")
+    MDADDiagnostics.event, MDADDiagnostics.sample = oldEvent, oldSample
+    -- 等新站的路線（TRIP.waitRetarget 自己的接手判斷）
+    drive.resumeMs = 0
+    arm("(pad-retarget)")
+    pad.rt, s.retargetUntil, s.nextRouteMs = true, nowMs + 5000, nowMs + 5000
+    tick(false, "(pad-retarget) 等新路線時按 RT：交還")
+
+    Dr.stop(0, nil)
+    drive.pads, drive.focus, drive.resumeMs, Dr.padB, Dr.padUi = {}, {}, oldResume, {}, {}
+    dp._pad, dp._blockMove, dp._num, dp._aiming, dp._hand, dp._hand2 = nil, nil, 0, nil, nil, nil
+end
+drive.scenarioPadTakeover()
 
 -- =====================================================================
 -- 總結
