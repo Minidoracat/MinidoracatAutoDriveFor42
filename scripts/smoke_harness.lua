@@ -31576,7 +31576,7 @@ function drive.bendSwing(c)
     MDADDiagnostics.sample, MDADDiagnostics.shouldSample, MDADDiagnostics.event = realSample, realWant, realEvent
     r.len = st.dodging and fs.offD - fs.offC
     r.off, r.tier, r.cap = st.dodging and fs.offL or nil, tostring(st.dodgeTier), st.swingCap
-    r.clr = st.dodgeMargin and st.dodgeNeed and st.dodgeMargin + st.dodgeNeed - 0.9
+    r.clr = st.dodgeMargin and st.dodgeNeed and st.dodgeMargin + math.max(st.dodgeNeed - 0.9, 0.05) -- 線離東西實際多遠：掃掠最少留 0.05
     local a, b = len, len -- 弧的頭尾；沒有弧＝90 度那個折點
     for i = 1, p.n - 1 do if p.segKind[i] == MDADDynamics.SEG_ARC then a, b = a == len and p.s[i] or a, p.s[i + 1] end end
     -- 別的帽都當 200、車在弧長 sk 時的繞行帽：弧前 25 m 到弧後 12 m 的最低與最高、弧前 30 m、過了弧後 12 m
@@ -31639,16 +31639,19 @@ function drive.scenarioSwing()
         r, r0 = run(23 * g, 5, 2.4, 0, 8), run(23 * g, 5, 2.4, 0, 8, { n = 0 })
         checkTrue(r0.tier == "plan" and r.tier == "plan-lean" and (r.off - r0.off) * g > 0, "(swing-lean) " .. who
             .. "首候選一次就過的也要挪（" .. r.txt .. "；不挪 " .. r0.txt .. "）")
-        -- 後面還停著一台，切回原車道時會經過它：挪了會離它更近、又不到 0.4 m＝不挪；本來就那麼近、挪不挪都一樣＝照挪
+        -- 後面還停著一台，切回原車道時會經過它：挪了會離它更近、又不到 0.55 m＝不挪；本來就那麼近、挪不挪都一樣＝照挪
         r, r0 = run(23 * g, 5, 2.4, 0, 10, { post = { 26, 1.8 } }), run(23 * g, 5, 2.4, 0, 10, { post = { 26, 1.8 }, n = 0 })
         checkTrue(not r.lean and r.off == r0.off and r.off == -1.25 * g and r.cap ~= nil, "(swing-back) " .. who .. "挪了離後面那台更近：不挪、只放慢（"
             .. r.txt .. "；不挪 " .. r0.txt .. "）")
         r, r0 = run(23 * g, 5, 2.2, 0, 10, { post = { 34, 2.1 } }), run(23 * g, 5, 2.2, 0, 10, { post = { 34, 2.1 }, n = 0 })
         checkTrue(r.lean and r.off == r0.off + 0.25 * g, "(swing-back) " .. who .. "後面那台本來就近：照挪（" .. r.txt .. "；不挪 " .. r0.txt .. "）")
-        -- 挪了離貨車變近：還有 0.4 m 照挪，不到就不挪；不到 0.4 m 但兩側都變寬（本來貼著圍籬）也照挪
-        r, r0 = run(23 * g, 7, 2.0, 0, 8), run(23 * g, 7, 2.0, 0, 8, { n = 0 })
-        checkTrue(r.lean and r.off == r0.off + 0.25 * g and r.clr < r0.clr and r.clr >= T.SWING_SIDE_M, "(swing-side) " .. who
-            .. "離貨車變近但還有 0.4 m：照挪（" .. r.txt .. "；不挪 " .. r0.txt .. "）")
+        -- 挪了離貨車變近：還有 0.55 m 照挪，不到就不挪；不到 0.55 m 但兩側都變寬（本來貼著圍籬）也照挪
+        r, r0 = run(23 * g, 4, 2.4, 0, 10), run(23 * g, 4, 2.4, 0, 10, { n = 0 })
+        checkTrue(r.lean and r.off == r0.off + 0.5 * g and r.clr < r0.clr and r.clr >= T.SWING_SIDE_M, "(swing-side) " .. who
+            .. "離貨車變近但還有 0.55 m：照挪（" .. r.txt .. "；不挪 " .. r0.txt .. "）")
+        r, r0 = run(30 * g, 3, 2.6, 0, 10), run(30 * g, 3, 2.6, 0, 10, { n = 0 }) -- 貼身檔（掃掠只先扣 0.05 m）一樣看實際淨距
+        checkTrue(r.lean and r.off == r0.off + 0.25 * g and r.clr < 0.7 and r.clr >= T.SWING_SIDE_M, "(swing-side) " .. who
+            .. "貼身檔挪完還有 0.55 m：照挪（" .. r.txt .. "；不挪 " .. r0.txt .. "）")
         -- 半徑不到 10 m 的彎（60 度，8.7 m）車跟不住線：不挪，只放慢；55 度（10.2 m）照挪
         r, r0 = run(60 * g, 5, 2.2, 0, 8), run(55 * g, 5, 2.2, 0, 8)
         checkTrue(not r.lean and r.cap < 15 and r0.lean and r0.cap > 18, "(swing-tight) " .. who .. r.txt .. "；55 度 " .. r0.txt)
@@ -31666,12 +31669,20 @@ function drive.scenarioSwing()
     end
     local r, r0, st = run(23, 5, 2.0, 0, 8), run(23, 5, 2.0, 0, 8, { n = 0 })
     checkTrue(r.lean and r.off == r0.off + 0.25 and r.clr > r0.clr and r.clr < T.SWING_SIDE_M,
-        "(swing-side) 不到 0.4 m 但比不挪寬：照挪（" .. r.txt .. "；不挪 " .. r0.txt .. "）")
+        "(swing-side) 不到 0.55 m 但比不挪寬：照挪（" .. r.txt .. "；不挪 " .. r0.txt .. "）")
+    -- 第二格跟第一格比，不是跟沒挪的比：第一格把最近的地方從 0.2 拉到 0.42，第二格又縮回 0.25 m 就停在第一格
+    local realGap, base = Dr.lineGap, nil
+    Dr.lineGap = function(_, _, _, _, _, _, _, _, _, offL) base = base or offL; return ({ [0] = 0.2, [0.25] = 0.42, [0.5] = 0.25 })[offL - base] end
+    r = run(45, 5, 2.2, 0, 10)
+    Dr.lineGap = realGap
+    checkTrue(r.lean and r.off == base + 0.25, "(swing-side) 第二格比第一格窄：停在第一格（" .. r.txt .. "）")
+    r = run(23, 4, 2.6, 0, 10)
+    checkTrue(r.lean and r.off == -0.75 and r.clr >= T.SWING_SIDE_M, "(swing-side) 第二格離貨車更近、但還有 0.55 m：照挪兩格（" .. r.txt .. "）")
     r, T.SWING_SIDE_M = run(23, 3, 2.2, 0, 10), 0.3
     r0, T.SWING_SIDE_M = run(23, 3, 2.2, 0, 10), realSide
     checkTrue(not r.lean and r.cap == 12 and r0.lean and r0.clr < r.clr and r0.clr < realSide,
-        "(swing-side) 再挪離貨車不到 0.4 m：不挪、放慢（" .. r.txt .. "；門檻 0.3 " .. r0.txt .. "）")
-    -- 承諾時看不遠、回線段很短，往前開看得更遠才拉長（Drive.extendDodgeExit）。急彎裡拉長後離兩側不到 0.4 m、又比現在近就不拉：
+        "(swing-side) 再挪離貨車不到 0.55 m：不挪、放慢（" .. r.txt .. "；門檻 0.3 " .. r0.txt .. "）")
+    -- 承諾時看不遠、回線段很短，往前開看得更遠才拉長（Drive.extendDodgeExit）。急彎裡拉長後離兩側不到 0.55 m、又比現在近就不拉：
     -- 車會在彎外側待更久
     r = run(45, 3, 2.4, 0, 10, { len = 76, ahead = 5 })
     checkTrue(r.lean and r.len0 < 20 and r.len == r.len0, "(swing-ext) 拉長會更貼圍籬：不拉（" .. r.txt .. " 回線段 " .. tostring(r.len0) .. "→" .. tostring(r.len) .. "）")
@@ -31681,6 +31692,27 @@ function drive.scenarioSwing()
         r = run(q[1], q[2], q[3], 0, 10, { len = 76, ahead = 5, tow = q[4] })
         checkTrue(r.len0 < 20 and r.len > r.len0 + 4 and #r.held == 0, "(swing-ext) " .. k .. "：照舊拉長（" .. r.txt .. " 回線段 " .. tostring(r.len0)
             .. "→" .. tostring(r.len) .. "）")
+    end
+    -- 線離東西實際多遠（Drive.lineGap）：一條沿 +x 的直線、旁邊一個點，幾何上離車側多遠就回多少，不管承諾檔位、點大點小；疊到＝0。
+    -- 車身中心偏一邊（centerOfMassX）時和彎外側的淨距（Drive.swingRoom）同一套算法
+    r, st = run(23, 5, 2.4, 0, 8)
+    local sen, vp, lx, ly = st.sensor, st.vehicleProfile, {}, {}
+    for k = 1, 31 do lx[k], ly[k] = 71 + k, 59 end
+    sen.hardN = 1
+    local function gapTo(side, gap, big, com) -- side：1＝左（−y）、−1＝右；gap：離車側（車身中心在線上時）多遠
+        vp.centerOfMassX, sen.hardB[1], sen.hardR[1] = com or 0, 0, big or 0.05
+        sen.hardX[1], sen.hardY[1], sen.hardS[1] = 85, 59 - side * (vp.halfW + sen.hardR[1] + gap), 81
+        return Dr.lineGap(st, lx, ly, 31, 68, 98, 68, 70, 97, -1, "t", 1), Dr.swingRoom(st, side, 68, 98, lx, ly, 31, 68, 98)
+    end
+    checkNear(st.dodgeNeed, 1.1, 1e-9, "(swing-gap) 對照：一般檔，掃掠先扣 0.2 m")
+    for _, f in ipairs({ { 0.1 }, { 0.3 }, { 0.3, 0.5 }, { 0.8, 0.5 } }) do
+        checkNear(gapTo(1, f[1], f[2]), f[1], 1e-6, "(swing-gap) 離車側 " .. f[1] .. " m、點半徑 " .. (f[2] or 0.05))
+    end
+    checkEq(gapTo(1, -0.1), 0, "(swing-gap) 疊到 0.1 m：0，不是 0.1")
+    for side = 1, -1, -2 do
+        local gap, room = gapTo(side, 0.6, nil, 0.2)
+        checkNear(gap, 0.6 - 0.2 * side, 1e-6, "(swing-gap) 車身往左偏 0.2 m，東西在" .. (side == 1 and "左" or "右"))
+        checkNear(room, gap, 1e-6, "(swing-gap) 彎外側的淨距和掃掠一樣")
     end
     -- 建不出圓弧的 90 度折點：頂點前 25 m 到後 12 m 放慢
     r, st = run(-90, 7, 2.0, 0, 8)
@@ -31734,21 +31766,38 @@ function drive.scenarioSwing()
         got.ok = realNear(s, a, b, c, l, ...)
         s.dodgeTight = false; got.wide = realNear(s, a, b, c, l, ...); s.dodgeTight = true
         s.pushBanL = 0; got.push = realNear(s, a, b, c, l, ...); s.pushBanL = nil
-        local fd, zg, thin, plan = Dr.fallbackDegraded, Dr.zombieLineGap, T.DODGE_THIN_M, MDADCorridor.plan
+        local fd, zg, thin, plan = Dr.fallbackDegraded, Dr.zombieLineGap, T.SWING_NEAR_M, MDADCorridor.plan
         local nb = s.stayNextB
         s.stayNextB = 7
         Dr.fallbackDegraded = function() s.stayNextB = 99; return true end; got.stay = realNear(s, a, b, c, l, ...); Dr.fallbackDegraded = fd
         got.nextB, s.stayNextB = s.stayNextB, nb
         Dr.zombieLineGap = function() return -0.1 end; got.zombie = realNear(s, a, b, c, l, ...)
         Dr.zombieLineGap = function() return 0.1 end; got.zombieFar = realNear(s, a, b, c, l, ...); Dr.zombieLineGap = zg
-        local bend = Dr.lastSharpBend
-        Dr.lastSharpBend = function() return 0 end; got.bend = realNear(s, a, b, c, l, ...); Dr.lastSharpBend = bend
-        T.DODGE_THIN_M = 9; got.thin = realNear(s, a, b, c, l, ...); T.DODGE_THIN_M = thin
+        local bend, once, asked = Dr.lastSharpBend, Dr.sweepFallbacksOnce, false
+        got.swept = 0
+        Dr.sweepFallbacksOnce = function(...) got.swept = got.swept + 1; return once(...) end
+        Dr.lastSharpBend = function() return 0 end; got.bend = realNear(s, a, b, c, l, ...)
+        Dr.sweepFallbacksOnce = once
+        Dr.lastSharpBend = function(...) if asked then return 0 end; asked = true; return bend(...) end -- 塑形把線頭移到彎後面
+        got.gone = realNear(s, a, b, c, l, ...); Dr.lastSharpBend = bend
+        local _, _, xb, xc, _, xo, _, xN, xS0 = realNear(s, a, b, c, l, ...) -- 門檻是保持段離東西實際多遠
+        local gap = Dr.lineGap(s, s.tmpOvX, s.tmpOvY, xN, xS0, s.tmpOvEndS, xb, xb, xc, xo, "t", 1)
+        T.SWING_NEAR_M = gap - 0.01; got.thinOk = realNear(s, a, b, c, l, ...)
+        T.SWING_NEAR_M = gap + 0.01; got.thin = realNear(s, a, b, c, l, ...); T.SWING_NEAR_M = thin
         local room, side = Dr.swingRoom, nil -- 這個彎 R 14：12 km/h 往外甩 0.2 m
         Dr.swingRoom = function() return side end
         s.tow = {}; got.tow = realNear(s, a, b, c, l, ...); s.tow = nil
         got.open, side = realNear(s, a, b, c, l, ...), 0.62; got.sideOk, side = realNear(s, a, b, c, l, ...), 0.58
-        got.side = realNear(s, a, b, c, l, ...); Dr.swingRoom = room
+        got.side = realNear(s, a, b, c, l, ...)
+        -- 線上有兩個急彎、窄的是前面那個
+        Dr.lastSharpBend = function(p, sa, sd)
+            local g, from, to, R = bend(p, sa, sd)
+            if g == 0 and sd > 20 then return 1, 20, 40, 14 end
+            return g, from, to, R
+        end
+        Dr.swingRoom = function(_, _, from) return from == 20 and side or nil end
+        got.first, side = realNear(s, a, b, c, l, ...), 0.62; got.firstOk = realNear(s, a, b, c, l, ...)
+        Dr.lastSharpBend, Dr.swingRoom = bend, room
         local same
         MDADCorridor.plan = function(...) local m, x, y, z, w, o = plan(...); same = o; return m, x, y, z, w, o end
         realNear(s, a, b, c, l, ...)
@@ -31758,9 +31807,10 @@ function drive.scenarioSwing()
     end
     drive.bendSwing({ turn = 45, van = { 5, 2.0, 0.06 }, f0 = 8 })
     Dr.nearSweep = realNear
-    checkTrue(got.ok == true and got.zombieFar == true and got.open == true and got.sideOk == true, "(swing-near) 原樣收、殭屍離線夠遠也收、彎外側沒東西或夠遠也收")
-    checkEq(got.nextB, 7, "(swing-near) 沒收就不留下它看到的下一群")
-    for _, k in ipairs({ "wide", "push", "tow", "stay", "zombie", "thin", "side", "bend", "same" }) do checkEq(got[k], false, "(swing-near) 不收：" .. k) end
+    checkTrue(got.ok == true and got.zombieFar == true and got.open == true and got.sideOk == true and got.firstOk == true and got.thinOk == true,
+        "(swing-near) 原樣收、殭屍離線夠遠也收、彎外側沒東西或夠遠也收、離東西剛好夠也收")
+    checkEq(got.nextB .. " " .. got.swept, "7 0", "(swing-near) 沒收就不留下它看到的下一群；線上沒有急彎就不多掃")
+    for _, k in ipairs({ "wide", "push", "tow", "stay", "zombie", "thin", "side", "bend", "gone", "first", "same" }) do checkEq(got[k], false, "(swing-near) 不收：" .. k) end
     -- 急彎怎麼認：兩個反向的弧各算一個；沒有圓弧的折點歸前一段；19 度以下不算
     local A = MDADDynamics.SEG_ARC
     local p = { ready = true, n = 8, s = { 0, 40, 45, 50, 90, 95, 100, 140 }, segKind = { 0, A, A, 0, A, A, 0 }, segH = { 0, 0.2, 0.5, 0.7, 0.5, 0.2, 0 },
@@ -31784,7 +31834,7 @@ function drive.scenarioSwing()
     checkNear(0.12 * (v / 3.6) ^ 1.5 / math.sqrt(17.8), 0.65, 1e-9, "(swing-kmh) 淨距 0.95、半徑 17.8（" .. v .. "）")
     checkEq(Dr.swingKmh(0.4, 10) .. " " .. Dr.swingKmh(-1, 10), "12 12", "(swing-kmh) 最慢 12、淨距不夠也一樣")
     -- 彎外側的淨距：只看外側、只看那一段、線外的不算；整格方塊用半邊
-    local s = { fstate = { ovX = {}, ovY = {} }, vehicleProfile = { halfW = 0.9 },
+    local s = { fstate = { ovX = {}, ovY = {} }, vehicleProfile = { halfW = 0.9, centerOfMassX = 0 },
         sensor = { hardN = 4, hardS = { 10, 10, 30, 60 }, hardX = { 10, 10, 30, 60 }, hardY = { -3, 2, -2, -1 }, hardR = { 0.5, 0.3, 0.5, 0 },
             hardB = { 0, 0, 0.5, 0 }, frameEwmaMs = 17 } }
     for k = 1, 41 do s.fstate.ovX[k], s.fstate.ovY[k] = (k - 1) * MDADFollower.OV_STEP, 0 end
@@ -31816,7 +31866,7 @@ function drive.scenarioSwing()
     for k = 1, 281 do s.fstate.ovX[k], s.fstate.ovY[k] = k - 1, 0 end
     s.sensor.hardN, s.sensor.hardS, s.sensor.hardX, s.sensor.hardY, s.sensor.hardB = 3, { 42, 122, 200 }, { 42, 122, 200 }, { -2, 2, 0 }, { 0, 0, 0 }
     local zones, count = Dr.swingZones, 0
-    Dr.swingZones = function(x) count = count + 1; return zones(x) end
+    Dr.swingZones = function(...) count = count + 1; return zones(...) end
     local function lim(sk, snap) -- snap：來了一張新的完成快照
         s.lastSNow = sk
         if snap or s.sensor.stamp == nil then s.sensor.stamp = (s.sensor.stamp or 0) + 1 end
@@ -31832,7 +31882,17 @@ function drive.scenarioSwing()
         lim(42)
         checkEq(count, 1 + i, "(swing-zone) 換線要重算：" .. f)
     end
-    s.fstate.ovS0, s.fstate.ovEndS = 0, 280
+    -- 過了第一個彎（弧長 40）才改出口：線從車位 45 重建，彎不在線上了，尾段（到 52）還是要守；新的承諾從 45 開始就不算
+    local function rebuilt() return lim(45) .. " " .. lim(52) .. " " .. (lim(53) > 12 and "放" or "壓") end
+    s.swingS0, s.fstate.ovS0, s.fstate.ovEndS = nil, 0, 280
+    lim(39)
+    s.fstate.ovS0 = 45
+    checkEq(rebuilt(), "12 12 放", "(swing-zone) 過彎後改出口：尾段照守")
+    s.fstate.ovS0 = 52.5
+    checkEq(lim(52.5) > 12, true, "(swing-zone) 過了尾段才改出口：不再守")
+    s.swingS0, s.fstate.ovS0, s.sensor.hardS[1] = nil, 45, 50
+    checkEq(lim(45) > 12, true, "(swing-zone) 過彎後才開始的承諾：那個彎不算，前面還有東西也一樣")
+    s.swingS0, s.fstate.ovS0, s.sensor.hardS[1] = nil, 0, 42
     local function fresh(sk) s.fstate.offL = s.fstate.offL - 1; return lim(sk or 42, true) end -- 換一條線重來
     s.gearCap = 12
     fresh()
