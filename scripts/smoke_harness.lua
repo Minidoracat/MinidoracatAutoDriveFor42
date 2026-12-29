@@ -31575,6 +31575,7 @@ function drive.bendSwing(c)
     end
     MDADDiagnostics.sample, MDADDiagnostics.shouldSample, MDADDiagnostics.event = realSample, realWant, realEvent
     r.len = st.dodging and fs.offD - fs.offC
+    r.shape = string.format("%.6f %.6f %.6f %.6f %.6f", st.dodgeSpaceBaseCap or -1, st.dodgeShapeDl or -1, st.dodgeEntryLength or -1, st.dodgeExitDl or -1, st.dodgeExitLength or -1) -- 側移的速度帽用的
     r.off, r.tier, r.cap = st.dodging and fs.offL or nil, tostring(st.dodgeTier), st.swingCap
     r.clr = st.dodgeMargin and st.dodgeNeed and st.dodgeMargin + math.max(st.dodgeNeed - 0.9, 0.05) -- 線離東西實際多遠：掃掠最少留 0.05
     local a, b = len, len -- 弧的頭尾；沒有弧＝90 度那個折點
@@ -31684,7 +31685,7 @@ function drive.scenarioSwing()
         Dr.lineGap = realGap
         local k = whole and "（整條線）" or "（平行段）"
         checkTrue(asked[0.5] and r.lean and r.off == base + 0.25, "(swing-side) 第二格比第一格窄：試過、停在第一格" .. k .. r.txt)
-        checkEq(table.concat({ r.txt, r.line, r.len0, r.before }, " "), table.concat({ r0.txt, r0.line, r0.len0, r0.before }, " "),
+        checkEq(table.concat({ r.txt, r.line, r.len0, r.before, r.shape }, " "), table.concat({ r0.txt, r0.line, r0.len0, r0.before, r0.shape }, " "),
             "(swing-side) 退回的就是只挪一格的那條" .. k)
         checkTrue(math.abs(r.line - r.off) < 0.01, "(swing-side) 實際開的線也是第一格" .. k .. r.line)
     end
@@ -31941,6 +31942,17 @@ function drive.scenarioSwing()
     s.sensor.hardY[1] = -2
     checkTrue(wide > 30, "(swing-zone) 對照：還沒看到東西時不限速（" .. wide .. "）")
     checkEq(lim(46, true) .. " " .. lim(52) .. " " .. (lim(53) > 12 and "放" or "壓"), "12 12 放", "(swing-zone) 改出口後尾段才看到的東西")
+    -- 圓弧（弧長 40 到 54）開到一半才改出口：東西在開過的那段、不在新線上了，帽照樣留著；開到一半才開始的承諾，前面那段照算
+    s.profile = { ready = true, n = 6, s = { 0, 40, 47, 54, 120, 160 }, segKind = { 0, MDADDynamics.SEG_ARC, MDADDynamics.SEG_ARC, 0, 0 },
+        segH = { 0, 0.2, 0.6, 0.8, 0.8 }, filletRadius = { 0, 18, 18, 0, 0 }, curveV = { 30, 30, 30, 30, 30, 30 } }
+    local function mid() return lim(47) .. " " .. lim(66) .. " " .. (lim(67) > 12 and "放" or "壓") end
+    s.swingS0, s.fstate.ovS0, s.sensor.hardS[1], s.sensor.hardY[1] = nil, 0, 42, -1.5
+    lim(39)
+    s.fstate.ovS0 = 47
+    checkEq(mid(), "12 12 放", "(swing-zone) 彎開到一半改出口：帽照留")
+    s.swingS0, s.sensor.hardS[1] = nil, 50
+    checkEq(mid(), "12 12 放", "(swing-zone) 彎開到一半才開始的承諾")
+    s.profile, s.sensor.hardY[1] = p, -2
     -- 還沒開始側移（offA 之前）就過完的彎跟平常一樣開；還在上一段繞行的車道上（停留、鏈式）從車位就算
     s.fstate.ovS0, s.sensor.hardS[1] = 0, 42
     local function first(a, key)

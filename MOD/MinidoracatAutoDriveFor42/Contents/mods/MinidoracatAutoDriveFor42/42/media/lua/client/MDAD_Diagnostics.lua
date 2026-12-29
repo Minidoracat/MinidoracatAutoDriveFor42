@@ -1501,7 +1501,7 @@ local function encodePhys(phys)
     addNum("dodgeNextStopS", "dodgeNextStopS")
     addNum("dodgeNextCap", "dodgeNextCap")
     addNum("dodgeEnvN", "dodgeEnvN")
-    addNum("swingCap", "swc")         -- issue #23：承諾線經過的急彎裡最低的出彎限速（逐點帽的一項；沒有急彎＝沒有這鍵）
+    addNum("swingCap", "swc")         -- issue #23：承諾線經過的急彎裡最低的出彎限速（Drive.swingLimit；沒有急彎＝沒有這鍵）
     addNum("dodgeNextX", "dodgeNextX")
     addNum("dodgeNextY", "dodgeNextY")
     addNum("dodgeNextR", "dodgeNextR")

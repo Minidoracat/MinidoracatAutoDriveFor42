@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1229zb"
+Drive.REV = "1229zc"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -13759,7 +13759,8 @@ end
 -- s.swingCap＝低於檔位帽的最低一個（沒有＝nil；樣本 swc）。照彎本來的車速甩不到彎外側的東西就不登記；內側窄不算，放慢沒有用：車越慢
 -- 越往彎內切。還沒開始側移就過完的彎不管（跟平常過彎一樣）；車還在上一段繞行的車道上（停留、鏈式）＝從車位就算側移。
 -- 同一條線上每個彎的帽只降不升（s.swingKept，1e9＝不用壓）：畫面忽快忽慢、帶緣的點時有時無時，彎前的帽不會反覆開關。換了線（newLine）
--- 前面的彎重算；同一次承諾裡已經過去的彎不在新線上（改出口＝從車位重建），車卻還在往外甩，帽留到尾段走完、尾段新看到的東西也照算。
+-- 還沒進去的彎重算；同一次承諾裡已經進去的彎，開過的那段不在新線上了（改出口＝從車位重建），車卻還在往外甩：帽留到尾段走完、新線上
+-- 看到的東西也照算。
 function Drive.swingZones(s, newLine)
     local p, fs, z, n, low = s.profile, s.fstate, s.swingZ, 0, nil
     if z == nil then z = {}; s.swingZ = z end
@@ -13769,7 +13770,7 @@ function Drive.swingZones(s, newLine)
         local g, b, e, R, v0 = Drive.sharpBend(p, i)
         local arc, stop = p.s[b], p.s[e + 1] -- 帽用弧長記：換圓角窗（Drive.filletSlideSwap）時線留著，剖面的索引會整批平移
         local cap = s.swingKept[arc]
-        if stop > fs.ovS0 and (newLine or cap == nil) then
+        if cap == nil and stop > fs.ovS0 or newLine and arc > fs.ovS0 then
             cap = (stop > fs.offA or s.dodgeStay or s.laneChained) and 1e9 or nil
         end
         if g ~= 0 and cap then
