@@ -6,6 +6,7 @@
 2	client/MDAD_Diagnostics.lua|copiedNotice|1<2
 8	client/MDAD_Diagnostics.lua|put|2<3
 2	client/MDAD_Diagnostics.lua|writeText|2<3
+1	client/MDAD_Driver.lua|adoptIf|2~12|Drive.nearSweep
 2	client/MDAD_Driver.lua|adoptIf|2~12|Drive.zombieSweep
 3	client/MDAD_Driver.lua|adoptIf|2~12|sweepWithFallbacks
 1	client/MDAD_Driver.lua|announce|2<3
@@ -19,6 +20,7 @@
 13	client/MDAD_Driver.lua|haloBad|2<3
 23	client/MDAD_Driver.lua|haloGood|2<3
 2	client/MDAD_Driver.lua|key|1<2
+2	client/MDAD_Driver.lua|lean|1~11|widen
 3	client/MDAD_Driver.lua|lineBandCovers|8<9
 1	client/MDAD_Driver.lua|profileRouteOf|5<8
 1	client/MDAD_Driver.lua|profileRouteOf|7~8|Drive.headingOf
@@ -41,7 +43,7 @@
 1	client/MDAD_Driver.lua|startSession|3<4
 37	client/MDAD_Driver.lua|stop|2<4
 4	client/MDAD_Driver.lua|stop|3<4
-2	client/MDAD_Driver.lua|stretch|1~11|widen
+3	client/MDAD_Driver.lua|stretch|1~11|lean
 6	client/MDAD_Driver.lua|stuckDetour|2<3
 1	client/MDAD_Driver.lua|summonCodeOf|1<2
 1	client/MDAD_Driver.lua|summonLineClear|6<7

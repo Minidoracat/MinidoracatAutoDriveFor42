@@ -31222,13 +31222,13 @@ drive.scenarioProofStop(true)
 --   那一塊（1222a：原本的 76.3, 36.6 在 16 個起步點只有 2 個成立，一輪掃描早一幀完成就整組紅）。mode：nil＝車輛；"rock"＝命中物不是車
 --   （proofHitTrack 收到 veh=false）；"wide"＝承諾餘裕不窄（武裝判定時把 m 看成 need）——後兩者帽不得出現、照原速度帳通過。
 --   #21（1228yd）：上面三種都是轉角窄線先停下找更寬的（Drive.thinFirst）停住約 1 秒才承諾＝真的停過。"rolling"＝把那條規則關掉，邊開邊
---   承諾同一台 van 旁的窄線；"start"＝先在 van 前約 38m 停一下，開走超過 PROOF_TIGHT_LEFT_M 才放行窄線承諾。這兩種在轉角照樣爬
---   （2026-12-29 使用者裁定先只修直路：急彎和 0.46.0 一樣，事件 why=arm 帶路線轉角 ka）；straight＝直路上同樣兩種，不得爬行，事件原因
---   not-stopped。直路版的 van 在 (130, 39)、右邊剩窄縫，掃描覆蓋不夠先不承諾（實機直路上的延後就是這種；這裡把 Drive.candidateCovered
---   壓住）：rolling 到 van 前 60m 才放行；mode＝nil 在 van 前 25m 停住才放行，照樣爬（轉角那份停過沒有都爬，看不出停過的有沒有照舊）。
+--   承諾同一台 van 旁的窄線；"start"＝先在 van 前約 38m 停一下，開走超過 PROOF_TIGHT_LEFT_M 才放行窄線承諾。這兩種一樣不得爬行，
+--   事件原因 not-stopped；急彎改由 Drive.swingZones 放慢（issue #23，(swing)）。straight＝直路上同樣兩種：van 在 (130, 39)、右邊剩窄縫，
+--   掃描覆蓋不夠先不承諾（實機直路上的延後就是這種；這裡把 Drive.candidateCovered 壓住）：rolling 到 van 前 60m 才放行；mode＝nil 在
+--   van 前 25m 停住才放行，照樣爬。
 --   "yield"／"retarget"＝停住後玩家碰一下鍵盤（讓位 2 秒恢復）／換目標：感知重掃、車還停在原地，照樣爬。
---   違規證明（temp/vp）：proofTightArm 不看停住處＝直路 rolling、start 紅；不看轉角＝轉角 rolling、start 紅；stillTrack 離開不忘＝
---   直路 start 紅；停住不記＝nil 紅；讓位或換目標清掉停下點＝yield／retarget 紅。
+--   違規證明（temp/vp）：proofTightArm 不看停住處＝rolling、start 紅；stillTrack 離開不忘＝start 紅；停住不記＝nil 紅；讓位或換目標
+--   清掉停下點＝yield／retarget 紅。
 function drive.scenarioProofTight(mode, straight)
     scenario("停下之後窄線經過命中的車：通過前壓 3 km/h、車尾過了解除"
         .. (mode and "（對照：" .. mode .. (straight and "，直路" or "") .. "）" or straight and "（直路）" or ""))
@@ -31239,10 +31239,10 @@ function drive.scenarioProofTight(mode, straight)
     local zoneMax, zoneMin, zoneReg, relF, relDodging = 0, math.huge, 0, nil, nil
     local moving = mode == "rolling" or mode == "start"
     local cut = mode == "yield" or mode == "retarget" -- 停住後中斷一次
-    local crawls = mode == nil or cut or moving and not straight
+    local crawls = mode == nil or cut
     local cutAt, resumed, tightEnd = nil, false, nil
-    local thin, oldEvent, slowest, commitV, tightWhy, tightWd, tightKa, startS, restX, restY =
-        T.CORNER_THIN_M, MDADDiagnostics.event, math.huge, 0, nil, nil, nil, nil, nil, nil
+    local thin, oldEvent, slowest, commitV, tightWhy, tightWd, startS, restX, restY =
+        T.CORNER_THIN_M, MDADDiagnostics.event, math.huge, 0, nil, nil, nil, nil, nil
     local vanX, vanY, hold, covered = straight and 130 or 76.8, straight and 39 or 36.5, moving or straight, Dr.candidateCovered
     if straight then
         Dr.candidateCovered = function(s, endS) return not hold and covered(s, endS) end
@@ -31250,7 +31250,7 @@ function drive.scenarioProofTight(mode, straight)
         T.CORNER_THIN_M = 0
     end
     MDADDiagnostics.event = function(_, n, a)
-        if n == "proof" and a.phase == "tight" then tightWhy, tightWd, tightKa = a.why, a.wd, a.ka end
+        if n == "proof" and a.phase == "tight" then tightWhy, tightWd = a.why, a.wd end
         if n == "proof" and a.phase == "tight-end" then tightEnd = a.why end
         if cutAt ~= nil and (n == "takeover" and a.phase == "resume" or n == "route" and a.phase == "cutover" and a.why == "target") then
             resumed = true
@@ -31339,9 +31339,6 @@ function drive.scenarioProofTight(mode, straight)
             .. string.format("（承諾時 %.1f、之前最低 %.2f km/h）", commitV, slowest))
         checkEq(tightWhy, crawls and "arm" or mode == "rock" and "not-vehicle" or mode == "wide" and "wide" or "not-stopped",
             tag .. "事件寫得出原因")
-        -- 轉角版面從右轉 85° 前承諾＝84.8，更早（前一個彎裡）＝129.8；停過的、不是車的、不窄的都不量
-        checkTrue(moving == (tightKa ~= nil) and (not moving or straight and tightKa == 0 or not straight and tightKa > 80),
-            tag .. "事件的 ka＝繞行線範圍內路線的轉角（" .. tostring(tightKa) .. "°）")
         checkTrue(cut == resumed, tag .. "前置：停住後" .. (cut and "真的中斷又恢復過" or "沒有中斷"))
         if crawls then
             checkTrue(armed and sawCap, tag .. "窄線經過命中的車：武裝、capReason proof-tight")
@@ -31351,8 +31348,7 @@ function drive.scenarioProofTight(mode, straight)
             checkTrue(relDodging == true and relF ~= nil and relF < -pass and relF > -pass - 0.3,
                 tag .. "承諾中、車尾越過命中點 PROOF_TIGHT_PASS_M 才解除（解除時命中點在車心前 " .. tostring(relF) .. "m）")
             local wd = restX ~= nil and math.sqrt((restX - stopX) ^ 2 + (restY - stopY) ^ 2) or -99
-            checkTrue((tightWd == nil) == moving and (moving or math.abs(tightWd - wd) < 0.1),
-                tag .. "事件的 wd＝停住的車位到停下點、開走之後才承諾的沒有（"
+            checkTrue(tightWd ~= nil and math.abs(tightWd - wd) < 0.1, tag .. "事件的 wd＝停住的車位到停下點（"
                 .. string.format("%.2f，另外量 %.2f m）", tightWd or -1, wd))
             -- 倒車停妥、還有 0.8 km/h 就交回跟線：當場記新車位，不能把舊的忘掉又沒記到新的；停在判堵停點的旗標沿用
             st.mode, st.settleUntil, st.unstickStartedAt, st.unstickX, st.unstickY = "settle", 1e15, nowMs, dveh._x, dveh._y
@@ -31375,30 +31371,10 @@ function drive.scenarioProofTight(mode, straight)
     if mode ~= nil or straight then MDADDiagnostics.event = oldEvent return end
     -- 單元：武裝條件與解除（承諾換線／釋放／車尾越過）。path＝承諾前每幀的 { 車心 x, y, 車速表 km/h, 判堵（true＝已開到停點、
     -- "far"＝還沒到停點、"old"＝沒判堵但到停點的記號還在：讓位恢復後）, 實際 km/h（省略＝同車速表）}，餵真的 Drive.stillTrack；
-    -- 停下點在 (10, 0)，預設停在它前面 10m。p／rs／e＝路線剖面、承諾時的弧長、繞行線終點（預設直路 0–90m）
-    -- road：從 (0,0) 朝 deg0 出發的路線，turns＝{ 折點離起點 m, 轉幾度 }，最後一個折點後再 last（預設 80）m；arc＝有車身資料，≥20° 的折點
-    -- 建圓弧
-    local function road(deg0, turns, arc, last)
-        local pts, surface, width, x, y, at, h = { 0, 0 }, {}, {}, 0, 0, 0, math.rad(deg0)
-        local function leg(m)
-            x, y = x + m * math.cos(h), y + m * math.sin(h)
-            pts[#pts + 1], pts[#pts + 2] = x, y
-            surface[#surface + 1], width[#width + 1] = "paved", 8
-        end
-        for _, q in ipairs(turns) do
-            leg(q[1] - at)
-            at, h = q[1], h + math.rad(q[2])
-        end
-        leg(last or 80)
-        local p = MDADFollower.begin({ pts = pts, segSurface = surface, segWidth = width }, 120, 4, arc and { valid = true,
-            geometryValid = true, halfW = 0.656, rMin = 2.26, wheelbase = 1.985, delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 120 } or nil)
-        while not p.ready do MDADFollower.stepBuild(p, 4096) end
-        return p
-    end
-    local flat = road(0, {})
-    local function arming(over, path, p, rs, e)
-        local s = { proofStopX = 10, proofStopY = 0, proofStopVeh = true, dodgeMargin = 0.4, dodgeNeed = 0.8, diag = true, profile = p or flat,
-            bodyReach = 4, lastSNow = rs or 0, fstate = { ovN = 5, ovX = { 8, 9, 10, 11, 12 }, ovY = { 3, 3, 3, 3, 3 }, ovEndS = e or 90 } }
+    -- 停下點在 (10, 0)，預設停在它前面 10m
+    local function arming(over, path)
+        local s = { proofStopX = 10, proofStopY = 0, proofStopVeh = true, dodgeMargin = 0.4, dodgeNeed = 0.8, diag = true,
+            bodyReach = 4, lastSNow = 0, fstate = { ovN = 5, ovX = { 8, 9, 10, 11, 12 }, ovY = { 3, 3, 3, 3, 3 } } }
         for k, v in pairs(over or {}) do s[k] = v end
         for _, q in ipairs(path or { { 0, 0, 0 } }) do
             s.blocked, s.wideArmed = q[4] == true or q[4] == "far", q[4] == true or q[4] == "old"
@@ -31443,104 +31419,13 @@ function drive.scenarioProofTight(mode, straight)
                 and (c[3] == nil and tightWd == nil or c[3] ~= nil and tightWd ~= nil and math.abs(tightWd - c[3]) < 1e-9),
             "(proof-tight) " .. c[1] .. "：" .. c[2] .. "（實得 " .. tostring(tightWhy) .. "、停住處離停下點 " .. tostring(tightWd) .. "m）")
     end
-    -- 急彎照舊（Drive.lineTurn；2026-12-29 使用者裁定先只修直路）：繞行線範圍（前後各多看一個車身，這裡 4m）內路線方向最多差超過 20°
-    -- 就爬，不管停過沒有。角度、距離用字面值
-    local function arcOf(p) -- 最後一個圓弧的起點、最後一小段起點、終點
-        local a, i0, b
-        for i = 1, p.n - 1 do
-            if p.segKind[i] == MDADDynamics.SEG_ARC then
-                if p.segKind[i - 1] ~= MDADDynamics.SEG_ARC then a = p.s[i] end
-                i0, b = p.s[i], p.s[i + 1]
-            end
-        end
-        return a, i0, b
-    end
-    local bend, twice, eights = road(0, { { 40, 45 } }, true), road(0, { { 40, 45 }, { 130, 45 } }, true),
-        road(0, { { 20, 8 }, { 28, 8 }, { 36, 8 }, { 44, 8 } })
-    local arcA, arcI, arcB = arcOf(bend)
-    local _, twiceI = arcOf(twice)
-    local gone, away = { { -20, 0, 45 }, { 0, 0, 45 } }, { { -41, 0, 0 } } -- 一路沒停；不是判堵、停在 51m 外
-    for _, c in ipairs({
-        { "直路", "not-stopped", 0, gone, flat },
-        { "轉 19°", "not-stopped", 19, gone, road(0, { { 40, 19 } }, true) },
-        { "轉 20°", "not-stopped", 20, gone, road(0, { { 40, 20 } }, true) },
-        { "轉 21°", "arm", 21, gone, road(0, { { 40, 21 } }, true) },
-        { "左轉 21°、沒有圓弧的折點", "arm", 21, gone, road(0, { { 40, -21 } }) },
-        { "分四次各轉 8°", "arm", 32, gone, eights },
-        { "分四次各轉 8°，轉到一半才承諾", "arm", 24, gone, eights, 29 },
-        { "右 30° 再左 30°，頭尾同向", "arm", 30, gone, road(0, { { 30, 30 }, { 50, -30 } }, true) },
-        { "右 15° 再左 30°，兩段都只離起點 15°", "arm", 30, gone, road(0, { { 30, 15 }, { 50, -30 } }) },
-        { "轉 15°、方向跨過 180°", "not-stopped", 15, gone, road(175, { { 40, 15 } }, true) },
-        { "左轉 15°、方向跨過 −180°", "not-stopped", 15, gone, road(-175, { { 40, -15 } }, true) },
-        { "繞行線停在 45° 彎前 4.1m", "not-stopped", 0, gone, bend, 0, arcA - 4.1 },
-        { "繞行線停在沒有圓弧的 90° 折點前 1m", "arm", 90, gone, road(0, { { 60, 90 } }), 0, 59 },
-        { "繞行線過了 45° 彎", "arm", 45, gone, bend, 0, arcB + 1 },
-        { "開到 45° 圓弧最後一小段才承諾", "arm", 45, gone, bend, arcI + 0.01 },
-        { "開到第二個 45° 圓弧才承諾，前一個彎不算", "arm", 45, gone, twice, twiceI + 0.01, twiceI + 40 },
-        { "過了 45° 彎 3.9m 才承諾（車尾還在彎裡）", "arm", 45, gone, bend, arcB + 3.9 },
-        { "過了 45° 彎 4.1m 才承諾", "not-stopped", 0, gone, bend, arcB + 4.1 },
-        { "剛過沒有圓弧的 90° 折點 0.5m 才承諾", "arm", 90, gone, road(0, { { 40, 90 } }), 40.5 },
-        { "終點前 3m 的短折（停點在它前面，車開不到）", "not-stopped", 0, gone, road(0, { { 97, 90 } }, nil, 3), 0, 100 },
-        { "終點前 6m 的折", "arm", 90, gone, road(0, { { 94, 90 } }, nil, 6), 0, 100 },
-        { "45° 彎、停在 51m 外", "arm", 45, away, bend },
-        { "直路、停在 51m 外", "stop-far", 0, away, flat },
-        { "45° 彎、停過", "arm", nil, nil, bend },
-        { "45° 彎、停下點不是車", "not-vehicle", nil, gone, bend, 0, 90, { proofStopVeh = false } },
-        { "45° 彎、餘裕夠", "wide", nil, gone, bend, 0, 90, { dodgeMargin = 0.8 } },
-        { "45° 彎、承諾線碰不到停下點", "off-line", nil, gone, bend, 0, 90,
-            { fstate = { ovN = 5, ovX = { 8, 9, 10, 11, 12 }, ovY = { 4.5, 4.5, 4.5, 4.5, 4.5 }, ovEndS = 90 } } },
-    }) do
-        tightWhy, tightKa = nil, nil
-        local s = arming(c[8], c[4], c[5], c[6], c[7])
-        checkTrue(tightWhy == c[2] and (s.proofTightX ~= nil) == (c[2] == "arm") and s.proofStopX == nil
-                and (c[3] == nil and tightKa == nil or c[3] ~= nil and tightKa ~= nil and math.abs(tightKa - c[3]) < 0.01),
-            "(proof-tight/急彎) " .. c[1] .. "：" .. c[2] .. "（實得 " .. tostring(tightWhy) .. "、轉角 " .. tostring(tightKa) .. "°）")
-    end
-    -- 承諾時線裡沒有急彎、之後線尾往前拉進急彎（Drive.proofTightBend）：補武裝。mid(s)＝拉之前先發生的事；回補武裝沒有、事件與轉角
-    local function late(mid, path, p, e, rs)
-        local s = arming(nil, path or gone, p or bend, rs, rs and 90 or arcA - 4.1)
-        s.dodging, s.lastVehicleHeading, s.vehicleProfile, s.safeBrake = true, 0, { halfL = 2.9, centerOfMassZ = 0 }, 6
-        if mid then mid(s) end
-        tightWhy, tightKa, s.fstate.ovEndS = nil, nil, e or arcB + 1
-        Dr.proofTightBend(s, 0)
-        return s.proofTightX ~= nil, tightWhy, tightKa, s
-    end
-    local function pass(s) Dr.proofTightCap(s, 60, 10 + 2.9 + T.PROOF_TIGHT_PASS_M + 0.05, 0, 0) end
-    for _, c in ipairs({
-        { "線尾往前拉進 45° 彎", 45 },
-        { "停在 51m 外、線尾往前拉進 45° 彎", 45, nil, away },
-        { "線尾往前拉進 21° 彎", 21, nil, nil, road(0, { { 40, 21 } }, true), 60 },
-        { "線尾往前拉進 19° 彎", nil, nil, nil, road(0, { { 40, 19 } }, true), 60 },
-        { "車尾先越過停下點，線尾才進彎", nil, pass },
-        { "承諾先釋放，線尾才進彎", nil, function(s) s.dodging = false Dr.proofTightCap(s, 60, 0, 0, 0) end },
-        { "先換線，線尾才進彎", nil, function(s) Dr.proofTightArm(s, 0) end },
-        { "還沒越過停下點，每幀照樣留著", 45, function(s)
-            checkTrue(Dr.proofTightCap(s, 60, 8, 3, 0) == 60 and s.proofTightCap == nil, "(proof-tight/急彎) 線尾還沒進彎：不壓車速")
-        end },
-        { "線尾沒動、車位投影退回剛出的 45° 彎", nil, function(s) s.lastSNow = arcB + 3.99 end, nil, nil, 90, arcB + 4.01 },
-        { "線尾先在直路上加長過、之後沒動，車位投影退回剛出的 45° 彎", nil, function(s)
-            s.fstate.ovEndS = 95
-            Dr.proofTightBend(s, 0)
-            s.lastSNow = arcB + 3.99
-        end, nil, nil, 95, arcB + 4.01 },
-    }) do
-        local armedLate, why, ka = late(c[3], c[4], c[5], c[6], c[7])
-        checkTrue(armedLate == (c[2] ~= nil) and why == (c[2] and "arm" or nil) and (c[2] == nil and ka == nil or c[2] and ka and math.abs(ka - c[2]) < 0.01),
-            "(proof-tight/急彎) " .. c[1] .. "：" .. (c[2] and "補武裝" or "不武裝") .. "（實得 " .. tostring(armedLate) .. "、" .. tostring(why)
-                .. " " .. tostring(ka) .. "°）")
-    end
-    local _, _, _, s = late()
-    pass(s)
-    s.fstate.ovEndS = s.fstate.ovEndS + 5
-    Dr.proofTightBend(s, 0)
-    checkNil(s.proofTightX, "(proof-tight/急彎) 補武裝、車尾越過解除之後線尾又加長：不再武裝")
     MDADDiagnostics.event = oldEvent
-    s = arming()
+    local s = arming()
     checkTrue(s.proofTightX == 10 and s.proofTightY == 0 and s.proofStopX == nil,
         "(proof-tight) 車輛＋窄線＋線經過停下點：武裝，停下點消化掉")
     checkNil(arming({ proofStopVeh = false }).proofTightX, "(proof-tight) 停下點不是車：不武裝")
     checkNil(arming({ dodgeMargin = 0.8 }).proofTightX, "(proof-tight) 餘裕 = need（不窄）：不武裝")
-    checkNil(arming({ fstate = { ovN = 5, ovX = { 8, 9, 10, 11, 12 }, ovY = { 4.5, 4.5, 4.5, 4.5, 4.5 }, ovEndS = 90 } }).proofTightX,
+    checkNil(arming({ fstate = { ovN = 5, ovX = { 8, 9, 10, 11, 12 }, ovY = { 4.5, 4.5, 4.5, 4.5, 4.5 } } }).proofTightX,
         "(proof-tight) 承諾線離停下點都 > bodyReach：不武裝")
     Dr.proofTightArm(s, 0)
     checkNil(s.proofTightX, "(proof-tight) 換線（下一次承諾）：解除，不再武裝")
@@ -31576,72 +31461,6 @@ drive.scenarioProofTight("rolling", true)
 drive.scenarioProofTight("start", true)
 drive.scenarioProofTight("yield")
 drive.scenarioProofTight("retarget")
-
--- 承諾時可視範圍把出口截短、線尾還在彎前＝直路、沒停過不爬；之後真的 replan 把出口加長（fixture 同 (exit-extend)）、線尾進了 90° 彎才補上。
---   對照：同一趟、路線不轉彎＝加長也不武裝；"別支"＝線尾是守護輪前面幾步（改停留、降級時的加長）拉長的，這一輪的 Drive.extendDodgeExit 回
---   false（這裡照樣加長、只把回傳值改成 false）。違規證明（temp/vp）：守護輪不呼叫 Drive.proofTightBend＝轉彎兩趟紅；只在 extendDodgeExit
---   回 true 時呼叫＝"別支"紅；它不看轉角＝直路那趟紅。
-function drive.scenarioProofTightExtend()
-    scenario("停下之後窄線經過命中的車：承諾後出口加長、線尾進了急彎才補上爬行")
-    local Dr = MDAD.Drive
-    local oldSand, oldPer, oldGear, oldVeh, oldApi = SandboxVars, MDAD.HUD.perceptionDistance, Dr.getGear(0), dveh, MinidoracatMiniMapAPI.navApiVersion
-    local oldRoute, oldTx, oldTy, oldState, wasMs = drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state, drive.frameMs(10)
-    local oldEvent, oldSample, realArm, realExt = MDADDiagnostics.event, MDADDiagnostics.sample, Dr.proofTightArm, Dr.extendDodgeExit
-    MDADDiagnostics.sample = function() return true end
-    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 120, RightLaneBias = 0 })
-    MinidoracatMiniMapAPI.navApiVersion = 5
-    MDAD.HUD.perceptionDistance = function() return 48 end
-    -- 停下點直接擺在貨車靠線那一角、餘裕夾到剛好不夠：這裡只驗線尾後來才進彎
-    local first
-    Dr.proofTightArm = function(s, pn)
-        local m = s.dodgeMargin
-        s.diag, s.proofStopX, s.proofStopY, s.proofStopVeh = true, 32, s.fstate.offL > 0 and 0.9 or -0.9, true
-        s.dodgeMargin = s.dodgeNeed - 0.1
-        realArm(s, pn)
-        s.dodgeMargin = m
-        if first == nil then first = { d = s.fstate.offD, x = s.proofTightX } end
-    end
-    for _, c in ipairs({ { 90 }, { 90, "別支" }, { 0 } }) do
-        local turn, evs = c[1], {}
-        Dr.extendDodgeExit = c[2] and function(...) realExt(...) return false end or realExt
-        MDADDiagnostics.event = function(_, n, a)
-            if n == "proof" and a.phase == "tight" then evs[#evs + 1] = a.why .. string.format(" %.0f", a.ka or -1) end
-        end
-        Dr.stop(0, nil)
-        Dr.setGear(0, 4)
-        dveh = newVehicle({ battery = newItem("Base.CarBattery", { uses = 0.8 }), engineRunning = true, mass = 1200, speed = 30, maxSpeed = 80,
-            bodyW = 1.62, bodyL = 4.74, wheelZ = 1.4, comX = 0, comZ = 0, profileFull = true, enginePower = 3000, brakingForce = 80,
-            wheelFriction = 1.7, tireFriction = 1.5 })
-        first = nil
-        drive.fillWorld(-10, 130, -8, 70)
-        drive.putVehicleGeom(34, 0, 0, 1.8, 4.4, true)
-        dveh._x, dveh._y, dveh._speed, dveh._steering, dveh._stopped = 0, 0, 30, 0, false
-        dveh._engine, dveh._driver = true, dp
-        dp._vehicle, dp._dead, dp._local = dveh, false, true
-        setHeading(dveh, 0)
-        local tx, ty = 70 + 60 * math.cos(math.rad(turn)), 60 * math.sin(math.rad(turn))
-        drive.nav.route = { pts = { 0, 0, 70, 0, tx, ty }, segSurface = { "paved", "paved" }, segWidth = { 14, 14 } }
-        drive.nav.tx, drive.nav.ty, drive.nav.state = tx, ty, "ok"
-        checkTrue(Dr.start(dp), "(proof-tight/加長) 啟動")
-        for _ = 1, 2 do driveTick(dp, dveh) end
-        local st = Dr.debugSession(0)
-        for _ = 1, 5 do drive.frameMs(10); drive.scanRound(true) end
-        local got, tag = table.concat(evs, "、"), turn > 0 and "(proof-tight/加長進彎" .. (c[2] or "") .. ") " or "(proof-tight/加長、直路) "
-        checkTrue(first ~= nil and first.x == nil and st.dodging == true and st.fstate.offD > first.d + 4,
-            tag .. "前置：承諾時沒爬，之後出口加長（線尾 " .. tostring(first and first.d) .. " → " .. tostring(st.fstate.offD) .. "）")
-        checkTrue(st.proofTightX == (turn > 0 and 32 or nil) and got == (turn > 0 and "not-stopped 0、arm 90" or "not-stopped 0"),
-            tag .. (turn > 0 and "線尾進了 90° 彎：補武裝" or "不武裝") .. "（停下點 " .. tostring(st.proofTightX) .. "、事件 " .. got .. "）")
-    end
-    Dr.stop(0, nil)
-    MDADDiagnostics.event, MDADDiagnostics.sample, Dr.proofTightArm, Dr.extendDodgeExit = oldEvent, oldSample, realArm, realExt
-    drive.frameMs(wasMs)
-    MDAD.HUD.perceptionDistance = oldPer
-    Dr.setGear(0, oldGear)
-    dveh, SandboxVars, MinidoracatMiniMapAPI.navApiVersion = oldVeh, oldSand, oldApi
-    drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
-    drive.fillWorld(-2, 70, -7, 7)
-end
-drive.scenarioProofTightExtend()
 
 -- (thin-back) 1225w：轉角窄線先停下找更寬的（Drive.thinFirst）——窄線是一般帶看到的、寬帶輪看不到：試完改線要回一般帶走原線。
 --   版面＝(proof-tight) 的 Z 形錯位（真 Sensor、真候選鏈），內外圈都無解。mode：nil＝照走；"latch"＝寬帶輪候選全滅鎖了 latch（車沒前進，
@@ -31688,6 +31507,233 @@ end
 drive.scenarioThinBack()
 drive.scenarioThinBack("latch")
 drive.scenarioThinBack("time")
+-- (swing) 1229x：急彎裡閃停著的車，出彎會往外甩（issue #23；TUNE.SWING_*）。真 Sensor、真候選鏈，車不動跑 5 輪掃描，看承諾哪條線、
+--   放慢到多少。版面：前段 56 m 轉 turn 度（正＝右彎）接 +x、折點 (60, 60)、段寬 5、不靠右；貨車 van＝{ 折點後幾公尺, 往彎內幾公尺, 歪幾
+--   弧度 }，左彎整個上下對稱；圍籬在彎外側 wall（預設 3）m、折點後 f0 m 起（nil＝沒有圍籬）。車是 F350 的尺寸，車心在折點前 46 m。
+function drive.bendSwing(c)
+    local Dr = MDAD.Drive
+    Dr.stop(0, nil)
+    setSandbox({ NeedItemForNav = false, NeedItemForAutoDrive = false, AutoDriveMaxSpeed = 120, RightLaneBias = 0 })
+    Dr.setGear(0, 4)
+    local t, g = math.rad(c.turn), c.turn < 0 and -1 or 1
+    local ux, uy = math.cos(t), -math.sin(t)
+    local sx, sy = 60 - 56 * ux, 60 - 56 * uy
+    drive.fillWorld(math.floor(sx) - 12, 140, math.floor(math.min(sy, 60)) - 14, math.floor(math.max(sy, 60)) + 14)
+    for i = 0, 2 * 126 do -- 沿路線每 0.5 m 鋪一塊
+        local x, y = sx + ux * i / 2, sy + uy * i / 2
+        if i > 112 then x, y = 60 + (i - 112) / 2, 60 end
+        drive.putRoad(math.floor(x - 2), math.floor(x + 2), math.floor(y - 2), math.floor(y + 2))
+    end
+    drive.putVehicleGeom(60 + c.van[1], 60 + g * c.van[2], g * c.van[3], 1.7, 4.24, true)
+    if c.pre then -- 進彎前、彎外側再停一台：{ 折點前幾公尺, 往彎外幾公尺 }
+        drive.putVehicleGeom(60 - c.pre[1] * ux + g * c.pre[2] * uy, 60 - c.pre[1] * uy - g * c.pre[2] * ux, -t, 1.7, 4.24, true)
+    end
+    local props = { has = function(_, k) return k == "collideN" end, get = function() return nil end }
+    local sprite = { shouldHaveCollision = function() return true end, getProperties = function() return props end }
+    for x = 60 + (c.f0 or 99), 60 + (c.f0 or 0) + 34 do
+        local y = 60 - (c.wall or 3) * g
+        local sq = drive.world[x * 100000 + y] or drive.mkSquare(x, y)
+        sq._objs[#sq._objs + 1] = { getSpriteName = function() return "fencing_01_24" end, getSprite = function() return sprite end,
+            getProperties = function() return props end, getType = function() return nil end }
+    end
+    dveh = newVehicle({ battery = newItem("Base.CarBattery", { uses = 0.8 }), scriptName = "Base.93fordF350", engineRunning = true,
+        mass = 1329, speed = 0, maxSpeed = 85, bodyW = 1.8, bodyL = 5.8, wheelZ = 1.895, comX = 0, comZ = 0, profileFull = true,
+        enginePower = 3000, brakingForce = 80, wheelFriction = 1.9, tireFriction = 1.9 })
+    dveh._x, dveh._y, dveh._speed, dveh._stopped = sx + 10 * ux, sy + 10 * uy, 35, false
+    dveh._engine, dveh._driver = true, dp
+    dp._vehicle, dp._dead, dp._local = dveh, false, true
+    setHeading(dveh, -t)
+    drive.nav.route = { pts = { sx, sy, 60, 60, 130, 60 }, segSurface = { "paved", "paved" }, segWidth = { 5, 5 } }
+    drive.nav.tx, drive.nav.ty, drive.nav.state = 130, 60, "ok"
+    checkTrue(Dr.start(dp), "(swing) 自駕啟動")
+    for _ = 1, 2 do driveTick(dp, dveh) end
+    local st, r = Dr.debugSession(0), {}
+    local realSample, realWant = MDADDiagnostics.sample, MDADDiagnostics.shouldSample
+    st.diag = true
+    if c.tow then
+        local trl = newVehicle({ scriptName = "Base.Trailer", mass = 800, bodyW = 2, bodyL = 4 })
+        setHeading(trl, -t)
+        st.tow = { trailer = trl, L2 = 3, hitchToRear = 3.5, halfW = 1, halfL = 2, hitchZ = -2.9, hitchX = 0, boxBack = 1, boxSide = 0,
+            trailLen = 5, mass = 800, axisSign = 1 }
+    end
+    MDADDiagnostics.shouldSample = function() return true end
+    MDADDiagnostics.sample = function(...)
+        for i = 1, select("#", ...) do local v = select(i, ...); if type(v) == "table" and v.dodgeEnvN then r.swc = v.swingCap end end
+        return true
+    end
+    for _ = 1, 5 do drive.scanRound(true) end
+    MDADDiagnostics.sample, MDADDiagnostics.shouldSample = realSample, realWant
+    local fs, p = st.fstate, st.profile
+    r.off, r.tier, r.cap = st.dodging and fs.offL or nil, tostring(st.dodgeTier), st.swingCap
+    r.clr = st.dodgeMargin and st.dodgeNeed and st.dodgeMargin + st.dodgeNeed - 0.9
+    r.env, r.line = 0, 0 -- 弧前 25 m 到弧後 12 m 的速度包絡最高值；承諾線離路線最遠多少（出弧後，和 off 對得上才是同一條）
+    local a, b
+    for i = 1, p.n - 1 do if p.segKind[i] == MDADDynamics.SEG_ARC then a, b = a or p.s[i], p.s[i + 1] end end
+    for k = 1, fs.ovN or 0 do
+        local sk = fs.ovS0 + (k - 1) * MDADFollower.OV_STEP
+        if a and sk >= a - 25 and sk <= b + 12 and k <= (st.dodgeEnvN or 0) and k >= (st.dodgeClrK0 or 1) then
+            r.env = math.max(r.env, st.dodgeEnv[k] or 0)
+        end
+        if b and sk > b and math.abs(fs.ovY[k] - 60) > math.abs(r.line) then r.line = fs.ovY[k] - 60 end
+    end
+    return r, st
+end
+function drive.scenarioSwing()
+    local Dr, T = MDAD.Drive, MDAD.Drive.debugTune()
+    local realNear, realN = Dr.nearSweep, T.SWING_LEAN_N
+    local oldSandbox, oldVeh, oldApi, oldGear, oldZ = SandboxVars, dveh, MinidoracatMiniMapAPI.navApiVersion, Dr.getGear(0), MDAD.HUD.zombieDodge
+    local oldRoute, oldTx, oldTy, oldState = drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state
+    local oldWorld, oldGeo, oldGet, wasMs = drive.world, drive.vehGeo, getSpecificPlayer, drive.frameMs(17)
+    getSpecificPlayer = function(n) if n == 0 then return dp end end
+    MinidoracatMiniMapAPI.navApiVersion, MDAD.HUD.zombieDodge = 5, function() return false end
+    local function run(turn, x, y, h, f0, c) -- c：n＝最多挪幾格、noNear＝不留住線、pre／tow 同 drive.bendSwing
+        c = c or {}
+        c.turn, c.van, c.f0, T.SWING_LEAN_N = turn, { x, y, h }, f0, c.n or realN
+        if c.noNear then Dr.nearSweep = function() return false end end
+        local r, st = drive.bendSwing(c)
+        Dr.nearSweep, T.SWING_LEAN_N = realNear, realN
+        r.lean = r.tier:sub(-5) == "-lean"
+        r.txt = tostring(r.off) .. " " .. r.tier .. " 帽 " .. tostring(r.cap) .. " 淨距 " .. tostring(r.clr) .. " 包絡 " .. tostring(r.env)
+        return r, st
+    end
+    for g = 1, -1, -2 do
+        local who = g == 1 and "右彎：" or "左彎："
+        -- 甩得到圍籬：往彎內挪到不夠再挪、最多兩格；承諾的就是挪過的那條；挪完還會甩到就放慢
+        local r0, st0 = run(45 * g, 5, 2.2, 0, 10, { n = 0 })
+        local r = run(45 * g, 5, 2.2, 0, 10)
+        checkTrue(r.lean and r.off == r0.off + 0.5 * g and math.abs(r.line - r.off) < 0.01 and r.clr > r0.clr and r.clr >= T.DODGE_THIN_M,
+            "(swing-lean) " .. who .. "往彎內挪兩格、實際開的就是那條（" .. r.txt .. "；不挪 " .. r0.txt .. "）")
+        checkTrue(not r0.lean and r0.cap == 12 and r0.env <= 12 + 1e-6 and r.cap > 20 and r.env <= r.cap + 1e-6 and r.swc == r.cap,
+            "(swing-slow) " .. who .. "還會甩到就放慢，挪開後慢得少（" .. r.txt .. "；不挪 " .. r0.txt .. "）")
+        local after = 0
+        for k = 1, st0.dodgeEnvN do
+            if st0.fstate.ovS0 + (k - 1) * MDADFollower.OV_STEP > st0.swingZ[2] + 1 then after = math.max(after, st0.dodgeEnv[k]) end
+        end
+        checkTrue(after > 25, "(swing-slow) " .. who .. "出彎 12 m 之後不再壓車速（" .. tostring(after) .. "）")
+        -- 甩不到東西就不挪、不放慢：彎外側沒東西、東西在彎前、東西在出彎 12 m 之後、內側窄但外側 5 m 才有東西
+        for k, f in pairs({ ["沒東西"] = { 45 * g, 5, 2.2, 0 }, ["彎前"] = { 45 * g, 5, 2.2, 0, nil, { pre = { 13, 3.9 } } },
+            ["彎後"] = { 45 * g, 12, 1.5, 0, 20 }, ["外側遠"] = { 45 * g, 5, 2.2, 0, 8, { wall = 5 } } }) do
+            r = run(f[1], f[2], f[3], f[4], f[5], f[6])
+            checkTrue(r.off ~= nil and not r.lean and r.cap == nil and r.env > 40, "(swing-free) " .. who .. k .. "（" .. r.txt .. "）")
+        end
+        r, r0 = run(23 * g, 5, 2.4, 0, 8), run(23 * g, 5, 2.4, 0, 8, { n = 0 })
+        checkTrue(r0.tier == "plan" and r.tier == "plan-lean" and (r.off - r0.off) * g > 0, "(swing-lean) " .. who
+            .. "首候選一次就過的也要挪（" .. r.txt .. "；不挪 " .. r0.txt .. "）")
+        -- 半徑不到 10 m 的彎（60 度，8.7 m）車跟不住線：不挪，只放慢；55 度（10.2 m）照挪
+        r, r0 = run(60 * g, 5, 2.2, 0, 8), run(55 * g, 5, 2.2, 0, 8)
+        checkTrue(not r.lean and r.cap < 15 and r0.lean and r0.cap > 18, "(swing-tight) " .. who .. r.txt .. "；55 度 " .. r0.txt)
+        -- 門檻 20 度
+        r, r0 = run(21 * g, 5, 2.0, 0, 10), run(21 * g, 5, 2.0, 0, 10, { n = 0 })
+        checkTrue(r.lean and r.off == r0.off + 0.25 * g and r.cap ~= nil, "(swing-20) " .. who .. "21 度要挪、要放慢（" .. r.txt .. "）")
+        r, r0 = run(19 * g, 5, 2.0, 0, 10), run(19 * g, 5, 2.0, 0, 10, { n = 0 })
+        checkTrue(not r.lean and r.off == r0.off and r.tier == r0.tier and r.cap == nil, "(swing-20) " .. who .. "19 度照舊（" .. r.txt .. "）")
+        -- 彎外側還有 1 m：不挪，只放慢一點
+        r = run(45 * g, 9, 1.4, 0, 8, { wall = 4 })
+        checkTrue(not r.lean and r.off == -1.75 * g and r.cap > 25 and r.cap < 35 and r.env <= r.cap + 1e-6,
+            "(swing-reach) " .. who .. "不用挪、只放慢（" .. r.txt .. "）")
+        r = run(45 * g, 5, 2.2, 0, 10, { tow = true })
+        checkTrue(not r.lean and r.cap < 20 and r.env <= r.cap + 1e-6, "(swing-tow) " .. who .. "拖車只放慢、不挪（" .. r.txt .. "）")
+    end
+    local r, st = run(-45, 3, 1.6, -0.06, 10)
+    checkTrue(r.off == 1.75 and not r.lean and r.clr >= T.DODGE_THIN_M and r.cap == 12,
+        "(swing-thin) 再挪離貨車不到 0.3 m：不挪，放慢（" .. r.txt .. "）")
+    -- 建不出圓弧的 90 度折點：頂點前 25 m 到後 12 m 放慢
+    r, st = run(-90, 7, 2.0, 0, 8)
+    checkTrue(r.cap < 16 and st.swingN == 3 and st.swingZ[1] == 56 - 25 and st.swingZ[2] == 56 + 12,
+        "(swing-fold) 沒有圓弧的折點也放慢（" .. r.txt .. "，" .. tostring(st.swingZ[1]) .. "–" .. tostring(st.swingZ[2]) .. "）")
+    -- 降到爬行檔之前：急彎檔的首候選退回外推前的縫再掃一次；爬行檔自己不挪
+    r = run(45, 5, 2.0, 0.06, 8, { noNear = true })
+    checkTrue(r.off == -1.75 and r.tier == "crawl-retry", "(swing-near) 對照：不留住線就降到爬行檔、爬行檔不挪（" .. r.txt .. "）")
+    r = run(45, 5, 2.0, 0.06, 8)
+    checkTrue(r.off == -1 and r.tier == "curve-physical-lean", "(swing-near) 留住急彎檔的線（" .. r.txt .. "）")
+    -- 只收比爬行檔好的，也只用在急彎檔、沒拖車、沒在往外換縫時
+    local got = {}
+    Dr.nearSweep = function(s, a, b, c, l, ...)
+        got.ok = realNear(s, a, b, c, l, ...)
+        s.dodgeTight = false; got.wide = realNear(s, a, b, c, l, ...); s.dodgeTight = true
+        s.pushBanL = 0; got.push = realNear(s, a, b, c, l, ...); s.pushBanL = nil
+        s.tow = {}; got.tow = realNear(s, a, b, c, l, ...); s.tow = nil
+        local fd, zg, thin, plan = Dr.fallbackDegraded, Dr.zombieLineGap, T.DODGE_THIN_M, MDADCorridor.plan
+        local nb = s.stayNextB
+        s.stayNextB = 7
+        Dr.fallbackDegraded = function() s.stayNextB = 99; return true end; got.stay = realNear(s, a, b, c, l, ...); Dr.fallbackDegraded = fd
+        got.nextB, s.stayNextB = s.stayNextB, nb
+        Dr.zombieLineGap = function() return -0.1 end; got.zombie = realNear(s, a, b, c, l, ...)
+        Dr.zombieLineGap = function() return 0.1 end; got.zombieFar = realNear(s, a, b, c, l, ...); Dr.zombieLineGap = zg
+        T.DODGE_THIN_M = 9; got.thin = realNear(s, a, b, c, l, ...); T.DODGE_THIN_M = thin
+        local same
+        MDADCorridor.plan = function(...) local m, x, y, z, w, o = plan(...); same = o; return m, x, y, z, w, o end
+        realNear(s, a, b, c, l, ...)
+        MDADCorridor.plan = plan
+        got.same = realNear(s, a, b, c, same, ...)
+        return false
+    end
+    drive.bendSwing({ turn = 45, van = { 5, 2.0, 0.06 }, f0 = 8 })
+    Dr.nearSweep = realNear
+    checkTrue(got.ok == true and got.zombieFar == true, "(swing-near) 原樣收、殭屍離線夠遠也收")
+    checkEq(got.nextB, 7, "(swing-near) 沒收就不留下它看到的下一群")
+    for _, k in ipairs({ "wide", "push", "tow", "stay", "zombie", "thin", "same" }) do checkEq(got[k], false, "(swing-near) 不收：" .. k) end
+    -- 急彎怎麼認：兩個反向的弧各算一個；沒有圓弧的折點歸前一段；19 度以下不算
+    local A = MDADDynamics.SEG_ARC
+    local p = { ready = true, n = 8, s = { 0, 40, 45, 50, 90, 95, 100, 140 }, segKind = { 0, A, A, 0, A, A, 0 }, segH = { 0, 0.2, 0.5, 0.7, 0.5, 0.2, 0 },
+        filletRadius = { 0, 15, 15, 0, 20, 20, 0 }, curveV = { 30, 30, 9, 30, 30, 8, 30, 30 } }
+    local function bend(i) return table.concat({ Dr.sharpBend(p, i) }, " ") end
+    checkEq(bend(1), "0 1 1", "(swing-bend) 直線段")
+    checkEq(bend(2) .. "|" .. bend(3), "1 2 3 15 9|1 2 3 15 9", "(swing-bend) 第一個弧（頭尾兩段問都一樣）")
+    checkEq(bend(6), "-1 5 6 20 8", "(swing-bend) 反向的第二個弧")
+    checkEq(table.concat({ Dr.lastSharpBend(p, 0, 139) }, " "), "-1 90 112 20", "(swing-bend) 線上最後一個急彎")
+    checkEq(table.concat({ Dr.lastSharpBend(p, 0, 80) }, " "), "1 40 62 15", "(swing-bend) 線尾在兩個弧之間")
+    checkEq(Dr.lastSharpBend(p, 55, 80), 0, "(swing-bend) 線上沒有急彎")
+    p = { ready = true, n = 5, s = { 0, 40, 80, 120, 160 }, segKind = { 0, 0, 2, 2 }, segH = { 3, 3.3, -2.5, -2.9 }, filletRadius = { 0, 0, 0, 0 },
+        curveV = { 30, 30, 5, 6, 30 } }
+    checkEq(bend(1) .. "|" .. bend(2) .. "|" .. bend(3) .. "|" .. bend(4), "0 2 1 0.5 30|1 3 2 0.5 5|-1 4 3 0.5 6|0 4 4",
+        "(swing-bend) 折點：0.3 弧度不算、跨 ±π、左右")
+    checkEq(table.concat({ Dr.lastSharpBend(p, 0, 79) }, " "), "1 80 92 0.5", "(swing-bend) 折點在線尾")
+    -- 車速：車身外角多佔 0.12 × v^1.5 ÷ √半徑（m/s），甩出去還要剩 0.3 m；最慢 12
+    local v = Dr.swingKmh(0.95, 17.8)
+    checkNear(0.12 * (v / 3.6) ^ 1.5 / math.sqrt(17.8), 0.65, 1e-9, "(swing-kmh) 淨距 0.95、半徑 17.8（" .. v .. "）")
+    checkEq(Dr.swingKmh(0.4, 10) .. " " .. Dr.swingKmh(-1, 10), "12 12", "(swing-kmh) 最慢 12、淨距不夠也一樣")
+    -- 彎外側的淨距：只看外側、只看那一段、線外的不算；整格方塊用半邊
+    local s = { fstate = { ovX = {}, ovY = {} }, vehicleProfile = { halfW = 0.9 },
+        sensor = { hardN = 4, hardS = { 10, 10, 30, 60 }, hardX = { 10, 10, 30, 60 }, hardY = { -3, 2, -2, -1 }, hardR = { 0.5, 0.3, 0.5, 0 },
+            hardB = { 0, 0, 0.5, 0 }, frameEwmaMs = 17 } }
+    for k = 1, 41 do s.fstate.ovX[k], s.fstate.ovY[k] = (k - 1) * MDADFollower.OV_STEP, 0 end
+    local function room(g, from, to) return Dr.swingRoom(s, g, from, to, s.fstate.ovX, s.fstate.ovY, 41, 0) end
+    checkNear(room(1, 5, 20), 3 - 0.9 - 0.5, 1e-9, "(swing-room) 右彎看左邊")
+    checkNear(room(-1, 5, 20), 2 - 0.9 - 0.3, 1e-9, "(swing-room) 左彎看右邊")
+    checkNear(room(1, 5, 90), 2 - 0.9 - 0.5, 1e-9, "(swing-room) 整格方塊；線尾之後的不算")
+    checkEq(room(1, 12, 20), nil, "(swing-room) 那一段沒有東西")
+    -- 一條線經過兩個急彎：各記各的範圍和帽；帽都不低於檔位帽就不寫 swingCap
+    p = { ready = true, n = 5, s = { 0, 40, 80, 120, 160 }, segKind = { 0, 0, 0, 0 }, segH = { 0, 0.5, 0.5, 0 }, filletRadius = { 0, 0, 0, 0 },
+        curveV = { 30, 5, 30, 5, 30 } }
+    s.profile, s.gearCap, s.fstate.ovS0, s.fstate.ovN, s.fstate.ovEndS = p, 120, 0, 281, 280 * MDADFollower.OV_STEP
+    for k = 1, 281 do s.fstate.ovX[k], s.fstate.ovY[k] = (k - 1) * MDADFollower.OV_STEP, 0 end
+    s.sensor.hardN, s.sensor.hardS, s.sensor.hardX, s.sensor.hardY = 3, { 42, 122, 200 }, { 42, 122, 200 }, { -2, 2, 0 }
+    Dr.swingZones(s)
+    checkEq(table.concat(s.swingZ, " ", 1, s.swingN), "15 52 12 95 132 12", "(swing-zone) 兩個急彎各記一筆")
+    checkEq(s.swingCap, 12, "(swing-zone) 最低的帽")
+    s.gearCap = 12
+    Dr.swingZones(s)
+    checkEq(s.swingCap, nil, "(swing-zone) 不低於檔位帽就不寫")
+    -- 彎本來的車速 10.8、繞行帽的下限 15：車實際開 15，帽落在兩者之間也要登記
+    p.curveV[2], s.sensor.hardN, s.sensor.hardY[1] = 3, 1, -2.93
+    Dr.swingZones(s)
+    checkTrue(s.swingN == 3 and s.swingZ[3] > 11 and s.swingZ[3] < 15, "(swing-zone) 彎速比繞行下限低：照下限比（帽 " .. tostring(s.swingZ[3]) .. "）")
+    -- 畫面慢就多留：平均 40 ms 起、80 ms 多留滿 0.3 m，再慢不再加
+    p.curveV[2], s.sensor.hardY[1] = 30, -3.4
+    for _, f in ipairs({ { 40, 0 }, { 60, 0.15 }, { 80, 0.3 }, { 200, 0.3 } }) do
+        s.sensor.frameEwmaMs = f[1]
+        Dr.swingZones(s)
+        checkNear(s.swingZ[3], Dr.swingKmh(3.4 - 0.9 - 0.5 - f[2], T.SWING_FOLD_R), 1e-9, "(swing-slowpc) 每張畫面 " .. f[1] .. " ms 多留 " .. f[2] .. " m")
+    end
+    Dr.stop(0, nil)
+    Dr.setGear(0, oldGear)
+    MDAD.HUD.zombieDodge, MinidoracatMiniMapAPI.navApiVersion = oldZ, oldApi
+    SandboxVars, dveh, drive.world, drive.vehGeo, getSpecificPlayer = oldSandbox, oldVeh, oldWorld, oldGeo, oldGet
+    drive.nav.route, drive.nav.tx, drive.nav.ty, drive.nav.state = oldRoute, oldTx, oldTy, oldState
+    drive.frameMs(wasMs)
+end
+drive.scenarioSwing()
 
 -- 0928c：常駐線 ramp 的追線落後不算對不準（Drive.laneRampDev）。真 Follower 剖面（R12 左彎、弧內側餘裕 0）、
 --   靠內側 bias 2：弧後期望線從 0 ramp 回 2，36 km/h 時車身落在 0.6 秒前與現在的期望線之間＝偏差 0；
