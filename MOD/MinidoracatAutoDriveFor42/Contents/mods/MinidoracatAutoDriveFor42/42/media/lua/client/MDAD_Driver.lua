@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1229za"
+Drive.REV = "1229zb"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -13420,10 +13420,11 @@ function Drive.exitArcWindow(prof, c, room)
     return lo, finite(e) and e or 1e300
 end
 
--- 世界折線整條（含回線段）離最近的東西實際還有多遠：sweepLine 的淨距只量到保持段尾，回線段卻是往停著的東西那邊切回去、出彎時也還靠著
--- 彎外側。各檔位先扣掉的留白不同，一律用最小的（SWEEP_PHYS_PAD）重掃再加回來才能互比；這樣還掃不過＝0。
-function Drive.lineGap(s, lx, ly, ln, lS0, lS1, a, b, d, offL, tag, startK)
-    local ok, m = sweepLine(s, lx, ly, ln, lS0, lS1, a, b, d, d, offL, tag, 0, startK, false, false)
+-- 世界折線弧長 a..c 離最近的東西實際還有多遠。c 傳 d＝連回線段一起量：回線段是往停著的東西那邊切回去、出彎時也還靠著彎外側。
+-- sweepLine 回的是扣掉留白之後的餘裕，各檔位、出口段、大圓點扣的都不同，不能互比：一律用最小的留白（SWEEP_PHYS_PAD）重掃再加回來；
+-- 這樣還掃不過＝0。
+function Drive.lineGap(s, lx, ly, ln, lS0, lS1, a, b, c, d, offL, tag, startK)
+    local ok, m = sweepLine(s, lx, ly, ln, lS0, lS1, a, b, c, d, offL, tag, 0, startK, false, false)
     return ok and m + SWEEP_PHYS_PAD or 0
 end
 
@@ -13526,10 +13527,11 @@ function Drive.extendDodgeExit(s, sen, playerNum)
             s.exitPadN = xp0 -- 計數是 replan 那一輪的（dodge commit／blocked 的 xpr），不混進加長
         end
         -- 急彎：出口拉長，車就在彎外側待更久。離兩側不到 SWING_SIDE_M、又比現行線近就不拉（issue #23；離線長貨車過 60° 彎，
-        -- 離圍籬從 0.35 變 0.01 m，時速 5 也碰到）。同 Drive.sweepFallbacksOnce 的 lean，拖車不管
-        if ok and not short and s.tow == nil and Drive.lastSharpBend(prof, fs.offA, d2) ~= 0 then
-            gap = Drive.lineGap(s, s.tmpOv2X, s.tmpOv2Y, n, s0, covered, fs.offA, fs.offB, d2, fs.offL, "extend", 1)
-            local now = Drive.lineGap(s, fs.ovX, fs.ovY, fs.ovN, fs.ovS0, fs.ovEndS, fs.offA, fs.offB, fs.offD, fs.offL,
+        -- 離圍籬從 0.35 變 0.01 m，時速 5 也碰到）。同 Drive.sweepFallbacksOnce 的 lean，拖車不管；過彎 SWING_TAIL_M 之後照舊拉長
+        if ok and not short and s.tow == nil
+                and Drive.lastSharpBend(prof, math.max(fs.offA, rs - TUNE.SWING_TAIL_M), d2) ~= 0 then
+            gap = Drive.lineGap(s, s.tmpOv2X, s.tmpOv2Y, n, s0, covered, fs.offA, fs.offB, d2, d2, fs.offL, "extend", 1)
+            local now = Drive.lineGap(s, fs.ovX, fs.ovY, fs.ovN, fs.ovS0, fs.ovEndS, fs.offA, fs.offB, fs.offD, fs.offD, fs.offL,
                 "extend", (rs - fs.ovS0) / MDADFollower.OV_STEP + 1)
             ok = gap >= math.min(TUNE.SWING_SIDE_M, now - 0.02)
             if ok then gap = nil end
@@ -13753,10 +13755,11 @@ function Drive.swingRoom(s, g, from, to, lx, ly, ln, lS0, lS1)
     return room
 end
 
--- 承諾線經過的每個急彎要慢到多少（TUNE.SWING_*）：寫 s.swingZ＝{ 起, 迄, 帽, 起, 迄, 帽, … }（弧長、km/h）、s.swingN＝長度、
+-- 承諾線側移時經過的每個急彎要慢到多少（TUNE.SWING_*）：寫 s.swingZ＝{ 起, 迄, 帽, 起, 迄, 帽, … }（弧長、km/h）、s.swingN＝長度、
 -- s.swingCap＝低於檔位帽的最低一個（沒有＝nil；樣本 swc）。照彎本來的車速甩不到彎外側的東西就不登記；內側窄不算，放慢沒有用：車越慢
--- 越往彎內切。同一條線上每個彎的帽只降不升（s.swingKept）：畫面忽快忽慢、帶緣的點時有時無時，彎前的帽不會反覆開關。換了線（newLine）
--- 前面的彎重算；同一次承諾裡已經過去的彎不在新線上（改出口＝從車位重建），車卻還在往外甩，帽留到尾段走完。
+-- 越往彎內切。還沒開始側移就過完的彎不管（跟平常過彎一樣）；車還在上一段繞行的車道上（停留、鏈式）＝從車位就算側移。
+-- 同一條線上每個彎的帽只降不升（s.swingKept，1e9＝不用壓）：畫面忽快忽慢、帶緣的點時有時無時，彎前的帽不會反覆開關。換了線（newLine）
+-- 前面的彎重算；同一次承諾裡已經過去的彎不在新線上（改出口＝從車位重建），車卻還在往外甩，帽留到尾段走完、尾段新看到的東西也照算。
 function Drive.swingZones(s, newLine)
     local p, fs, z, n, low = s.profile, s.fstate, s.swingZ, 0, nil
     if z == nil then z = {}; s.swingZ = z end
@@ -13764,17 +13767,20 @@ function Drive.swingZones(s, newLine)
     local i = MDADFollower.segIndexAt(p, fs.ovS0 - TUNE.SWING_TAIL_M)
     while i < p.n and p.s[i] < fs.ovEndS do
         local g, b, e, R, v0 = Drive.sharpBend(p, i)
-        local arc, past = p.s[b], p.s[e + 1] <= fs.ovS0 -- 帽用弧長記：換圓角窗（Drive.filletSlideSwap）時線留著，剖面的索引會整批平移
-        if newLine and not past then s.swingKept[arc] = nil end
-        if g ~= 0 and (not past or s.swingKept[arc]) then
-            local from, to, cap = arc - TUNE.SWING_LEAD_M, p.s[e + 1] + TUNE.SWING_TAIL_M, s.swingKept[arc]
+        local arc, stop = p.s[b], p.s[e + 1] -- 帽用弧長記：換圓角窗（Drive.filletSlideSwap）時線留著，剖面的索引會整批平移
+        local cap = s.swingKept[arc]
+        if stop > fs.ovS0 and (newLine or cap == nil) then
+            cap = (stop > fs.offA or s.dodgeStay or s.laneChained) and 1e9 or nil
+        end
+        if g ~= 0 and cap then
+            local to = stop + TUNE.SWING_TAIL_M
             local room = Drive.swingRoom(s, g, arc, to, fs.ovX, fs.ovY, fs.ovN, fs.ovS0, fs.ovEndS)
             local v = room and Drive.swingKmh(room - slow, R)
-            if v and v < (cap or math.max(v0 * 3.6, MDADDynamics.DODGE_CAP_FLOOR_KMH)) then cap = v end
-            if cap then
-                s.swingKept[arc] = cap
+            if v and v < math.min(cap, math.max(v0 * 3.6, MDADDynamics.DODGE_CAP_FLOOR_KMH)) then cap = v end
+            s.swingKept[arc] = cap
+            if cap < 1e9 then
                 if cap < (low or s.gearCap) then low = cap end
-                z[n + 1], z[n + 2], z[n + 3], n = from, to, cap, n + 3
+                z[n + 1], z[n + 2], z[n + 3], n = arc - TUNE.SWING_LEAD_M, to, cap, n + 3
             end
         end
         i = e + 1
@@ -15664,26 +15670,29 @@ function Drive.sweepFallbacksOnce(s, planN, a, b, c, d, offL, baseL, tag, nb, ph
         local g, from, to, R = 0, nil, nil, nil
         if ok and not crawlDesign and s.tow == nil then g, from, to, R = Drive.lastSharpBend(s.profile, xa, xd) end
         if g == 0 or R < TUNE.SWING_LEAN_R then return ok, xa, xb, xc, xd, xo, xmg, xovN, xovS0, xnb, variant end
-        local _, _, pad = sweepGeom(s, xnb)
-        local function whole(ya, yb, yd, yo, yN, yS0)
-            return Drive.lineGap(s, s.tmpOvX, s.tmpOvY, yN, yS0, s.tmpOvEndS, ya, yb, yd, yo, tag .. "-lean", 1)
+        local function gaps(ya, yb, yc, yd, yo, yN, yS0) -- 平行段、整條線（含回線段）
+            local function gap(e)
+                return Drive.lineGap(s, s.tmpOvX, s.tmpOvY, yN, yS0, s.tmpOvEndS, ya, yb, e, yd, yo, tag .. "-lean", 1)
+            end
+            return gap(yc), gap(yd)
         end
-        local leaned, gap = false, nil
+        local leaned, hold, all = false, nil, nil
         for _ = 1, TUNE.SWING_LEAN_N do
             local room = Drive.swingRoom(s, g, from, to, s.tmpOvX, s.tmpOvY, xovN, xovS0, s.tmpOvEndS)
             if room == nil or room >= TUNE.SWING_LEAN_M then break end
-            gap = gap or whole(xa, xb, xd, xo, xovN, xovS0)
+            if hold == nil then hold, all = gaps(xa, xb, xc, xd, xo, xovN, xovS0) end
             local offN = xo + g * TUNE.NUDGE_STEP_M
             local ya, yb, yc, yd, shapeN = shapeProfile(s, s.profile, a, b, c, d, offN, baseL, crawlDesign)
             local ovNn, ovS0n, okN, mgN = sweepCandidate(
                 s, shapeN, ya, yb, yc, yd, offN, baseL, tag .. "-lean", xnb, s.sweepExitNb)
-            local gapN = okN and whole(ya, yb, yd, offN, ovNn, ovS0n)
+            local holdN, allN = 0, 0
+            if okN then holdN, allN = gaps(ya, yb, yc, yd, offN, ovNn, ovS0n) end
             -- 挪完不到 SWING_SIDE_M、又比挪之前窄就不挪。回線段本來就那麼近的不算（旁邊還停著另一台，挪不挪都一樣），容差 2 cm
-            if not okN or mgN < math.min(TUNE.SWING_SIDE_M - pad, xmg) or gapN < math.min(TUNE.SWING_SIDE_M, gap - 0.02) then
+            if not okN or holdN < math.min(TUNE.SWING_SIDE_M, hold) or allN < math.min(TUNE.SWING_SIDE_M, all - 0.02) then
                 restore(xa, xb, xc, xd, xo)
                 break
             end
-            xa, xb, xc, xd, xo, xmg, xovN, xovS0, leaned, gap = ya, yb, yc, yd, offN, mgN, ovNn, ovS0n, true, gapN
+            xa, xb, xc, xd, xo, xmg, xovN, xovS0, leaned, hold, all = ya, yb, yc, yd, offN, mgN, ovNn, ovS0n, true, holdN, allN
         end
         if leaned then variant = variant and (variant .. "-lean") or "lean" end
         return true, xa, xb, xc, xd, xo, xmg, xovN, xovS0, xnb, variant
@@ -18901,8 +18910,8 @@ function Drive.nearSweep(s, planN, prefer, needUsed, offL, baseL, needBase, phys
         end
     end
     if ok then
-        local _, _, pad = sweepGeom(s, nbU)
-        ok = not Drive.fallbackDegraded(1, 1, var) and mg + pad >= TUNE.SWING_NEAR_M
+        ok = not Drive.fallbackDegraded(1, 1, var)
+            and Drive.lineGap(s, s.tmpOvX, s.tmpOvY, ovN, ovS0, s.tmpOvEndS, ra, rb, rc, rd, ro, "plan-near", 1) >= TUNE.SWING_NEAR_M
             and (Drive.zombieLineGap(s, ra, rb, rc, rd, ro, baseL, false) or 0) >= 0
     end
     if ok then
