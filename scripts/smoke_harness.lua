@@ -7355,6 +7355,33 @@ function drive.putGate(x, y, north, open)
     }
 end
 
+-- 車庫捲門（卡 #880）：關著的門片帶 GarageDoor＋同一邊的 door／collide 旗標，開了換成沒有 collide 的門片；格級沒有 DoorWall。
+-- 回物件，setOpen(open) 換門片（同 IsoDoor 換 sprite）。
+function drive.putShutter(x, y, north)
+    local door, coll = north and "doorN" or "doorW", north and "collideN" or "collideW"
+    local open = false
+    local props = {
+        has = function(_, key) return key == "GarageDoor" or key == door or (key == coll and not open) end,
+        get = function(_, key) if key == "GarageDoor" then return open and "5" or "2" end end,
+    }
+    local sprite = {
+        shouldHaveCollision = function() return not open end,
+        getProperties = function() return props end,
+    }
+    local sq = drive.world[x * 100000 + y] or drive.mkSquare(x, y)
+    sq._flags[door] = true
+    local o = {
+        _class = "IsoDoor",
+        getSpriteName = function() return open and "walls_garage_01_9" or "walls_garage_01_1" end,
+        getSprite = function() return sprite end,
+        getProperties = function() return props end,
+        getType = function() return nil end,
+        setOpen = function(v) open = v == true end,
+    }
+    sq._objs[#sq._objs + 1] = o
+    return o
+end
+
 function drive.putMoving(x, y, mv)
     local sq = drive.world[x * 100000 + y] or drive.mkSquare(x, y)
     -- production 對殭屍讀 getX/getY（殭屍軟縫的 (s,l)）：缺者以格心補（同引擎的 IsoMovingObject 座標）
@@ -24830,6 +24857,53 @@ function drive.scenarioKnoxGate()
     checkTrue(de.x > G + 10 and not de.blocked and not de.dodge and de.fb == 0 and de.minSpeed >= ctl.minSpeed - 0.5,
         "(door-edge) 門線在路線旁 2m 的關門：照速開過、不繞不判堵（x=" .. string.format("%.1f", de.x) .. " 最低 "
         .. string.format("%.2f", de.minSpeed) .. " blocked=" .. tostring(de.blocked) .. " dodge=" .. tostring(de.dodge) .. "）")
+
+    -- (kp-garage) 卡 #880 車庫捲門：會開＝遠處不判堵不減速、開了照速通過；一直不開＝停在門前、判堵、倒車那刻提示一次「沒有
+    -- 打開」；API 不在／回 false／掛著拖車（selfTrailer）＝整格硬物、遠處就判堵，三者逐欄相同。
+    -- 違規證明：temp/card880/fix/vp_garage.py。
+    local shutters
+    local function shutterWorld()
+        drive.fillWorld(-12, 420, -9, 9)
+        drive.putRoad(-12, 420, -8, 8)
+        shutters = {}
+        for y = -9, 9 do shutters[#shutters + 1] = drive.putShutter(G, y, false) end
+    end
+    local gateSetOpen = setOpen
+    setOpen = function(open) for i = 1, #shutters do shutters[i].setOpen(open) end end
+    local lateTrailer = nil
+    dveh.getVehicleTowing = function() return lateTrailer end
+    apiMode, KnoxPassAPI = "yes", api
+    shutterWorld()
+    local gar = run(G - D0, 52, 12)
+    checkTrue(gar.openedAt ~= nil and not gar.blocked and not gar.dodge and gar.fb == 0 and gar.x > G + 10 and gar.speed > 60
+            and gar.minSpeed >= ctl.minSpeed - 0.5 and gateEv("far") ~= nil and gateEv("hard") == nil and warnN(0) == 0,
+        "(kp-garage) 會開的捲門：不判堵不減速、開了照速通過（x=" .. string.format("%.1f", gar.x) .. " v="
+        .. string.format("%.1f", gar.speed) .. " 最低 " .. string.format("%.2f", gar.minSpeed) .. " blocked="
+        .. tostring(gar.blocked) .. "）")
+    shutterWorld()
+    local gsh = run(G - D0, nil, 30)
+    checkTrue(gsh.maxFront < G and gsh.blocked and gateEv("hard") ~= nil and gateEv("hard").why == "near"
+            and warnN(0, KEY_SHUT) == 1,
+        "(kp-garage) 說會開卻一直不開：停在門前、判堵、提示一次沒有打開（車頭最遠 " .. string.format("%.2f", gsh.maxFront)
+        .. "、門線 " .. G .. "、提示 " .. warnN(0, KEY_SHUT) .. "）")
+    local gbase = nil
+    for _, mode in ipairs({ "absent", "no", "trailer", "trailer-late" }) do -- trailer-late：啟動自駕後才接上（selfTrailer nil）
+        apiMode, apiCalls = mode == "no" and "no" or "yes", 0
+        KnoxPassAPI = mode ~= "absent" and api or nil
+        shutterWorld()
+        arm(G - D0)
+        if mode == "trailer" then st.sensor.selfTrailer = { _class = "BaseVehicle" } end
+        lateTrailer = mode == "trailer-late" and { _class = "BaseVehicle" } or nil
+        drive.scanRound(true)
+        local sen = st.sensor
+        gbase = gbase or { sen.hardN, sen.sig, sen.scanEndS }
+        checkTrue(sen.hardN > 0 and st.blocked == true and sen.gateX == nil and sen.scanEndS > D0
+                and sen.hardN == gbase[1] and sen.sig == gbase[2] and sen.scanEndS == gbase[3]
+                and (mode == "no") == (apiCalls > 0),
+            "(kp-garage) " .. mode .. "：照舊整格硬物、遠處就判堵（hardN=" .. sen.hardN .. " end=" .. tostring(sen.scanEndS)
+            .. " blocked=" .. tostring(st.blocked) .. " calls=" .. apiCalls .. "）")
+    end
+    setOpen, dveh.getVehicleTowing = gateSetOpen, nil
 
     -- (kp-turn) 路線沿路往東、在門前左轉往北穿過路緣的門（門線 y=-3）：門格先被轉彎前、與門線平行的那幾站掃到，
     -- 仍要認成要開過去的門（gateCrossed 往前看 20m；只看取樣站方向會當成路旁的門）。違規證明：前看窗改 0＝這條紅。
