@@ -753,6 +753,197 @@ do
     eq(endSrc, ofn + 2, "(4) 窗尾＝第一個分不到的小角（source " .. tostring(endSrc) .. "）")
 end
 
+-- 1235（卡 #771，2026-12-31 使用者裁定）：4–10° 的小折角只有剛出同方向的彎（往回 37 m 內第一個 ≥10° 折角同方向）才建 R 75–130 的弧。
+-- 違規證明（temp/card771/fix/vp）：不判剛出彎（全部小折角都補）＝(alone)／(opp)／(far) 紅；不看方向＝(opp) 紅；往回找不越過滑動窗起點
+--   ＝(slide) 紅；小弧從輸出預算扣＝(cap) 紅；半徑下限用 rMin＝(arm)／(band) 紅；臂照大角穿越共線取樣點、
+--   拿掉 armSwallowed＝(join) 紅。
+scenario("1235 剛出彎的小折角：真實路燈路線會補，單獨的／反方向的／太遠的／臂太短的不補")
+do
+    local function build(pts, w, from, halfW)
+        local n = #pts / 2
+        local ss, ww = {}, {}
+        for i = 1, n - 1 do ss[i], ww[i] = 1, w end
+        local o = { p = {}, k = {}, r = {}, w = ww }
+        o.n, o.fn, o.fb, o.valid, o.reason, o.endOut = D.buildFilletPath(pts, ss, ww, halfW or 0.8, 2.64, o.p, {}, {}, o.k, {}, {}, o.r, from)
+        return o
+    end
+    -- 輸出裡的弧：起迄索引、半徑、總轉角（度）、兩端切線交點＝折點
+    local function arcs(o)
+        local list, i = {}, 1
+        while i <= o.n - 1 do
+            if o.k[i] == D.SEG_ARC then
+                local e, len = i, 0
+                while e < o.n - 1 and o.k[e + 1] == D.SEG_ARC and o.r[e + 1] == o.r[i] do e = e + 1 end
+                for q = i, e do
+                    len = len + math.sqrt((o.p[q * 2 + 1] - o.p[q * 2 - 1]) ^ 2 + (o.p[q * 2 + 2] - o.p[q * 2]) ^ 2)
+                end
+                list[#list + 1] = { i = i, e = e, r = o.r[i], deg = math.deg(len / o.r[i]) }
+                i = e
+            end
+            i = i + 1
+        end
+        return list
+    end
+    local function tinyArc(o) -- 唯一的小弧（轉角 <10°）；沒有＝nil、多於一個＝紅
+        local t
+        for _, a in ipairs(arcs(o)) do
+            if a.deg < 9.99 then check(t == nil, "同一條短路線只有一個小弧"); t = a end
+        end
+        return t
+    end
+    -- 由長度與轉角（度，＋＝航向遞增＝往右）排出折線
+    local function bendy(legs)
+        local pts, h, x, y = { 0, 0 }, 0, 0, 0
+        for _, g in ipairs(legs) do
+            x, y = x + g[1] * math.cos(h), y + g[1] * math.sin(h)
+            pts[#pts + 1], pts[#pts + 2] = x, y
+            h = h + math.rad(g[2] or 0)
+        end
+        return pts
+    end
+    -- (real) 正式服貼上路燈／樹的三處真實路線（source 點、路寬照片段）
+    local real = {
+        { "第一根路燈（5.2° 左、前一個 21.6°）", 6, 0.8, 5261.0554486871215, 8155.642300663653, { 5141, 8163, 5142.5, 8163, 5242.5, 8163,
+            5261.0554486871215, 8155.642300663653, 5287.444310858901, 8142.302875829566, 5292, 8140, 5320, 8111 } },
+        { "第二根路燈（7.1° 左、前一個 21°）", 6, 0.82, 5289, 7873.5, { 5292, 7902.5, 5301, 7896.5, 5318.5, 7880, 5309.5, 7875.5,
+            5289, 7873.5, 5270.5, 7874, 5255.5, 7868.5, 5245, 7859.5 } },
+        { "松樹（5.8° 左）", 5, 1.0, 4402.5, 7150, { 4419, 7166, 4416, 7161, 4411, 7154, 4402.5, 7150, 4394, 7147, 4386.5, 7144.5,
+            4372.5, 7145 } },
+    }
+    for _, c in ipairs(real) do
+        local o = build(c[6], c[2], nil, c[3])
+        local hit
+        for _, a in ipairs(arcs(o)) do
+            for q = a.i, a.e do
+                if a.deg < 9.99 and (o.p[q * 2 - 1] - c[4]) ^ 2 + (o.p[q * 2] - c[5]) ^ 2 < 1 then hit = a end
+            end
+        end
+        check(hit ~= nil and hit.r >= D.FILLET_TINY_R_MIN and hit.r <= D.FILLET_TINY_R_MAX,
+            "(real) " .. c[1] .. "會補（R " .. tostring(hit and hit.r) .. "）")
+    end
+    -- 基準：20° 右彎、30 m 後 6° 右
+    local base20 = { { 60, 20 }, { 30, 6 }, { 60 } }
+    local t = tinyArc(build(bendy(base20), 8))
+    check(t ~= nil and math.abs(t.deg - 6) < 0.01, "(base) 剛出 20° 右彎 30 m 的 6° 右小折角會補")
+    check(tinyArc(build(bendy({ { 60, -20 }, { 30, -6 }, { 60 } }), 8)) ~= nil, "(base) 往左同樣會補")
+    check(tinyArc(build(bendy({ { 60 }, { 30, 6 }, { 60 } }), 8)) == nil, "(alone) 同樣 6° 的單獨小折角不補")
+    check(tinyArc(build(bendy({ { 60, 9 }, { 30, 6 }, { 60 } }), 8)) == nil, "(alone) 前面只有 9° 的小折角：不算剛出彎，兩個都不補")
+    check(tinyArc(build(bendy({ { 60, 20 }, { 30, -6 }, { 60 } }), 8)) == nil, "(opp) 剛出右彎接左小折角不補")
+    check(tinyArc(build(bendy({ { 60, 20 }, { 12, -12 }, { 18, 6 }, { 60 } }), 8)) == nil, "(opp) 最近的彎是反方向：不補")
+    check(tinyArc(build(bendy({ { 60, 99 }, { 14, 6 }, { 60 } }), 8)) ~= nil, "(hair) 剛出 99° 的彎會補")
+    check(tinyArc(build(bendy({ { 60, 101 }, { 14, 6 }, { 60 } }), 8)) == nil, "(hair) 剛出 101° 的反折（沒有圓弧、車用爬的）不補")
+    check(tinyArc(build(bendy({ { 60, 20 }, { 36.9, 6 }, { 60 } }), 8)) ~= nil, "(far) 離彎 36.9 m 會補")
+    check(tinyArc(build(bendy({ { 60, 20 }, { 37.1, 6 }, { 60 } }), 8)) == nil, "(far) 離彎 37.1 m 不補")
+    check(tinyArc(build(bendy({ { 60, 20 }, { 30, 3.9 }, { 60 } }), 8)) == nil, "(deg) 3.9° 不補")
+    check(tinyArc(build(bendy({ { 60, 20 }, { 30, 4.1 }, { 60 } }), 8)) ~= nil, "(deg) 4.1° 會補")
+    -- 45% 臂長 ÷ tan(3°)：臂 8.8 m＝R 75.6、8.6 m＝R 73.8
+    check(tinyArc(build(bendy({ { 60, 20 }, { 30, 6 }, { 8.8 } }), 8)) ~= nil, "(arm) 出臂 8.8 m（R 75.6）會補")
+    local o = build(bendy({ { 60, 20 }, { 30, 6 }, { 8.6 } }), 8)
+    check(tinyArc(o) == nil and o.fb == 0 and o.k[o.n - 1] == D.SEG_LINE, "(arm) 出臂 8.6 m 做不出 R 75：不補、維持 LINE、不爬行")
+    -- 路面帶只剩 3 cm：弧中點離兩臂約 0.03·…，R 75 出帶就不補，不往更小的半徑找
+    o = build(bendy(base20), 2 * (0.8 + D.ROAD_EDGE_MARGIN) + 0.06)
+    check(tinyArc(o) == nil, "(band) 路面帶容不下 R 75：不補（不縮成更小的弧）")
+    -- (over) 連續兩個小折角、小折角後緊接下一個彎：各弧切點順序往前、不折返（重疊＝輸出折線倒退，相鄰段差 >90°）
+    for name, legs in pairs({
+        ["兩個小折角"] = { { 60, 20 }, { 14, 6 }, { 14, 6 }, { 60 } },
+        ["小折角後接下一個彎"] = { { 60, 20 }, { 14, 6 }, { 10, 40 }, { 60 } },
+        ["小折角後接反向彎"] = { { 60, 20 }, { 14, 6 }, { 10, -40 }, { 60 } },
+    }) do
+        local oo = build(bendy(legs), 8)
+        local tiny, worst, srcLen, outLen, big = 0, 0, 0, 0, 0
+        for _, a in ipairs(arcs(oo)) do if a.deg < 9.99 then tiny = tiny + 1 else big = big + 1 end end
+        for _, g in ipairs(legs) do srcLen = srcLen + g[1] end
+        local ph
+        for q = 1, oo.n - 1 do
+            local dx, dy = oo.p[q * 2 + 1] - oo.p[q * 2 - 1], oo.p[q * 2 + 2] - oo.p[q * 2]
+            outLen = outLen + math.sqrt(dx * dx + dy * dy)
+            local h = math.atan(dy, dx)
+            if ph and math.abs(h - ph) > worst then worst = math.abs(h - ph) end
+            ph = h
+        end
+        check(tiny == (name == "兩個小折角" and 2 or 1) and big == (name == "兩個小折角" and 1 or 2) and worst < math.rad(3)
+            and outLen <= srcLen + 1e-9, string.format("(over) %s：%d 個小弧、%d 個大弧、相鄰段最多差 %.2f°、長度 %.2f ≤ %.2f", name,
+            tiny, big, math.deg(worst), outLen, srcLen))
+    end
+    -- (cap) 輸出上限在長路線中段用完：補小弧不改變任何一個大彎分不分得到弧、也不改窗尾
+    local legs = {}
+    for k = 1, 40 do
+        local sg = k % 2 == 1 and 1 or -1
+        legs[#legs + 1], legs[#legs + 2] = { 60, sg * 30 }, { 25, sg * 6 }
+    end
+    legs[#legs + 1] = { 60 }
+    local cp = bendy(legs)
+    local savedMax, savedTiny = D.FILLET_OUTPUT_MAX, D.FILLET_TINY_RAD
+    D.FILLET_OUTPUT_MAX = 500
+    local on = build(cp, 8)
+    D.FILLET_TINY_RAD = D.FILLET_SMALL_RAD -- 關掉小弧＝1229w
+    local off = build(cp, 8)
+    D.FILLET_OUTPUT_MAX, D.FILLET_TINY_RAD = savedMax, savedTiny
+    local function bigs(q)
+        local s, t2 = {}, 0
+        for _, a in ipairs(arcs(q)) do
+            if a.deg < 9.99 then t2 = t2 + 1 else s[#s + 1] = string.format("%.17g,%.17g,%.17g", q.p[a.i * 2 - 1], q.p[a.i * 2], a.r) end
+        end
+        return table.concat(s, ";"), #s, t2
+    end
+    local s1, b1, t1 = bigs(on)
+    local s0, b0, t0 = bigs(off)
+    check(s1 == s0 and b0 > 5 and b0 < 40 and t0 == 0 and t1 >= b1 and on.fb == off.fb
+        and on.p[on.endOut * 2 - 1] == off.p[off.endOut * 2 - 1] and on.p[on.endOut * 2] == off.p[off.endOut * 2],
+        string.format("(cap) 輸出上限用完：大彎的弧照舊（%d→%d 個、小弧 %d 個）、降級的彎 %d→%d、窗尾不動", b0, b1, t1, off.fb, on.fb))
+    -- (slide) 滑動窗起點落在彎與小折角之間：新窗看不到那個彎的弧，小弧仍和整條建逐位元相同
+    local sp = bendy({ { 60, 20 }, { 15 }, { 15, 6 }, { 60, 25 }, { 60 } })
+    local full, win = build(sp, 8), build(sp, 8, 3)
+    local ft, wt = tinyArc(full), tinyArc(win)
+    local same = ft ~= nil and wt ~= nil and ft.e - ft.i == wt.e - wt.i
+    for q = 0, same and ft.e - ft.i + 1 or -1 do
+        if full.p[(ft.i + q) * 2 - 1] ~= win.p[(wt.i + q) * 2 - 1] or full.p[(ft.i + q) * 2] ~= win.p[(wt.i + q) * 2] then same = false end
+    end
+    check(same and win.p[1] == sp[5] and win.p[2] == sp[6], "(slide) 窗起點在彎與小折角之間：小弧與整條建逐位元相同")
+    -- (join) 小弧只用緊鄰段（1235 審查）：共線臂穿越 1–2° 的取樣點時，切點偏離被蓋過的點、留下的點又貼著切點＝約 80° 假折角；
+    -- 滑動窗起點落在切線裡＝180° 倒鉤。後面那個 25° 彎的弧照舊
+    for name, c in pairs({
+        ["入臂有歪的短段"] = { { { 60, 21 }, { 23.17 }, { 5.83, 1 }, { 1, 6 }, { 60, 25 }, { 60 } } },
+        ["出臂有歪的短段"] = { { { 60, 21 }, { 30, 6 }, { 1, 1 }, { 5.83 }, { 54, 25 }, { 60 } } },
+        ["兩個小折角共用歪的短段"] = { { { 60, 21 }, { 15, 6 }, { 2.8, 1.8 }, { 5 }, { 5.2, 1.8 }, { 1, 6 }, { 60, 25 }, { 60 } } },
+        ["前一個彎吞掉歪的取樣點"] = { { { 60, 35 }, { 1, 1.8 }, { 13, 6 }, { 60, 25 }, { 60 } } },
+        ["前一個彎吞掉五個 0.05° 的取樣點"] = { { { 60, 35 }, { 0.2, 0.05 }, { 0.2, 0.05 }, { 0.2, 0.05 }, { 0.2, 0.05 }, { 0.2, 0.05 }, { 15, 6 }, { 60, 25 }, { 60 } } },
+        ["取樣點剛好在前一個彎的切點上"] = { { { 60, 35 }, { 1, 1.8 }, { 8.0000000005 }, { 11, 6 }, { 60, 25 }, { 60 } } },
+        ["後一個彎吞掉歪的取樣點"] = { { { 60, 21 }, { 30, 6 }, { 13, 1.8 }, { 1, 25 }, { 60 } } },
+        ["窗起點在切線裡"] = { { { 60, 20 }, { 29 }, { 1, 6 }, { 60, 25 }, { 60 } }, 3 },
+    }) do
+        local q, worst, big, ph = build(bendy(c[1]), 8, c[2]), 0, 0, nil
+        for i = 1, q.n - 1 do
+            local h = math.atan(q.p[i * 2 + 2] - q.p[i * 2], q.p[i * 2 + 1] - q.p[i * 2 - 1])
+            if ph and math.abs(h - ph) > worst then worst = math.abs(h - ph) end
+            ph = h
+        end
+        for _, a in ipairs(arcs(q)) do if a.deg > 24 and a.deg < 26 then big = big + 1 end end
+        check(tinyArc(q) == nil and worst < math.rad(6.3) and big == 1,
+            string.format("(join) %s：不補、相鄰段最多差 %.1f°（小折角自己 6°）、後面的彎照舊", name, math.deg(worst)))
+    end
+    -- (slide) 後一個小折角剛好是舊窗的窗尾（舊窗不建它、新窗建）：前一個小弧兩窗逐位元相同
+    local wl = {}
+    local nb = D.FILLET_SOURCE_MAX - 3 -- 第 FILLET_SOURCE_MAX 點（舊窗尾）＝第二個小折角
+    for k = 1, nb do wl[k] = { 8, k == nb and 21 or 0 } end
+    wl[nb + 1], wl[nb + 2], wl[nb + 3] = { 15, 6 }, { 14, 6 }, { 60 }
+    for _ = 1, 40 do wl[#wl + 1] = { 8 } end
+    local function firstTiny(q)
+        local t2, c2 = nil, 0
+        for _, a in ipairs(arcs(q)) do if a.deg < 9.99 then t2, c2 = t2 or a, c2 + 1 end end
+        return t2, c2
+    end
+    local wp = bendy(wl)
+    local w1, w2 = build(wp, 8), build(wp, 8, 100)
+    local a1, c1 = firstTiny(w1)
+    local a2, c2 = firstTiny(w2)
+    local eq = a1 ~= nil and a2 ~= nil and a1.e - a1.i == a2.e - a2.i
+    for q = 0, eq and a1.e - a1.i + 1 or -1 do
+        if w1.p[(a1.i + q) * 2 - 1] ~= w2.p[(a2.i + q) * 2 - 1] or w1.p[(a1.i + q) * 2] ~= w2.p[(a2.i + q) * 2] then eq = false end
+    end
+    check(eq and c1 == 1 and c2 == 2, string.format("(slide) 後一個小折角在舊窗尾：前一個小弧兩窗逐位元相同（舊窗 %d 個、新窗 %d 個）", c1, c2))
+end
+
 scenario("hot scalar helpers do not retain per-call tables")
 collectgarbage("collect")
 local kb0 = collectgarbage("count")

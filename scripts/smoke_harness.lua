@@ -26603,12 +26603,13 @@ drive.scenarioExitKink()
 --   (slide-discard) 背景建構中剖面重建（epoch 變）：why=discard、不換。
 --   (slide-straight)窗外沒有要補弧的角（直路）：不換窗。
 --   (slide-small)   窗外只有 15° 小角（進窗會試建小弧）：照樣要換（slideNeed）。
+--   (slide-tiny)    彎在窗尾前、剛出彎的 6° 小折角在窗外（1235）：要換；窗外 6° 的不是剛出彎：不換。
 --   (slide-dense)   2m 取樣（一窗短於 MIN_WIN_M）：不換窗也不重建。
 --   (slide-at)      車在長路線後段才啟動（主 MOD 同目標的快取路線）：圓角窗從車後建（fitFrom>1、s[1]＝0），車附近沒有 fallback 角。
 --   (slide-yield)   讓位中開回窗起點之前再放手：先以同一條線照車位重建窗（cutover why=rewindow），恢復後沒交還。
 --   違規證明（temp/vp_1108c.py）：換上不平移 fstate.idx＝(slide) 弧長連續紅；Sensor 不改綁＝(slide) gen 紅；不比 epoch＝(slide-discard) 紅；
 --   拿掉 tow／summon 守門＝(slide-skip) 紅；BACK_M 退回 40＝(slide) 車道落點紅；near 照舊重試＝(slide-near) 紅；不重建＝(slide-rebuild) 紅；
---   slideNeed 只認 fallback＝(slide-small) 紅；起步不開窗＝(slide-at) 紅；讓位恢復不重建窗＝(slide-yield) 紅；
+--   slideNeed 只認 fallback＝(slide-small) 紅；窗外只認 ≥10°＝(slide-tiny) 紅；起步不開窗＝(slide-at) 紅；讓位恢復不重建窗＝(slide-yield) 紅；
 --   拿掉 MIN_WIN_M＝(slide-dense) 紅；拿掉 MIN_FRAC＝(slide) 換窗次數紅。
 function drive.scenarioFilletSlide()
     scenario("長路線圓角滑動窗：車接近窗尾時背景建下一窗，相同範圍夠長才換上（弧長不變、索引平移、Sensor 不重設），換不成改走 cutover")
@@ -26641,7 +26642,7 @@ function drive.scenarioFilletSlide()
     local STEP, n = 8, MDADDynamics.FILLET_SOURCE_MAX + 150
     local deg = math.pi / 180
     -- kind：zig＝每 10 點折 30°；zigstop＝前 200 點同 zig、之後轉回正東直行；small＝前 256 點直、之後每 10 點折 15°；
-    -- flat＝直路。step＝取樣間距（預設 STEP）
+    -- flat＝直路；tiny＝第 255 點折 21°、第 257 點（窗外）再同向 6°；tinyfar＝第 270 點折 6°。step＝取樣間距（預設 STEP）
     local function build(kind, step)
         step = step or STEP
         local r = { pts = { 0, 0 }, segSurface = {}, segWidth = {}, avoidPenalty = 0 }
@@ -26649,6 +26650,8 @@ function drive.scenarioFilletSlide()
         for k = 1, n - 1 do
             if k % 10 == 0 and (kind == "zig" or kind == "zigstop" and k <= 200 or kind == "small" and k > 256) then h = -h end
             if kind == "zigstop" and k == 201 then h = 0 end
+            if kind == "tiny" and k == 255 then h = 21 * deg elseif kind == "tiny" and k == 257 then h = 27 * deg end
+            if kind == "tinyfar" and k == 270 then h = 6 * deg end
             hds[k] = h
             r.pts[k * 2 + 1] = r.pts[k * 2 - 1] + step * math.cos(h)
             r.pts[k * 2 + 2] = r.pts[k * 2] + step * math.sin(h)
@@ -27053,6 +27056,16 @@ function drive.scenarioFilletSlide()
     for _ = 1, 30 do step() end
     checkTrue(st.profile.slideNeed == true,
         "(slide-small) 窗外的 15° 小角也算要換（slideNeed " .. tostring(st.profile.slideNeed) .. "）")
+    for _, c in ipairs({ { "tiny", true }, { "tinyfar", false } }) do
+        route, hd = build(c[1])
+        checkTrue(arm(), "(slide-tiny) 啟動：" .. c[1])
+        for _ = 1, 500 do
+            step()
+            if st.profile.slideNeed ~= nil then break end
+        end
+        checkTrue(st.profile.slideNeed == c[2], "(slide-tiny) " .. c[1] .. "：窗外的 6° 小折角" .. (c[2] and "剛出彎，要換" or "不是剛出彎，不換")
+            .. "（slideNeed " .. tostring(st.profile.slideNeed) .. "、窗尾 " .. tostring(st.profile.fitEndIdx) .. "）")
+    end
     -- (slide-dense) 2m 取樣（一窗約 0.5 km，短於 MIN_WIN_M）：錨點夠後又相同範圍夠長的時機不存在，不換窗也不重建（同 1108c 前）
     route, hd = build("zig", 2)
     checkTrue(arm(), "(slide-dense) 啟動：2m 取樣鋸齒路")
@@ -33081,17 +33094,21 @@ drive.scenario0929j()
 --   (arc-conv2) 相加照 EMA 收斂不振盪；(arc-skip) 弧預算收線被整輪不收打斷記一筆 shy phase=skip；
 --   (arc-tow) 拖車不加；(arc-narrow) 收到負值夾 0。
 --   (arc-conv) 照 EMA 反覆收斂、不振盪；(arc-note) 同一個硬點只記一次 shy phase=arc。
+--   (arc-tiny) 1235：剛出彎的小弧有自己的留邊、不遮掉前一個彎的外漂預算與彎內側預算。違規證明（temp/card771/fix/vp）：
+--   shyBudget 不往前看下一個彎＝「左」「放回」紅、只比弧預算不含放回量＝「放回」紅、右向小弧照反向弧回 0＝「右」紅、
+--   arcInBudget 用回 arcSign＝內側紅。
 --   違規證明（temp/vp/arc）：拿掉 arcOutBudget 呼叫＝(arc-left) 紅；不看彎向＝(arc-right) 紅；一律相加＝(arc-max) 紅；
 --   一律取大＝(arc-ramp) 紅；粗篩照舊 CLEAR＋RAMP＝(arc-coarse) 紅；不看拖車＝(arc-tow) 紅。
 function drive.scenarioArcShy()
     scenario("1123b 弧上外漂預算：左彎外側路邊物的靠右留邊加 ARC_S2·v²/R")
     local Dr, tune, ARC = MDAD.Drive, MDAD.Drive.debugTune(), MDADDynamics.SEG_ARC
     local HW, R, V85 = 1.0, 97, 85 / 3.6
-    -- pieces：{長度 m, 彎向（−1＝航向遞減、1＝遞增、0＝直線）}；每 2 m 一段、半徑 R；回剖面與 s→(x, y, 航向) 查表
+    -- pieces：{長度 m, 彎向（−1＝航向遞減、1＝遞增、0＝直線）, 半徑（省略＝R）}；每 2 m 一段；回剖面與 s→(x, y, 航向) 查表
     local function arcProf(pieces, vKmh, h0)
         local p = { ready = true, s = { 0 }, x = { 0 }, y = { 0 }, segH = {}, segKind = {}, filletRadius = {}, v = {} }
         local x, y, h, k = 0, 0, h0 or 0, 1
         for _, pc in ipairs(pieces) do
+            local R = pc[3] or R
             for _ = 1, pc[1] / 2 do
                 local hc = h + pc[2] / R -- 弦的航向＝弧中點航向（2 m 弧轉 2/R）
                 x, y = x + 2 * math.cos(hc), y + 2 * math.sin(hc)
@@ -33144,6 +33161,58 @@ function drive.scenarioArcShy()
     -- S 彎：左彎接右彎，樹在右彎出口 5 m（往回先遇到右彎）
     checkNear(run(arcProf({ { 50, 0 }, { 40, -1 }, { 30, 1 }, { 60, 0 } }), 125), LANE, 1e-12,
         "(arc-s) 往回先遇到反向弧：不加（S 彎不併段）")
+    -- 剛出彎的小弧（1235，卡 #771）：自己有預算，但不遮掉前一個彎原本的留邊（小弧換成直線＝1229w 的答案）
+    do
+        local function out(pieces, hs, v)
+            local p = arcProf(pieces, v)
+            return (Dr.shyBudget(p, MDADFollower.segIndexAt(p, hs), hs, nil, false, false, nil))
+        end
+        local lone = out({ { 50, 0 }, { 14, -1, 130 }, { 60, 0 } }, 70)
+        checkNear(lone, tune.KEEP_RIGHT_ARC_S2 * V85 * V85 / 130 * (14 / 25) * (1 - 6 / 25), 1e-6,
+            "(arc-tiny) 小弧後 6 m 的樹：照小弧自己的 v²/R 留邊")
+        for _, side in ipairs({ -1, 1 }) do
+            local tiny, flat = { { 50, 0 }, { 40, -1, 40 }, { 6, 0 }, { 14, side, 130 }, { 60, 0 } }, { { 50, 0 }, { 40, -1, 40 }, { 74, 0 } }
+            local same, more, less = 0, 0, 0
+            for hs = 52, 130, 2 do
+                local a, b = out(tiny, hs, 50), out(flat, hs, 50)
+                if a < b - 1e-9 then less = less + 1 elseif a > b + 1e-9 then more = more + 1 else same = same + 1 end
+            end
+            checkTrue(less == 0 and same > 20 and (more > 0) == (side < 0), string.format(
+                "(arc-tiny) 左彎後 6 m 接%s小弧：沿路留邊不比沒有小弧時少（少 %d、多 %d、一樣 %d）", side < 0 and "左" or "右", less, more, same))
+        end
+        -- 放回（S 彎，arc-ramp）：前一個左彎起點前是夾限、硬點處已放回，加上放回量才是它的留邊；小弧自己的弧預算比較大也不能蓋掉
+        do
+            local function sb(pieces)
+                local p = arcProf(pieces, 50)
+                p.laneRoomR, p.laneRoomL, p.laneRunStart, p.laneRunEnd = {}, {}, {}, {}
+                for k = 1, p.n - 1 do
+                    local inner = p.s[k] < 30
+                    p.laneRoomL[k], p.laneRoomR[k] = 3.0, inner and 0 or 3.0
+                    p.laneRunStart[k], p.laneRunEnd[k] = inner and 1 or 16, inner and 15 or p.n - 1
+                end
+                local _, arc, _, ramp, raw = Dr.shyBudget(p, MDADFollower.segIndexAt(p, 86), 86, 1, true, false, nil)
+                return arc + ramp, ramp, raw, (Dr.arcOutBudget(p, MDADFollower.segIndexAt(p, 86), 86))
+            end
+            local a, ra, _, own = sb({ { 50, 0 }, { 16, -1, 40 }, { 4, 0 }, { 14, -1, 130 }, { 60, 0 } })
+            local b, rb, rawB = sb({ { 50, 0 }, { 16, -1, 40 }, { 78, 0 } })
+            checkTrue(rb > 0.4 and own > rawB and math.abs(a - b) < 1e-9 and ra == rb, string.format(
+                "(arc-tiny) 前一個彎加放回量 %.3f m 的留邊不被小弧自己的 %.3f m 蓋掉（實得 %.3f）", b, own, a))
+        end
+        -- 彎內側（Drive.arcInBudget）：R 20 右彎後 2 m 接小弧，車身半長 4 m 還跨著右彎的那幾公尺，留邊跟沒有小弧時一樣
+        local worst, pos = 0, 0
+        for _, side in ipairs({ -1, 1 }) do
+            local a = arcProf({ { 50, 0 }, { 20, 1, 20 }, { 2, 0 }, { 14, side, 130 }, { 60, 0 } }, 25)
+            local b = arcProf({ { 50, 0 }, { 20, 1, 20 }, { 76, 0 } }, 25)
+            for hs = 71, 90 do
+                local x = Dr.arcInBudget(a, MDADFollower.segIndexAt(a, hs), hs, 4, 0, nil)
+                local y = Dr.arcInBudget(b, MDADFollower.segIndexAt(b, hs), hs, 4, 0, nil)
+                if math.abs(x - y) > worst then worst = math.abs(x - y) end
+                if y > 0.2 and hs >= 72 then pos = pos + 1 end
+            end
+        end
+        checkTrue(worst < 1e-9 and pos >= 2, string.format("(arc-tiny) 右彎內側留邊不被小弧遮掉（最大差 %.3f m、落在小弧上且有留邊的點 %d）",
+            worst, pos))
+    end
     local s2 = tune.KEEP_RIGHT_ARC_S2
     tune.KEEP_RIGHT_ARC_S2 = 1
     checkNear(run(left, 100), want(tune.KEEP_RIGHT_RAMP_M), 1e-6, "(arc-cap) 預算上限 KEEP_RIGHT_RAMP_M")
@@ -33441,7 +33510,8 @@ function drive.scenarioArcShy()
         rn.laneRoomR, rn.laneRoomL, rn.laneRunStart, rn.laneRunEnd = {}, {}, rp.laneRunStart, rp.laneRunEnd
         for k = 1, rn.n - 1 do rn.laneRoomR[k], rn.laneRoomL[k] = rp.laneRoomL[k], rp.laneRoomR[k] end
         local profs = { left, arcProf({ { 50, 0 }, { 60, 1 }, { 60, 0 } }), arcProf({ { 170, 0 } }),
-            arcProf({ { 50, 0 }, { 40, -1 }, { 30, 1 }, { 60, 0 } }), arcProf({ { 60, -1 }, { 110, 0 } }), rp, rn }
+            arcProf({ { 50, 0 }, { 40, -1 }, { 30, 1 }, { 60, 0 } }), arcProf({ { 60, -1 }, { 110, 0 } }), rp, rn,
+            arcProf({ { 40, 0 }, { 30, -1 }, { 6, 0 }, { 14, -1, 130 }, { 30, 0 }, { 14, 1, 130 }, { 36, 0 } }) } -- 剛出彎的小弧（1235）
         local sens = {}
         for pi, p in ipairs(profs) do
             local sen = { ready = true, hardN = 0, hardS = {}, hardX = {}, hardY = {}, hardR = {}, hardB = {} }
@@ -33465,7 +33535,7 @@ function drive.scenarioArcShy()
             local offL, baseL = rnd(-3, 5), rnd(-2, 2.5)
             if t % 50 == 0 then offL = baseL elseif t % 50 == 25 then offL = 0 end
             local gear = ({ nil, 25, 70 })[t % 3 + 1]
-            local reach = t % 4 == 0 and LANE or nil
+            local reach = math.floor(t / #profs) % 4 == 0 and LANE or nil -- 照輪次，不照 t：剖面數是 4 的倍數時有幾組永遠沒有 reach
             local last = c - rnd(0, 60)
             local function mk()
                 return { sensor = sen, profile = p, vehicleProfile = { halfW = HW, halfL = 3.0 }, lastSNow = last,
@@ -33481,7 +33551,7 @@ function drive.scenarioArcShy()
             end
             if gotB < room then
                 clamps = clamps + 1
-                if pi >= 6 then laneClamps = laneClamps + 1 end
+                if pi == 6 or pi == 7 then laneClamps = laneClamps + 1 end
             end
         end
         checkTrue(bad == 0 and clamps >= 30 and laneClamps >= 5, string.format(
@@ -40718,6 +40788,7 @@ function drive.scenarioCornerCut()
         checkTrue(st.profile.ready == true and c.swn >= 10 and worst <= 0.01,
             "(cut-equiv) 掃過的線（" .. c.swn .. " 點）與 cutover 後 begin 建的剖面逐點差 ≤1 cm（最大 "
                 .. string.format("%.4f", worst) .. "）")
+        checkTrue(st.profileRoute.noTiny == true, "(cut-equiv) 改線的路線不補剛出彎的小弧（1235：局部窗看不到前一個彎，兩邊會不同）")
         -- (cut-reapply) 同目標偏航重算：新 identity、同幾何
         clearEv()
         drive.nav.route = lroute()

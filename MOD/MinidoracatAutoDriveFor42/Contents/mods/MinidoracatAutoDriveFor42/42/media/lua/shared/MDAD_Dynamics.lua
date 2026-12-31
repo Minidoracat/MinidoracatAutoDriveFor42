@@ -57,6 +57,15 @@ D.FILLET_SAMPLE_MAX_M = 1
 D.FILLET_MIN_RAD = DEG20
 D.FILLET_SMALL_RAD = 10 * PI / 180
 D.FILLET_SMALL_CUT_M = 0.6
+-- 剛出彎的小折角（1235，卡 #771，2026-12-31 使用者裁定只補這種）：FILLET_TINY_RAD..FILLET_SMALL_RAD 的折角，往回 FILLET_TINY_BACK_M
+-- 內遇到的第一個 ≥FILLET_SMALL_RAD 折角和它同方向才建弧。只留頂點時前饋在彎的弧尾就收掉、方向盤到折點才打，出彎加速中的車被甩到
+-- 彎外（正式服 16 次貼上路燈／樹）。單獨的小折角照舊不補（全部補要多動兩倍多的地方）。BACK_M 量頂點到頂點＝弧尾後 25 m＋前一個弧自己
+-- 佔掉的切線長約 12 m；不量真的弧尾：前一個角在滑動窗起點之前時沒有建弧，新舊兩窗會判得不同。
+-- 半徑夾在 [R_MIN, R_MAX]：更小會變成限速，寧可留頂點；更大只是多吃輸出點數。
+D.FILLET_TINY_RAD = 4 * PI / 180
+D.FILLET_TINY_BACK_M = 37
+D.FILLET_TINY_R_MIN = 75
+D.FILLET_TINY_R_MAX = 130
 -- 90°→100°（2026-09-02 s013 定罪：vanilla 折線量化讓路口折角 90.9°，舊上限
 -- 90° 整數判為「>90° 急折」→ 不建弧、保留折點爬行；F350（rMin 4.3）根本轉不出
 -- 折點，pure pursuit 切內 1m 撞進路口內側圍籬）。弧能不能建仍由 band／臂長閘門
@@ -919,6 +928,46 @@ local function filletGeometry(bx, by, inX, inY, outX, outY, radius, turnSign)
     return theta, px, py, px + nx * radius, py + ny * radius
 end
 
+-- 小折角 i（轉向 cross）是不是剛出同方向的彎（FILLET_TINY_BACK_M）。只看 source 幾何，可以往回看到滑動窗起點之前。
+-- 前一個是反折（>FILLET_MAX_RAD，沒有弧）不算：車用爬的出來、不會被甩，補弧反而切短出彎的第一段，折點的外接圓曲率變大、前視縮短
+-- （離線 149° 反折後 14 m 接 6°：三種車都多倒車、多花 13–27 秒）。
+local function exitsBend(srcPts, i, cross)
+    local back = 0
+    for j = i - 1, 2, -1 do
+        local ix, iy, ox, oy, il, ol = cornerDirs(
+            srcPts[j * 2 - 3], srcPts[j * 2 - 2],
+            srcPts[j * 2 - 1], srcPts[j * 2],
+            srcPts[j * 2 + 1], srcPts[j * 2 + 2])
+        back = back + ol
+        if back > D.FILLET_TINY_BACK_M then return false end
+        local theta = il > EPS and ol > EPS and cornerTheta(ix, iy, ox, oy) or 0
+        if theta >= D.FILLET_SMALL_RAD then
+            return theta <= D.FILLET_MAX_RAD and (ix * oy - iy * ox) * cross > 0
+        end
+    end
+    return false
+end
+
+-- 小折角 i 在 side 那側的緊鄰段（長 seg），另一端會不會被再過去的 ≥10° 彎吞掉：那個彎的切線取整條共線臂的 45%，臂從它量到 i。
+-- 吞掉歪 1–2° 的取樣點後，它的切點就不在小弧的切線上，兩弧之間多一個假折角、小弧第一弦的彎向也會判反（1235 審查）。
+-- 完全共線的取樣點（路網長段切點，第一根路燈就有）吞掉也沒差，不算；門檻 5e-4 rad＝接線最多歪 0.13°，小於小弧每弦轉角的一半（0.2°）。
+local function armSwallowed(srcPts, n, i, side, seg)
+    local d, j, bent = 0, i + side, 0
+    while j > 1 and j < n and d <= (d + seg) * D.FILLET_SEGMENT_SHARE + EPS do
+        local ix, iy, ox, oy, il, ol = cornerDirs(
+            srcPts[j * 2 - 3], srcPts[j * 2 - 2],
+            srcPts[j * 2 - 1], srcPts[j * 2],
+            srcPts[j * 2 + 1], srcPts[j * 2 + 2])
+        local theta = cornerTheta(ix, iy, ox, oy)
+        if theta >= D.FILLET_SMALL_RAD then return bent > 5e-4 end
+        if theta > D.FILLET_ANGLE_MAX_RAD then return false end
+        bent = bent + theta
+        d = d + (side < 0 and il or ol)
+        j = j + side
+    end
+    return false
+end
+
 -- 弧取樣點是否落在「臂鏈」（raw 段 lo..hi）任一段的膠囊內（帶寬逐段各自算＝
 -- 與 rawBandContains 的聯集語意一致）。
 local function armContains(srcPts, srcWidth, lo, hi, halfW, x, y, sagitta)
@@ -973,6 +1022,8 @@ end
 -- corners retain the source vertex as SEG_FALLBACK. Adjacent 45% shares consume <=90%.
 -- Small corners (FILLET_SMALL_RAD..FILLET_MIN_RAD) also try an arc, cut-capped; if none
 -- fits they stay SEG_LINE (never fallback). Arcs take output budget in window order (1108i).
+-- 剛出同方向彎的更小折角（FILLET_TINY_RAD..FILLET_SMALL_RAD，exitsBend）同小角，半徑限 [FILLET_TINY_R_MIN, FILLET_TINY_R_MAX]；
+-- noTiny（選填，emitFrom 之後）＝不補這種（route.noTiny：掛拖車的改寫線、轉角改線）。
 -- emitFrom（選填，source 索引，預設 1）＝滑動窗起點（1108c）：只輸出 emitFrom 起的路線，只在
 -- [emitFrom, emitFrom+FILLET_SOURCE_MAX-1] 內找圓角。臂鏈從 emitFrom 往回最近的折點（沒有＝路線起點）算起，
 -- 和從路線起點整條建時同一個 from，所以窗內離窗尾夠遠的角，弧和整條建的逐位元相同（Driver 換窗靠這點保住弧長座標）；
@@ -982,7 +1033,7 @@ end
 -- source 窗尾頂點（第一個不找圓角的 source 點）在輸出中的索引，沒開窗＝nil（預算窗尾太短時 Driver 改用它觸發換窗）。
 function D.buildFilletPath(srcPts, srcSurface, srcWidth, halfW, rMin,
         outPts, outSurface, outWidth, outKind, outSourceA, outSourceB, outRadius, ...)
-    local emitFrom = ...
+    local emitFrom, noTiny = ...
     if type(srcPts) ~= "table" or type(srcSurface) ~= "table" or type(srcWidth) ~= "table"
             or type(outPts) ~= "table" or type(outSurface) ~= "table"
             or type(outWidth) ~= "table" or type(outKind) ~= "table"
@@ -1061,14 +1112,19 @@ function D.buildFilletPath(srcPts, srcSurface, srcWidth, halfW, rMin,
         if il > EPS and ol > EPS then
             local theta = cornerTheta(ix, iy, ox, oy)
             local small = theta < D.FILLET_MIN_RAD
-            if theta >= D.FILLET_SMALL_RAD then
-                local cross = ix * oy - iy * ox
+            local tiny = theta < D.FILLET_SMALL_RAD
+            local cross = ix * oy - iy * ox
+            if not tiny or not noTiny and theta >= D.FILLET_TINY_RAD and exitsBend(srcPts, i, cross)
+                    and not armSwallowed(srcPts, n, i, -1, il) and not armSwallowed(srcPts, n, i, 1, ol) then
+                local rLow = tiny and D.FILLET_TINY_R_MIN or rMin
                 local radius
                 if i < fitN and theta <= D.FILLET_MAX_RAD and cross * cross > EPS then
                     local bandA = srcWidth[i - 1] * 0.5 - halfW - D.ROAD_EDGE_MARGIN
                     local bandB = srcWidth[i] * 0.5 - halfW - D.ROAD_EDGE_MARGIN
-                    local maxT = armIn[i] * D.FILLET_SEGMENT_SHARE
-                    local shareOut = armOut[i] * D.FILLET_SEGMENT_SHARE
+                    -- 剛出彎的小折角只用緊鄰段，不穿越 1–2° 的取樣點：穿越時切點偏離被蓋過的點，留下的點又剛好貼著切點就連成幾十度的假折角，
+                    -- 弧也會跟著鄰弧、窗起點變（1235 審查）
+                    local maxT = (tiny and il or armIn[i]) * D.FILLET_SEGMENT_SHARE
+                    local shareOut = (tiny and ol or armOut[i]) * D.FILLET_SEGMENT_SHARE
                     if shareOut < maxT then maxT = shareOut end
                     local tanHalf = tan(theta * 0.5)
                     local upper = tanHalf > EPS and maxT / tanHalf or 0
@@ -1086,15 +1142,16 @@ function D.buildFilletPath(srcPts, srcSurface, srcWidth, halfW, rMin,
                             upper = D.FILLET_SMALL_CUT_M / cutScale
                         end
                     end
+                    if tiny and upper > D.FILLET_TINY_R_MAX then upper = D.FILLET_TINY_R_MAX end
                     local sign = cross >= 0 and 1 or -1
                     local inFrom, outTo = armFrom[i], armTo[i]
-                    if bandA > 0 and bandB > 0 and upper >= rMin
+                    if bandA > 0 and bandB > 0 and upper >= rLow
                             and filletFits(srcPts, srcWidth, i, inFrom, outTo, bx, by,
-                                ix, iy, ox, oy, rMin, sign, halfW) then
+                                ix, iy, ox, oy, rLow, sign, halfW) then
                         radius = upper
                         if not filletFits(srcPts, srcWidth, i, inFrom, outTo, bx, by,
                                 ix, iy, ox, oy, radius, sign, halfW) then
-                            local lo, hi = rMin, upper
+                            local lo, hi = rLow, upper
                             for _ = 1, D.FILLET_FIT_ITERS do
                                 local mid = (lo + hi) * 0.5
                                 if filletFits(srcPts, srcWidth, i, inFrom, outTo, bx, by,
@@ -1125,11 +1182,13 @@ function D.buildFilletPath(srcPts, srcSurface, srcWidth, halfW, rMin,
     -- 相同（Driver 無縫換窗靠這點；窗尾之後不保證，新窗可能接受舊窗拒收的、拒收舊窗接受的）；大角先分時，
     -- 剩下多少給小角要看整窗的大角，窗起點一換、錨點後的小角就分得不同（Real USA 實機：相同範圍在錨點後 300 m 就斷，
     -- 只能走 near→cutover）。被擠掉的大角在窗尾之後，換窗在車到之前發生、由下一窗補弧。
+    -- 剛出彎的小折角不從預算扣（只算原本那一點），後面的彎一個都不會少。
+    -- shortcut: 輸出會超過 outputMax，每個這種弧最多多 23 點（正式服 9302 條路線一窗最多 5 個、多 74 點）；哪天要硬上限再納入預算。
     local predicted, capAt = 2, nil
     for i = first + 1, n - 1 do
         local need = 1
         local theta = thetaA[i]
-        if theta and radii[i] then
+        if theta and radii[i] and theta >= D.FILLET_SMALL_RAD then
             local steps = arcSteps(radii[i] * theta, theta)
             if predicted + 1 + steps + (n - 1 - i) > outputMax then
                 radii[i], signA[i], tanS[i] = nil, nil, nil

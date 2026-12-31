@@ -181,12 +181,13 @@ local CURVE_FF_FRAC = 0.75
 -- exitTauS／exitTcS／exitSpanM／yawTauS＝出弧殘餘轉角；exitRevM／exitRevRad／exitRevYaw＝殘餘轉角遇反向轉角就收（車前
 -- 多遠內的反向轉角累計 rad、yaw 反號門檻 rad/s；1008）（見 MDADFollower.arcExitResidual）；rampHoldM／rampHoldRad＝出口後
 -- 車道 ramp 續追切線的門檻（預視點 1.5m 內車道變化 m、窗內路線轉角上限 rad；見 MDADFollower.laneRampHold，1014c）；
+-- tinyLead＝大彎弧尾最多先轉掉後面小弧轉角的幾成（1235，見 arcFeedForward 收尾段）；
 -- 同表是為了不多占 control 的 upvalue。
 local CURVE_FF_LEAD_S = 0.35
 local FF_HI = { fromKmh = 30, fullKmh = 55, frac = 0.9, learnKmh = 40, minFF = 0.1, learnS = 0.5,
     settleS = CURVE_FF_LEAD_S, fbOppose = 0.5, inM = 0.3, inSpanM = 0.5, inLeadS = 1.0, inBaseM = 0.5, slipOut = 0.03,
     exitTauS = 0.2, exitTcS = 0.1, exitSpanM = 15, yawTauS = 0.05, exitRevM = 15, exitRevRad = 0.1, exitRevYaw = 0.1,
-    rampHoldM = 0.015, rampHoldRad = 0.05 }
+    rampHoldM = 0.015, rampHoldRad = 0.05, tinyLead = 0.7 }
 local CURVE_FF_MAX = 0.8 -- 小增益長車不能用倒數把前饋放大成整車橫推；回饋仍保留完整權威。
 local YAW_GAIN_INIT = 0.8
 local YAW_GAIN_TAU_S = 0.5
@@ -457,6 +458,9 @@ local function buildLaneRoom(p)
             local dh = wrapPi(segH[i1 + 1] - segH[i - 1])
             local theta = dh < 0 and -dh or dh
             local c = cos(theta * 0.5)
+            -- 剛出彎的小弧（1235）又長又平，弧中點前後各只有自己那一臂的路面：兩臂不同寬時照寬的那臂給內側餘裕，靠右會有半條弧出帶
+            -- ＝obb 18 km/h（路寬 4 接 6 離線 39→23 km/h）
+            if MDADFollower.tinyArc(p, i) then wide = narrow end
             local inside = 0
             if c > 1e-6 then
                 -- 弧半徑貼滿 band 時（2026-09-04 起共線臂鏈可讓 r 逼近 band/(1-c)），
@@ -1108,7 +1112,7 @@ function MDADFollower.begin(route, maxSpeed, navVersion, vehicleProfile, style, 
         n, filletN, filletFallbackN, filletBandValid, filletReason, fitEndIdx, srcEndIdx =
             MDADDynamics.buildFilletPath(
                 buildPts, buildSurface, buildWidth, vehicleProfile.halfW, vehicleProfile.rMin,
-                pathPts, segSurface, segWidth, segKind, segSourceA, segSourceB, filletRadius, emitFrom)
+                pathPts, segSurface, segWidth, segKind, segSourceA, segSourceB, filletRadius, emitFrom, route.noTiny == true)
     end
     if window ~= nil and n < 2 then return nil, "window" end
     -- 拖車改寫弧（Trailer.shape 的 segArcR，raw 段索引）：改寫線遠超圓角 source 容量，弧點照抄成 LINE＝Follower 看不到曲率、
@@ -1394,6 +1398,20 @@ local function ovIndexAt(ovS0, ovN, ovEndS, q)
 end
 MDADFollower.ovIndexAt = ovIndexAt -- Driver 的實測落後量守門（Drive.lagGuardScan）取承諾線在硬點弧長的位置
 
+-- 剖面段 i 所在的弧是剛出彎的小弧（MDADDynamics.FILLET_TINY_*，1235）＝回它的總轉角（rad，< FILLET_SMALL_RAD），不是＝nil。
+-- Driver 的彎側留邊共用。
+function MDADFollower.tinyArc(profile, i)
+    local kind, fr, s, ARC = profile.segKind, profile.filletRadius, profile.s, MDADDynamics.SEG_ARC
+    local r = fr and fr[i]
+    if kind[i] ~= ARC or not isFinite(r) or r < MDADDynamics.FILLET_TINY_R_MIN then return nil end
+    local b, e = i, i
+    while b > 1 and kind[b - 1] == ARC and fr[b - 1] == r do b = b - 1 end
+    while e < profile.n - 1 and kind[e + 1] == ARC and fr[e + 1] == r do e = e + 1 end
+    local m = e + 1 - b
+    local turn = 2 * m * math.asin((s[e + 1] - s[b]) / (2 * m * r)) -- 弧是等分的弦；直接拿弦長除半徑會把剛好 10° 的一般弧算成不到 10°
+    return turn < MDADDynamics.FILLET_SMALL_RAD and turn or nil
+end
+
 -- 弧段前饋：回傳要加進 steer 的量（0＝不加）。arcK＝前視窗內第一個弧段（control 的 onArc 同源）；nil 且在追車道切線＝出口後
 -- 車道 ramp 續追（laneRampHold，1014c），只算下面的車道 l'' 項（沒有它續追比舊制更落後：離線 6 種 plant p95 0.34→0.41）。
 -- 弧的起點 k：進弧前 LEAD 秒線性爬升、出弧前同一個 LEAD 收尾（0908a 試收尾只差 0.02-0.05m，當時弦角預轉
@@ -1473,8 +1491,11 @@ local function arcFeedForward(profile, state, arcK, bestI, sNow, aspeed, tangent
     -- 直段接近 lead 長時多轉（離線同向 18°×6 每 20m、50 km/h 外漂 0.23→0.45），撤。
     -- 離線閉環（同向小弧 12–25°、50／70 km/h、plant G 0.6–1.0／τ 0.25–0.5）外漂最大值多數減半（G0.6 70 km/h
     -- 15°×8 每 15m：2.20→1.08）；直段接近 lead 的同向 18° 每 20m 略增（0.47→0.60），門檻減半反而重車更差，留 lead。
+    -- 下一段是剛出彎的小弧（tinyArc，1235）時不併段：推滿到本弧尾等於先多轉 κ·lead/2，急彎（R 20）會超過小弧自己的轉角、多切內
+    -- 0.3 m（test_follower 0928o）。改成弧尾只留「先轉掉小弧轉角 × FF_HI.tinyLead」的量；R 47 的第一根路燈照樣推滿，外飄一樣少。
+    -- 離線：0.5 路燈處外飄回升 0.06 m、1.0 急彎切內 0.27 m，0.7 兩邊都不差（1229w 切內 0.07、推滿 0.36、本值 0.17）。
     if ramp > 0 and k == bestI and lead > 0 then
-        local e = k
+        local e, tail = k, 0
         while e < n - 1 and s[e + 1] < sNow + lead do
             local nx = e + 1
             if segKindW[nx] ~= MDADDynamics.SEG_ARC then
@@ -1485,11 +1506,17 @@ local function arcFeedForward(profile, state, arcK, bestI, sNow, aspeed, tangent
             end
             local dn = wrapPi(segH[nx] - segH[nx - 1])
             if (nx > e + 1 and dn * dth <= 0) or (dn * dth < 0 and (dn > 1e-3 or dn < -1e-3)) then break end
+            local tiny = nx > e + 1 and MDADFollower.tinyArc(profile, nx)
+            if tiny then
+                tail = 2 * FF_HI.tinyLead * tiny * fr[e] / lead
+                if tail > 1 then tail = 1 end
+                break
+            end
             e = nx
         end
         local endS = s[e + 1]
         if endS < sNow + lead then
-            ramp = ramp * (endS - sNow) / lead
+            ramp = ramp * (tail + (1 - tail) * (endS - sNow) / lead)
             -- 出弧殘餘轉角的參考（MDADFollower.arcExitResidual）：收尾終點、出口段朝向、轉向方向；新出口清上一個出口的收法
             state.exitEndS, state.exitH, state.exitTurn, state.exitCut = endS, segH[e + 1] or segH[e], dth < 0 and -1 or 1, nil
         end

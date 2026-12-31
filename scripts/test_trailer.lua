@@ -937,5 +937,34 @@ do
     BaseVehicle.allocVector3f, BaseVehicle.releaseVector3f = realAlloc, realRelease
 end
 
+-- ⑳ 掛拖車的改寫線不補剛出彎的小弧（1235，卡 #771）：離線有幾處掛車離硬物變近。15° 左彎不到改寫門檻，後面 11 m 的 5° 左折角
+-- 不掛車會補（drop＝true：路線帶一個反折，begin 前的第二次 despikeRoute 有真的重建表，標記要跟著）。
+for _, drop in ipairs({ false, true }) do
+    local function dir(deg) return math.cos(math.rad(deg)), math.sin(math.rad(deg)) end
+    local pts, x, y = { -100, 0 }, 0, 0
+    if drop then for _, v in ipairs({ -60, 0, -60.3, 0 }) do pts[#pts + 1] = v end end
+    pts[#pts + 1], pts[#pts + 2] = 0, 0
+    for _, leg in ipairs({ { -15, 30 }, { -20, 80 } }) do
+        local dx, dy = dir(leg[1])
+        x, y = x + dx * leg[2], y + dy * leg[2]
+        pts[#pts + 1], pts[#pts + 2] = x, y
+    end
+    local w, sf = {}, {}
+    for i = 1, #pts / 2 - 1 do w[i], sf[i] = 8, "paved" end
+    local raw = { pts = pts, segWidth = w, segSurface = sf, len = 210 }
+    local vp = { valid = true, geometryValid = true, halfW = 0.8, halfL = 2.1, rMin = 2.7, wheelbase = 2.4,
+        delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 120, lookScale = 1.3 }
+    local function tinyN(r)
+        local p, n = MDADFollower.begin(r, 120, 4, vp), 0
+        while not MDADFollower.stepBuild(p, 100000) do end
+        for i = 1, p.n - 1 do if MDADFollower.tinyArc(p, i) then n = n + 1 end end
+        return n
+    end
+    local small = { L2 = 2.084, hitchToRear = 3.169, halfW = 0.68 }
+    local towed = MDADFollower.despikeRoute(T.shape(drop and raw or MDADFollower.despikeRoute(raw), small, 0.8, 2.4))
+    check(tinyN(MDADFollower.despikeRoute(raw)) > 0, "(tow-tiny) 不掛車：剛出彎的小折角補成弧")
+    check(tinyN(towed) == 0, "(tow-tiny) 掛拖車：不補（反折=" .. tostring(drop) .. "）")
+end
+
 print(string.format("test_trailer: %d 項斷言、%d 項失敗", asserts, fails))
 if fails > 0 then os.exit(1) end

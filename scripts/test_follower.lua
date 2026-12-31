@@ -3813,10 +3813,11 @@ do
     local D = MDADDynamics
     local VP = { valid = true, geometryValid = true, halfW = 0.81, rMin = 2.75, wheelbase = 2.41,
         delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 120, lookScale = 1.336 }
-    local function run(kmh, angDeg, arm, turn, bias, G, TAU, width)
+    -- 1235 起 6° 的收尾折角會補小弧（剛出彎）；kink 給 3.9＝半徑一樣受這個頂點限制、但不補
+    local function run(kmh, angDeg, arm, turn, bias, G, TAU, width, kink)
         width = width or 10
         local a1 = math.rad(angDeg) * turn
-        local a2 = a1 + math.rad(6) * turn
+        local a2 = a1 + math.rad(kink or 6) * turn
         local x1, y1 = 120 + arm * math.cos(a1), arm * math.sin(a1)
         local x2, y2 = x1 + 90 * math.cos(a2), y1 + 90 * math.sin(a2)
         local p = F.begin({ pts = { 0, 0, 120, 0, x1, y1, x2, y2 }, segSurface = { "paved", "paved", "paved" },
@@ -3885,7 +3886,8 @@ do
         if typ.inMax > inTyp then inTyp = typ.inMax end
         if typ.outMax > outTyp then outTyp = typ.outMax end
         if strong.postIn > postStrong then postStrong = strong.postIn end
-        if typ.ffMid > 0 and typ.ffEnd / typ.ffMid > endRatio then endRatio = typ.ffEnd / typ.ffMid end
+        local lone = run(c[1], c[2], c[3], c[4], c[5], 0.85, 0.33, nil, 3.9) -- 後面沒有弧：前饋收到底
+        if lone.ffMid > 0 and lone.ffEnd / lone.ffMid > endRatio then endRatio = lone.ffEnd / lone.ffMid end
     end
     checkEq(ppMax, 0, "① 弧在車與前視點之間：每一幀都追切線（舊制 2–5 幀弦角提前轉入）")
     checkTrue(inTyp < 0.3, string.format("典型 plant（G 0.85／τ 0.33）六種彎：切內 %.2fm < 0.3（舊制 0.73）", inTyp))
@@ -3919,6 +3921,114 @@ do
     local outer = run(50, 30, 12, -1, 1.5, 1.0, 0.25, 6)
     checkTrue(outer.inMax < 0.26, string.format(
         "② 6m 路外側車道（左轉靠右）：前饋照 R+l 後切內 %.2fm < 0.26（照 1/R 0.34）", outer.inMax))
+end
+
+-- 1235（卡 #771）：剛出彎的小折角補了小弧之後，前一個彎的弧尾前饋。路線是第一根路燈的真實測點（21.6° 左 R 47，直 11 m 後 5.2° 左，再
+-- 24.6 m 燈在右側），plant 取實機片段擬合的 GTR（G 0.85、yaw 幾乎不延遲）。不補＝車頭還落後就出彎、一路往燈那邊飄。
+-- 急彎那一側由 0928o「典型 plant 六種彎切內 < 0.3」守（30–35° R 20 後面接 6°）。
+-- 違規證明（temp/card771/fix/vp）：小弧內側餘裕照寬的那臂＝(room) 紅；FF_HI.tinyLead 0（弧尾照舊收到底）＝(lamp) 紅；併段推滿（拿掉 tinyArc 分支）＝0928o 切內紅。
+scenario("1235：剛出彎的小弧——前一個彎的弧尾先轉掉一部分，路燈旁外飄變少")
+do
+    local D = MDADDynamics
+    local VP = { valid = true, geometryValid = true, halfW = 0.8, rMin = 2.64, wheelbase = 2.6,
+        delta0Safe = 0.72, deltaVSafe = 0.24, maxSpeed = 120, lookScale = 1.3 }
+    local LX, LY = 5284.5, 8147.5
+    local function lampGap(tinyOn) -- 車身中心離路燈最近幾公尺；第二個回傳＝剖面有沒有小弧
+        local was = D.FILLET_TINY_RAD
+        if not tinyOn then D.FILLET_TINY_RAD = D.FILLET_SMALL_RAD end
+        local p = F.begin({ pts = { 5141, 8163, 5142.5, 8163, 5242.5, 8163, 5261.0554486871215, 8155.642300663653,
+            5287.444310858901, 8142.302875829566, 5292, 8140, 5320, 8111 },
+            segSurface = { "paved", "paved", "paved", "paved", "paved", "paved" }, segWidth = { 6, 6, 6, 6, 6, 6 } }, 120, 4, VP)
+        while not p.ready do F.stepBuild(p, 4096) end
+        D.FILLET_TINY_RAD = was
+        local tiny = false
+        for i = 1, p.n - 1 do if F.tinyArc(p, i) then tiny = true end end
+        local st = F.newState()
+        F.setLaneBias(st, 1.2)
+        F.setRuntimeLimits(st, 3, 6, 9, 3)
+        local car, dt, prev, best = { x = 5201, y = 8164.2, h = 0, w = 0 }, 1 / 60, nil, 99
+        for _ = 1, 60 * 12 do
+            local kmh = 64 + 16 * math.max(0, math.min(1, (car.x - 5251) / 19)) -- 片段的車速：彎裡 64、出彎 20 m 加到 80 km/h
+            st.yawGain, st.yawGainHi, st.hiLearnT, st.hiSteerF, st.hiYawF = 0.96, 1.06, 1, 0.5, 0.53
+            local steer, _, rem, _, _, _, lat = F.control(p, st, car.x, car.y, car.h, kmh, dt)
+            local dev = lat - F.laneBiasAt(p, 1.2, st.idx, p.length - rem)
+            local dLat = prev and (dev - prev) / dt or nil
+            if dLat and (dLat > 5 or dLat < -5) then dLat = nil end
+            prev = dev
+            local xg, xm = D.crossTrackGains(false, false, st.curveHardActive, st.kinkExitS ~= nil, false, dev, st)
+            local u = math.max(-5, math.min(5, steer - D.crossTrackSteer(dev, kmh, dLat, xg, xm)))
+            st.appliedSteer = u
+            car.w = car.w + (0.85 * u - car.w) * math.min(1, dt / 0.05)
+            car.h = car.h + car.w * dt
+            car.x, car.y = car.x + math.cos(car.h) * kmh / 3.6 * dt, car.y + math.sin(car.h) * kmh / 3.6 * dt
+            local d = math.sqrt((car.x - LX) ^ 2 + (car.y - LY) ^ 2)
+            if d < best then best = d end
+            if car.x > LX + 4 then break end
+        end
+        return best, tiny
+    end
+    local off, t0 = lampGap(false)
+    local on, t1 = lampGap(true)
+    checkTrue(t1 and not t0, "夾具：補＝剖面有小弧、不補＝沒有")
+    -- tinyArc 只認 <10° 的小弧：剛好 10° 的一般弧（弦長總和比弧長短一點）不算
+    local function tinyAt(deg, first)
+        local h1, h2 = math.rad(first), math.rad(first + deg)
+        local x1, y1 = 60 + 30 * math.cos(h1), 30 * math.sin(h1)
+        local p = F.begin({ pts = { 0, 0, 60, 0, x1, y1, x1 + 60 * math.cos(h2), y1 + 60 * math.sin(h2) },
+            segSurface = { "paved", "paved", "paved" }, segWidth = { 8, 8, 8 } }, 120, 4, VP)
+        while not p.ready do F.stepBuild(p, 4096) end
+        local t, arcN
+        for i = 1, p.n - 1 do
+            if p.segKind[i] == D.SEG_ARC then arcN = (arcN or 0) + 1 end
+            t = t or F.tinyArc(p, i)
+        end
+        return t, arcN
+    end
+    local e1, n1 = tinyAt(10.00001, 0)
+    checkTrue(e1 == nil and n1 ~= nil, "(edge) 單獨 10.00001° 的一般弧不是小弧")
+    local e2 = tinyAt(9.9999, 20)
+    checkNear(e2 or 0, math.rad(9.9999), 1e-9, "(edge) 剛出彎 9.9999°：是小弧、轉角量得準")
+    -- (room) 認弧自己的轉角，不認前後接線的航向差（前一個彎吞掉微折點時兩者差零點幾度，1235 審查）：9.99° 用窄臂、10.5° 的一般弧照舊
+    local function innerRoom(legs)
+        local pts, h, x, y = { 0, 0 }, 0, 0, 0
+        for _, g in ipairs(legs) do
+            x, y = x + g[1] * math.cos(h), y + g[1] * math.sin(h)
+            pts[#pts + 1], pts[#pts + 2] = x, y
+            h = h + math.rad(g[2] or 0)
+        end
+        local p = F.begin({ pts = pts, segSurface = { "paved", "paved", "paved", "paved" }, segWidth = { 11, 11, 11, 4 } }, 120, 4, VP)
+        while not p.ready do F.stepBuild(p, 4096) end
+        local room
+        for i = 1, p.n - 1 do if p.segKind[i] == D.SEG_ARC then room = p.laneRoomR[i] end end
+        return room or -1
+    end
+    local r1, r2 = innerRoom({ { 60, 35 }, { 1, -0.02 }, { 20, 9.99 }, { 60 } }), innerRoom({ { 60, 35 }, { 1, 0.2 }, { 20, 10.5 }, { 60 } })
+    checkTrue(r1 > 0 and r1 < 0.81 and r2 > 3, string.format("(room) 9.99° 小弧內側餘裕 %.2f 照窄臂、10.5° 一般弧 %.2f 照舊", r1, r2))
+    -- (room) 小弧兩臂不同寬（4 m 接 11 m，兩個方向）：靠右車道夾過之後，每一段都要在路面帶裡（Driver 驗線同一條判準；出帶＝obb 18 km/h）
+    for _, c in ipairs({ { 4, 4, 11 }, { 11, 11, 4 } }) do
+        for _, sg in ipairs({ 1, -1 }) do
+            local h1, h2 = math.rad(21 * sg), math.rad(27 * sg)
+            local x1, y1 = 60 + 30 * math.cos(h1), 30 * math.sin(h1)
+            local pts = { 0, 0, 60, 0, x1, y1, x1 + 60 * math.cos(h2), y1 + 60 * math.sin(h2) }
+            local p = F.begin({ pts = pts, segSurface = { "paved", "paved", "paved" }, segWidth = c }, 120, 4, VP)
+            while not p.ready do F.stepBuild(p, 4096) end
+            local out, arcN = 0, 0
+            for i = 1, p.n - 1 do
+                if F.tinyArc(p, i) then
+                    arcN = arcN + 1
+                    for _, lane in ipairs({ 1.8, -1.8 }) do
+                        local l, h = F.laneBiasAt(p, lane, i), p.segH[i]
+                        local nx, ny = -math.sin(h) * l, math.cos(h) * l
+                        if not D.chordCoveredByBand(pts, c, p.segSourceA[i], p.segSourceB[i], VP.halfW, p.x[i] + nx, p.y[i] + ny,
+                                p.x[i + 1] + nx, p.y[i + 1] + ny) then out = out + 1 end
+                    end
+                end
+            end
+            checkTrue(arcN > 5 and out == 0, string.format("(room) 路寬 %d 接 %d、往%s：小弧 %d 段，靠右靠左都在路面帶裡（出帶 %d）",
+                c[2], c[3], sg > 0 and "右" or "左", arcN, out))
+        end
+    end
+    checkTrue(on - off > 0.06, string.format("(lamp) 補小弧後車身中心離路燈多 %.3f m（不補 %.2f → 補 %.2f）", on - off, off, on))
 end
 
 scenario("0929j：yaw 增益估計下限 0.08——低增益車學得到自己的增益，不被夾在舊下限 0.2")

@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1229w"
+Drive.REV = "1235a"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -5279,13 +5279,14 @@ function Drive.filletSlide(s, playerNum, now)
     -- 預算窗尾到 source 窗尾之間的角也沒弧（1108k 審查）。剖面幾何在動力重建中不變，算一次記在剖面上。
     if p.slideNeed == nil then
         local x, y, len = p.x, p.y, p.segLen
-        local c = math.cos(MDADDynamics.FILLET_SMALL_RAD)
+        local c, ct = math.cos(MDADDynamics.FILLET_SMALL_RAD), math.cos(MDADDynamics.FILLET_TINY_RAD)
         local from = p.fitEndIdx
+        local near = p.s[from] + MDADDynamics.FILLET_TINY_BACK_M -- 彎在窗尾前、剛出彎的小折角在窗外（1235）
         p.slideNeed = false
         for i = from > 1 and from or 2, p.n - 1 do
             local la, lb = len[i - 1], len[i]
             if la > 0 and lb > 0 and (x[i] - x[i - 1]) * (x[i + 1] - x[i]) + (y[i] - y[i - 1]) * (y[i + 1] - y[i])
-                    <= c * la * lb then
+                    <= (p.s[i] < near and ct or c) * la * lb then
                 p.slideNeed = true
                 break
             end
@@ -6620,21 +6621,26 @@ function Drive.shyBudget(prof, j, hs, reach, far, towing, vcap, laneHere, halfL)
             extra = TUNE.KEEP_RIGHT_RAMP_M
         end
     end
-    local arc, alat, a0 = 0, nil, nil
-    if not towing then arc, alat, a0 = Drive.arcOutBudget(prof, j, hs, vcap) end
     if not towing and finite(halfL) and halfL > 0 then
         local inn = Drive.arcInBudget(prof, j, hs, halfL, laneHere, vcap)
         if inn > extra then extra = inn end
     end
-    local ramp = 0
-    if arc > 0 and laneHere and finite(a0) then
-        local w = 2 - (hs - a0) / back
-        if w > 1 then w = 1 end
-        local sb = a0 - back
-        if sb < 0 then sb = 0 end
-        if w > 0 and laneHere - MDADFollower.laneBiasAt(prof, reach, MDADFollower.segIndexAt(prof, sb), sb) >= rise then
-            ramp = TUNE.KEEP_RIGHT_RAMP_M * w
+    local arc, alat, ramp = 0, nil, 0
+    local k = not towing and j or nil
+    while k do -- 最近的左彎弧是剛出彎的小弧時再往前看一個彎，弧預算＋相加的放回量取大者（1235）
+        local a, al, a0, b = Drive.arcOutBudget(prof, k, hs, vcap)
+        local r = 0
+        if a > 0 and laneHere and finite(a0) then
+            local w = 2 - (hs - a0) / back
+            if w > 1 then w = 1 end
+            local sb = a0 - back
+            if sb < 0 then sb = 0 end
+            if w > 0 and laneHere - MDADFollower.laneBiasAt(prof, reach, MDADFollower.segIndexAt(prof, sb), sb) >= rise then
+                r = TUNE.KEEP_RIGHT_RAMP_M * w
+            end
         end
+        if alat == nil or a + r > arc + ramp then arc, alat, ramp = a, al, r end
+        k = b and b > 1 and MDADFollower.tinyArc(prof, b) and b - 1 or nil
     end
     local arcRaw = arc
     if ramp > 0 and arc + ramp > extra then
@@ -6650,7 +6656,9 @@ end
 -- 左彎弧上的彎外漂留邊預算（常數註解見 TUNE.KEEP_RIGHT_ARC_S2；Drive.keepRightShy 對過粗篩的硬點每輪呼叫，冷路徑）：硬點弧長 hs
 -- （剖面段 j）往回 RAMP_BACK_M 內最近的 SEG_ARC 段，航向遞減（彎心在 −l 側；判法同 Drive.towArcRuns）才算，先遇到反向弧＝0
 -- （S 彎不併段）；同向相連的併成一段。vcap（m/s，檔位上限；nil＝不夾）夾剖面速度：prof.v 弧上＝sqrt(aLat·R) 不含檔位，
--- 不夾的話 v²/R 恆等於車的側向極限、跟檔位無關（審查 H1）。回 預算 m, 該段最大側向加速度 m/s², 弧起點弧長（預算 0 時省略）。
+-- 不夾的話 v²/R 恆等於車的側向極限、跟檔位無關（審查 H1）。回 預算 m, 該段最大側向加速度 m/s², 弧起點弧長, 弧的第一段
+-- （沒有左彎弧＝只回 0）。剛出彎的小弧（MDADFollower.tinyArc，1235）不遮掉它前面那個彎：右向的照直線略過；左向的照算，再往前那個彎由
+-- Drive.shyBudget 接著看。
 function Drive.arcOutBudget(prof, j, hs, vcap)
     local kind, fr, sh, ss, v, n, ARC = prof.segKind, prof.filletRadius, prof.segH, prof.s, prof.v, prof.n, MDADDynamics.SEG_ARC
     if type(kind) ~= "table" or type(fr) ~= "table" or type(v) ~= "table" or not finite(n) then return 0 end
@@ -6660,7 +6668,7 @@ function Drive.arcOutBudget(prof, j, hs, vcap)
     while i >= 1 and finite(ss[i + 1]) and ss[i + 1] > hs - back do
         local sg = Drive.arcSign(i, kind, fr, sh, n, ARC)
         if sg < 0 then e = i break end
-        if sg > 0 then return 0 end
+        if sg > 0 and not MDADFollower.tinyArc(prof, i) then return 0 end
         i = i - 1
     end
     if not e then return 0 end
@@ -6686,16 +6694,17 @@ function Drive.arcOutBudget(prof, j, hs, vcap)
     end
     local k0, k1 = TUNE.KEEP_RIGHT_ARC_KMH0, TUNE.KEEP_RIGHT_ARC_KMH1
     local wv = (vmax * 3.6 - k0) / (k1 - k0)
-    if wv > 1 then wv = 1 elseif wv <= 0 then return 0, alat end
+    if wv > 1 then wv = 1 elseif wv < 0 then wv = 0 end
     local budget = TUNE.KEEP_RIGHT_ARC_S2 * alat
     if budget > TUNE.KEEP_RIGHT_RAMP_M then budget = TUNE.KEEP_RIGHT_RAMP_M end
-    return budget * ws * wv, alat, s0
+    return budget * ws * wv, alat, s0, b
 end
 
 -- 右彎弧上的彎內側車體幾何掃掠留邊預算（Swing 方案 A）：右彎（arcSign > 0，彎心在 +l 靠右側）時，剛體車身半長 halfL
 -- 沿實際行駛半徑 Reff＝R−max(0, laneHere) 轉彎的幾何內切弦矢高 Reff−sqrt(Reff²−halfL²)，扣掉高速往彎外（−l）拉的離心外漂
 -- （與 arcOutBudget 同式）後仍為正才留邊，上限 KEEP_RIGHT_RAMP_M。硬點落在右彎段或其前後 halfL 內（車身跨越弧口／弧尾）
--- 且未先遇反向弧才作用；不影響左彎 arc／alat／arcRaw 契約。
+-- 且未先遇反向弧才作用；不影響左彎 arc／alat／arcRaw 契約。剛出彎的小弧照直線看（Drive.bendSign，1235）：R ≥ 75 m 的內切不到 5 cm，
+-- 不能讓它遮掉車身還跨著的右彎。
 function Drive.arcInBudget(prof, j, hs, halfL, laneHere, vcap)
     local kind, fr, sh, ss, v, n, ARC = prof.segKind, prof.filletRadius, prof.segH, prof.s, prof.v, prof.n, MDADDynamics.SEG_ARC
     if not finite(halfL) or halfL <= 0 or type(kind) ~= "table" or type(fr) ~= "table"
@@ -6705,13 +6714,13 @@ function Drive.arcInBudget(prof, j, hs, halfL, laneHere, vcap)
     local idx = j < n - 1 and j or n - 1
     if idx < 1 then return 0 end
     local e = nil
-    local sg0 = Drive.arcSign(idx, kind, fr, sh, n, ARC)
+    local sg0 = Drive.bendSign(prof, idx, kind, fr, sh, n, ARC)
     if sg0 > 0 then
         e = idx
     elseif sg0 == 0 then
         local i = idx - 1
         while i >= 1 and finite(ss[i + 1]) and ss[i + 1] > hs - halfL do
-            local sg = Drive.arcSign(i, kind, fr, sh, n, ARC)
+            local sg = Drive.bendSign(prof, i, kind, fr, sh, n, ARC)
             if sg > 0 then e = i break end
             if sg < 0 then break end
             i = i - 1
@@ -6719,7 +6728,7 @@ function Drive.arcInBudget(prof, j, hs, halfL, laneHere, vcap)
         if not e then
             i = idx + 1
             while i <= n - 1 and finite(ss[i]) and ss[i] < hs + halfL do
-                local sg = Drive.arcSign(i, kind, fr, sh, n, ARC)
+                local sg = Drive.bendSign(prof, i, kind, fr, sh, n, ARC)
                 if sg > 0 then e = i break end
                 if sg < 0 then break end
                 i = i + 1
@@ -6758,6 +6767,12 @@ function Drive.arcSign(i, kind, fr, sh, n, ARC)
     local dh = sh[i < n - 1 and i + 1 or i] - sh[i > 1 and i - 1 or i]
     if dh > math.pi then dh = dh - 2 * math.pi elseif dh < -math.pi then dh = dh + 2 * math.pi end
     return dh < 0 and -1 or (dh > 0 and 1 or 0)
+end
+
+-- 同 Drive.arcSign，剛出彎的小弧（MDADFollower.tinyArc）當直線＝0
+function Drive.bendSign(prof, i, kind, fr, sh, n, ARC)
+    if MDADFollower.tinyArc(prof, i) then return 0 end
+    return Drive.arcSign(i, kind, fr, sh, n, ARC)
 end
 
 -- 弧上外漂預算收了常駐線的那個硬點（s.keepArc，Drive.keepRightShy 寫）換了就記一筆 shy phase=arc（同一個硬點只記一次；krr＝S 彎
@@ -16599,7 +16614,8 @@ end
 -- 頂點就取最後略過的那個（入臂起點＝前一個路口折點；1114n，Claude 第 2 輪：取臂外頂點＝lo→P_in 斜切前一個路口內角），
 -- 沒略過才取臂外頂點（照舊）。lP＝0＝第一個 u < uP−0.05 的頂點（同 1114l）。
 -- 段寬：c.ck 1／4＝原臂寬，2／3＝2·min(淨空, 原臂寬)（改線段以改線為中心、半寬＝實際淨空，不超過原路寬；下限 1、上限 64＝begin
--- 的合法範圍）。回新路線（pts／segSurface／segWidth；cutI0／cutI1＝改線折線頭尾索引），拼不上回 nil, 理由（cut none 的 rw、
+-- 的合法範圍）。回新路線（pts／segSurface／segWidth；cutI0／cutI1＝改線折線頭尾索引；noTiny＝不補剛出彎的小弧，驗線的局部窗看不到
+-- lo 之前的彎，補了會和掃過的線差十幾公分，1235 審查），拼不上回 nil, 理由（cut none 的 rw、
 -- cut skip 的 why）：k（找不到原轉角）／bend-in／bend-out（臂上另有轉彎）／end（出臂在 uM 前路線就結束）／start（起點離改線太遠）。
 function Drive.cornerCutRoute(route, c)
     local pts = type(route) == "table" and route.pts
@@ -16738,7 +16754,7 @@ function Drive.cornerCutRoute(route, c)
         P[2 * m - 1], P[2 * m] = pts[2 * i - 1], pts[2 * i]
         if i < n then S[m], W[m] = sf[i], sw[i] end
     end
-    return { pts = P, segSurface = S, segWidth = W, cutI0 = i0, cutI1 = i1 }
+    return { pts = P, segSurface = S, segWidth = W, cutI0 = i0, cutI1 = i1, noTiny = true }
 end
 
 -- 轉角改線的預配暫存（每 session 一份，第一次用到才建）：格網逐點投影與候選輸出（Corridor.cornerCut）、掃掠取樣線。
@@ -17134,7 +17150,7 @@ function Drive.cornerCutTry(s, g, lin, lout, win, wout, uB0, uM0)
         if i < w1 then ls[q], lw[q] = 1, fw[i] end
     end
     local op, osf, ow, okd, oa, ob, orad = {}, {}, {}, {}, {}, {}, {}
-    local on = MDADDynamics.buildFilletPath(lp, ls, lw, vp.halfW, vp.rMin, op, osf, ow, okd, oa, ob, orad)
+    local on = MDADDynamics.buildFilletPath(lp, ls, lw, vp.halfW, vp.rMin, op, osf, ow, okd, oa, ob, orad, nil, true)
     if on < 2 then return "kin" end
     local R0, rT, bestT, kA = g.R0, nil, nil, nil
     local kEnd = hop and wK < w1 and Drive.cutKinEnd(op, on, cx[m], cy[m], fp[2 * wK - 1], fp[2 * wK]) or on - 1

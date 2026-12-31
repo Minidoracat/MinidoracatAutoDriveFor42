@@ -754,6 +754,8 @@ function T.shape(route, tow, tractorHalfW, tractorFront, exit, caps)
     shaped.pts, shaped.segWidth, shaped.segSurface, shaped.segArcR, shaped.segArcI, shaped.towArcN = out, ow, os, oa, oi, arcN
     shaped.towBlocked, shaped.towBlockedR = blocked, blockedR
     shaped.towSource = route
+    -- 掛拖車不補剛出彎的小弧（1235，卡 #771）：離線 127 趟裡有幾處掛車離硬物變近（最多 0.77 m）、3 趟慢 7–12 秒
+    shaped.noTiny = true
     if plain then cacheB, cacheA = cacheA, { route = route, tow = tow, shaped = shaped } end
     return shaped
 end
