@@ -44,7 +44,7 @@ MDAD.Drive = Drive
 -- 改動 bump 一次（日期＋字母序）。復盤時先對 header rev 再下判斷——兩次
 -- 「實測跑到修前版」的教訓。發版時與 mod.info modversion 對齊語意由發版
 -- 流程把關；此戳只服務開發期辨識。
-Drive.REV = "1235a"
+Drive.REV = "1239a"
 -- 召喚（本檔尾「召喚」段）：playerNum → 進行中的召喚（session 的 s.summon 是同一張表）；summonN＝要每幀推進的召喚工作數
 -- （前進／後退、等路線、等車停穩後交還），0＝onPlayerUpdate 一次整數比較就過。
 Drive.summons = {}
@@ -707,9 +707,6 @@ TUNE.PROOF_TIGHT_PASS_M = 0.5
 -- 72 次裡，停在 42–70m 外的 56 次是剛起步 55 次、等對向車 1 次，都不是判堵停的；其餘 16 次離停下點 ≤ 27m，14 次判過堵。
 TUNE.PROOF_TIGHT_LEFT_M = 6
 TUNE.PROOF_TIGHT_NEAR_M = 40
--- 繞行線範圍（前後各多看一個車身）內路線方向最多差超過這個角度（20°）＝急彎，沒停過也照舊慢慢過（2026-12-29 使用者裁定「先只修直路，
--- 急彎照舊」；Drive.lineTurn）：直接快快過急彎，車尾會甩近彎外側的東西。只用來分直路和急彎，不是安全界線。
-TUNE.PROOF_TIGHT_TURN_RAD = 0.35
 -- 實測落後量守門（1006c，Drive.lagGuardScan）：|實測橫偏| 低於這個值不預測車身。一般跟線抖動在這以下，而常駐線的硬點
 -- 本來就離規劃車身 ≥ needHalf−halfW（0.3），更小的落後碰不到它。
 TUNE.LAG_GUARD_MIN_M = 0.3
@@ -1059,6 +1056,33 @@ TUNE.DODGE_THIN_M = 0.3
 -- 再掃，淨距沒變窄就換（sweepWithFallbacks 的 stretch）。不降速：較長的進入段讓空間帽反而放寬。離線
 -- scripts/exp_arc_commit.lua (E) 同型線（R17 弧、6.33m 側移）低增益 plant 落後 0.21–0.26 → 0.00–0.11（15／19.9m）。
 TUNE.ENTRY_STRETCH_MAX = 2
+-- 急彎出彎會往外甩（issue #23）：承諾線經過轉超過 SHARP_BEND_RAD（20°）的圓弧時，車在出彎會偏到彎外側（F350、R 17.8、32 km/h
+-- 實測車心 0.4 m），車頭又還沒轉正。掃掠只看線本身，線過得去、車卻甩到彎外側的圍籬（實機 101 趟撞 3 次）。車身最外角比規劃多佔
+-- SWING_S·v^1.5/√R（m/s、m；離線三種車、25–60° 的彎、14–47 km/h 量 120 趟，誤差 0.05、最多少算 0.13）。
+-- 只看弧起點到弧終點後 SWING_TAIL_M 之間、彎外側最近的東西離車側多遠（Drive.swingRoom）：
+-- 先挪：不到 SWING_LEAN_M 就往彎內挪一格（NUDGE_STEP_M），最多 SWING_LEAN_N 格；整條線（含回線段）離東西留 SWING_SIDE_M
+-- （Drive.sweepFallbacksOnce 的 lean）。貼縫檔、拖車、半徑不到 SWING_LEAN_R 的彎不挪：離線 25–52°（R 11 以上）挪了全程快三到四成、
+-- 兩側都離得更遠；60° 以上（R 9 以下）車跟不住線，挪了不會快，後輪內切反而更貼貨車。
+-- SWING_SIDE_M、SWING_NEAR_M 是線離東西實際多遠，不是掃掠回的餘裕（那個先扣掉檔位的留白）。不是貼縫檔的線，接觸守護在車身離東西
+-- 剩 0.15 m 就煞停；離線車身比線多切進彎內中位 0–0.3 m、最多 0.55。挪線、承諾後拉長回線段（Drive.extendDodgeExit）留 SWING_SIDE_M，
+-- 不夠就維持原樣；留住外推前的線（Drive.nearSweep）留 SWING_NEAR_M：不收就得走更陡的短斜線，所以放寬一點。
+-- 再放慢：照彎本來的車速會甩到時，弧前 SWING_LEAD_M 到弧後 SWING_TAIL_M 壓到甩出去還剩 SWING_KEEP_M（少於它接觸守護會煞停），
+-- 最慢 SWING_MIN_KMH（Drive.swingZones；拖車也放慢）。畫面慢的時候轉向跟得慢、甩得更遠（實機 R 13.8、28–36 km/h，車身比線多佔的
+-- 中位數：每張畫面 45 ms 以下沒有、60 ms 以上 0.5 m、最多 1.2 m）：平均 SWING_SLOW_MS 起多留、兩倍時多留滿 SWING_SLOW_M。
+TUNE.SHARP_BEND_RAD = 0.35
+TUNE.SWING_LEAN_N = 2
+TUNE.SWING_LEAD_M = 25
+TUNE.SWING_TAIL_M = 12
+TUNE.SWING_LEAN_M = 0.9
+TUNE.SWING_LEAN_R = 10
+TUNE.SWING_KEEP_M = 0.3
+TUNE.SWING_SIDE_M = 0.55
+TUNE.SWING_NEAR_M = 0.4
+TUNE.SWING_S = 0.12
+TUNE.SWING_MIN_KMH = 12
+TUNE.SWING_SLOW_MS = 40
+TUNE.SWING_SLOW_M = 0.3
+TUNE.SWING_FOLD_R = 0.5 -- 建不出圓弧的折點（車的最小半徑轉不過去）當成這個半徑：離線長貨車過 75° 折點，時速 15 甩 1.5 m、12 甩 0.9 m
 -- 貼縫可執行下限（同 s057：commit cap 0.5／0.6／1.3／1.7 km/h＝淨距 0.05-0.08 的
 -- clearanceCap；CRAWL intent 沒有 MIN_EXEC 地板，車以 1 km/h 爬、進度看門狗 6 秒判卡
 -- → 倒車 → 再承諾同一條 0.5 km/h 的線 → 三次用盡 → attempt-limit 每 2.5 秒一次、CRAWL
@@ -6775,6 +6799,37 @@ function Drive.bendSign(prof, i, kind, fr, sh, n, ARC)
     return Drive.arcSign(i, kind, fr, sh, n, ARC)
 end
 
+-- 剖面段 i 所在的急彎（總轉角超過 TUNE.SHARP_BEND_RAD）：回方向（−1／1 同 Drive.arcSign，不是急彎＝0）、頭尾兩段的索引、半徑、
+-- 彎裡的車速（m/s）。同向相連的弧算一個；建不出圓弧的折點歸前一段管，頭尾寫成 i＋1、i（起點 p.s[頭]＝終點 p.s[尾＋1]＝那個頂點）
+function Drive.sharpBend(p, i)
+    local kind, fr, sh, n, ARC = p.segKind, p.filletRadius, p.segH, p.n, MDADDynamics.SEG_ARC
+    local g, b, e, th = Drive.arcSign(i, kind, fr, sh, n, ARC), i, i, nil
+    if g ~= 0 then
+        while b > 1 and Drive.arcSign(b - 1, kind, fr, sh, n, ARC) == g do b = b - 1 end
+        while e < n - 1 and Drive.arcSign(e + 1, kind, fr, sh, n, ARC) == g do e = e + 1 end
+        th = (sh[e < n - 1 and e + 1 or e] - sh[b > 1 and b - 1 or b]) * g
+        if th < 0 then th = th + 2 * math.pi end
+        return th > TUNE.SHARP_BEND_RAD and g or 0, b, e, fr[e], p.curveV[e]
+    end
+    if i >= n - 1 or kind[i] == ARC or kind[i + 1] == ARC then return 0, i, i end
+    th = sh[i + 1] - sh[i]
+    if th > math.pi then th = th - 2 * math.pi elseif th < -math.pi then th = th + 2 * math.pi end
+    g = th > TUNE.SHARP_BEND_RAD and 1 or (th < -TUNE.SHARP_BEND_RAD and -1 or 0)
+    return g, i + 1, i, TUNE.SWING_FOLD_R, p.curveV[i + 1]
+end
+
+-- 弧長 sa..sd 之間最後一個急彎：回方向（沒有＝0）、彎的起點、終點後 TUNE.SWING_TAIL_M（車往外甩碰得到東西的範圍）、半徑。
+-- 折點歸前一段管，頂點可能在 sd 之後很遠：那不在線上，要跳過往前找，否則前面真正的彎被它蓋掉
+function Drive.lastSharpBend(p, sa, sd)
+    local i, i0 = MDADFollower.segIndexAt(p, sd), MDADFollower.segIndexAt(p, sa)
+    while i >= i0 do
+        local g, b, e, R = Drive.sharpBend(p, i)
+        if g ~= 0 and p.s[b] <= sd then return g, p.s[b], p.s[e + 1] + TUNE.SWING_TAIL_M, R end
+        i = math.min(b, i) - 1
+    end
+    return 0
+end
+
 -- 弧上外漂預算收了常駐線的那個硬點（s.keepArc，Drive.keepRightShy 寫）換了就記一筆 shy phase=arc（同一個硬點只記一次；krr＝S 彎
 -- 相加的放回量）；收線被整輪不收打斷就記一筆 shy phase=skip（打斷的硬點，同一個只記一次）
 function Drive.keepArcNote(s, playerNum)
@@ -8816,52 +8871,22 @@ function Drive.stillTrack(s, vehicle, vx, vy, speedKmh, fx, fy)
     if v < k and v > -k then s.stillX, s.stillY, s.stillBlk = vx, vy, s.stillBlk or atStop end
 end
 
--- 繞行線範圍（車位到 ovEndS，前後各多看一個車身；終點停點之後車開不到，不看）內，路線方向最多差幾弧度：最偏左和最偏右的兩段相差多少，
--- 連續反向彎和沒有圓弧的折點都算得到。車尾還在弧裡從彎前算起。
-function Drive.lineTurn(s)
-    local p, reach, lo, hi = s.profile, s.bodyReach, 0, 0
-    local i, e = MDADFollower.segIndexAt(p, s.lastSNow - reach), math.min(s.fstate.ovEndS + reach, p.coastStopS or p.length)
-    while i > 1 and p.segKind[i] == MDADDynamics.SEG_ARC do i = i - 1 end
-    local h0 = p.segH[i]
-    while i < p.n and p.s[i] <= e do
-        local d = p.segH[i] - h0
-        if d > math.pi then d = d - 2 * math.pi elseif d < -math.pi then d = d + 2 * math.pi end
-        if d < lo then lo = d elseif d > hi then hi = d end
-        i = i + 1
-    end
-    return hi - lo
-end
-
--- 承諾之後線尾往前拉（出口加長、改停留），線裡才出現急彎：沒停過而沒爬的那個停下點（s.proofBendX/Y）補武裝，同 Drive.proofTightArm 的
--- 急彎那條。線尾比量過的（s.proofBendS）長才重量：車位投影倒退一點，量角的起點就會退回剛出的彎裡。
-function Drive.proofTightBend(s, playerNum)
-    local x, y, e = s.proofBendX, s.proofBendY, s.fstate.ovEndS
-    if x == nil or e <= s.proofBendS then return end
-    s.proofBendS = e
-    local turn = Drive.lineTurn(s)
-    if turn <= TUNE.PROOF_TIGHT_TURN_RAD then return end
-    s.proofTightX, s.proofTightY, s.proofBendX = x, y, nil
-    diagEvent(s, playerNum, "proof", { phase = "tight", why = "arm", x = x, y = y, ka = turn * TUNE.DEG_PER_RAD, rs = s.lastSNow })
-end
-
 -- 停下之後的下一次承諾（commit 成功、setOffset 已交表）判要不要窄線爬行（TUNE.PROOF_TIGHT_KMH）：停下點是車輛、
 -- 承諾線餘裕 m < need、承諾線（fstate ov 折線）有點離停下點 ≤ bodyReach、車真的在停下點前停過（s.stillX/Y，#21）才武裝
--- s.proofTightX/Y——命中滿三輪只代表證明線一直被擋，不代表車停過。急彎（TUNE.PROOF_TIGHT_TURN_RAD）沒停過也武裝，和 0.46.0 一樣；
--- 停下點這次就消化掉（之後的換線不再武裝）；換線時先解除舊的。
+-- s.proofTightX/Y——命中滿三輪只代表證明線一直被擋，不代表車停過。停下點這次就消化掉（之後的換線不再武裝）；換線時先解除舊的。
 -- 換路線、換目標、倒車不清停下點：停住處綁著車位，車還停在原地就照爬，走開過就不爬。停下點那台車後來開走也不另查：最壞是剛停過的
 -- 地方多爬一次；反過來拿感知查「車還在不在」會漏爬——Sensor reset（倒車停妥、換路線）後有人坐著的停放車 1.5 秒內不算靜物。
 -- 事件 proof phase=tight 的 why＝arm／not-vehicle／wide／off-line／not-stopped（沒停過或停過又走開）／stop-far（不是停在判堵停點、
--- 離停下點超過 TUNE.PROOF_TIGHT_NEAR_M）；wd＝停住處到停下點；ka＝沒停過時量的路線轉角（°，Drive.lineTurn），arm 帶 ka＝因為急彎。
+-- 離停下點超過 TUNE.PROOF_TIGHT_NEAR_M）；wd＝停住處到停下點。
 function Drive.proofTightArm(s, playerNum)
     if s.proofTightX ~= nil then
         s.proofTightX, s.proofTightY = nil, nil
         diagEvent(s, playerNum, "proof", { phase = "tight-end", why = "reline", rs = s.lastSNow })
     end
-    s.proofBendX = nil
     local x, y = s.proofStopX, s.proofStopY
     if x == nil then return end
     s.proofStopX, s.proofStopY = nil, nil
-    local m, need, fs, why, wd, turn = s.dodgeMargin, s.dodgeNeed, s.fstate, "off-line", nil, nil
+    local m, need, fs, why, wd = s.dodgeMargin, s.dodgeNeed, s.fstate, "off-line", nil
     if s.proofStopVeh ~= true then
         why = "not-vehicle"
     elseif not (finite(m) and finite(need) and m < need) then
@@ -8873,34 +8898,25 @@ function Drive.proofTightArm(s, playerNum)
             if dx * dx + dy * dy <= r2 then why = "arm" break end
         end
     end
-    if why == "arm" then
-        if s.stillX == nil then
-            why = "not-stopped"
-        else
-            local dx, dy = s.stillX - x, s.stillY - y
-            wd = sqrt(dx * dx + dy * dy)
-            if not s.stillBlk and wd > TUNE.PROOF_TIGHT_NEAR_M then why = "stop-far" end
-        end
-        -- shortcut: 急彎沒停過也慢慢過，急彎修法（#23）上線時連 Drive.lineTurn、Drive.proofTightBend、TUNE.PROOF_TIGHT_TURN_RAD 一起拿掉
-        if why ~= "arm" then
-            turn = Drive.lineTurn(s)
-            if turn > TUNE.PROOF_TIGHT_TURN_RAD then why = "arm" else s.proofBendX, s.proofBendY, s.proofBendS = x, y, fs.ovEndS end
-        end
+    if why == "arm" and s.stillX == nil then
+        why = "not-stopped"
+    elseif why == "arm" then
+        local dx, dy = s.stillX - x, s.stillY - y
+        wd = sqrt(dx * dx + dy * dy)
+        if not s.stillBlk and wd > TUNE.PROOF_TIGHT_NEAR_M then why = "stop-far" end
     end
     if why == "arm" then s.proofTightX, s.proofTightY = x, y end
-    diagEvent(s, playerNum, "proof", { phase = "tight", why = why, x = x, y = y, m = m, need = need, wd = wd,
-        ka = turn and turn * TUNE.DEG_PER_RAD, rs = s.lastSNow })
+    diagEvent(s, playerNum, "proof", { phase = "tight", why = why, x = x, y = y, m = m, need = need, wd = wd, rs = s.lastSNow })
 end
 
 -- 窄線爬行帽（每幀，Drive.lagGuardCap 之後）：車心到停下點的世界距扣 bodyReach（車身任何一點最遠伸到的距離）處降到
 -- TUNE.PROOF_TIGHT_KMH 的接近包絡，煞車基準同其他接近包絡；超過包絡由 Drive.visAssistForce 的 "proof-tight" 帳沿中線
 -- 補減速（不鎖輪）。帽低於 MIN_EXEC 時 intent 歸 CRAWL（stepFollow 的 classifyIntent squeeze 參數），不被 GO 地板抬回。
--- 解除：承諾釋放（release）、車尾越過停下點 PROOF_TIGHT_PASS_M（passed）；換線在 Drive.proofTightArm（reline）。還沒武裝、等線尾進彎的
--- 那個停下點（s.proofBendX）同時作廢。
+-- 解除：承諾釋放（release）、車尾越過停下點 PROOF_TIGHT_PASS_M（passed）；換線在 Drive.proofTightArm（reline）。
 -- 寫 s.proofTightCap（樣本 ptc），回套用後的目標速度。
 function Drive.proofTightCap(s, targetSpeed, vx, vy, playerNum)
     s.proofTightCap = nil
-    local x, y = s.proofTightX or s.proofBendX, s.proofTightY or s.proofBendY
+    local x, y = s.proofTightX, s.proofTightY
     if x == nil then return targetSpeed end
     local vp, h = s.vehicleProfile, s.lastVehicleHeading
     local dx, dy = x - vx, y - vy
@@ -8908,11 +8924,10 @@ function Drive.proofTightCap(s, targetSpeed, vx, vy, playerNum)
         or finite(h) and dx * cos(h) + dy * sin(h)
             < -(vp.halfL + math.abs(vp.centerOfMassZ or 0) + TUNE.PROOF_TIGHT_PASS_M) and "passed"
     if why then
-        if s.proofTightX ~= nil then diagEvent(s, playerNum, "proof", { phase = "tight-end", why = why, rs = s.lastSNow }) end
-        s.proofTightX, s.proofTightY, s.proofBendX = nil, nil, nil
+        s.proofTightX, s.proofTightY = nil, nil
+        diagEvent(s, playerNum, "proof", { phase = "tight-end", why = why, rs = s.lastSNow })
         return targetSpeed
     end
-    if s.proofTightX == nil then return targetSpeed end
     local decel = s.safeBrake
     if not finite(decel) or decel <= 0 then decel = 0.6 else decel = decel * TUNE.APPROACH_BRAKE_FRAC end
     local cap = MDADDynamics.approachCapKmh(sqrt(dx * dx + dy * dy) - s.bodyReach, TUNE.PROOF_TIGHT_KMH, 0.5, decel)
@@ -10185,6 +10200,7 @@ local function collectPhys(s, vehicle, fx, fy, expL, latDev)
     phys.dodgeNextCap = s.dodgeNextCap
     phys.dodgeNextX, phys.dodgeNextY, phys.dodgeNextR = s.dodgeNextX, s.dodgeNextY, s.dodgeNextR
     phys.dodgeEnvN = s.dodgeEnvN
+    phys.swingCap = s.dodging and s.swingCap or nil -- 急彎出彎會甩到東西的限速（Drive.swingZones；沒有急彎＝nil）
     phys.dodgeClass = s.dodgeClass
     phys.verifyLineReason = s.verifyLineReason
     phys.proofHitS = s.proofHitS -- 1005：證明線掃掠命中的車身取樣弧長（gate sweep 接近包絡的終點）
@@ -13419,6 +13435,14 @@ function Drive.exitArcWindow(prof, c, room)
     return lo, finite(e) and e or 1e300
 end
 
+-- 世界折線弧長 a..c 離最近的東西實際還有多遠。c 傳 d＝連回線段一起量：回線段是往停著的東西那邊切回去、出彎時也還靠著彎外側。
+-- sweepLine 回的是扣掉留白之後的餘裕，各檔位、出口段、大圓點扣的都不同，不能互比：一律用最小的留白（SWEEP_PHYS_PAD）重掃再加回來；
+-- 這樣還掃不過＝0。
+function Drive.lineGap(s, lx, ly, ln, lS0, lS1, a, b, c, d, offL, tag, startK)
+    local ok, m = sweepLine(s, lx, ly, ln, lS0, lS1, a, b, c, d, offL, tag, 0, startK, false, false)
+    return ok and m + SWEEP_PHYS_PAD or 0
+end
+
 -- 承諾後出口加長（0928f；E2E rc2–rc4：40–70m 外就看到障礙、出口被當下的可視範圍截到 2–6m，
 -- 空間帽 0 → 整段繞行最後降到 10 km/h；10/89 筆承諾是這型）。車還沒到出口時，可視範圍跟著車前進；
 -- 前緣容得下更長的出口就用同一組 a/b/c/offL、同一個起始 lane 重建整條線（進入段與保持段
@@ -13494,10 +13518,10 @@ function Drive.extendDodgeExit(s, sen, playerNum)
             room = fitRoom
         end
     end
-    local d2, coverEnd, n, s0, covered, ok, margin, mi, hxX, hyX
+    local d2, coverEnd, n, s0, covered, ok, margin, mi, hxX, hyX, gap
     local xp0 = s.exitPadN or 0 -- 加長被出口檔位擋下（Drive.sweepHit 計數）＝why=exit-pad（P33 1128a）
     for _ = 1, 2 do
-        hxX, hyX = nil, nil -- 每次嘗試重算（建線失敗的那次不是 exit-pad）
+        hxX, hyX, gap = nil, nil, nil -- 每次嘗試重算（建線失敗的那次不是 exit-pad）
         d2 = c + room
         if Drive.towShiftRisk(s, c, d2) then return false end
         coverEnd = math.min(d2 + 1, prof.length)
@@ -13517,6 +13541,16 @@ function Drive.extendDodgeExit(s, sen, playerNum)
             if not okS and (s.exitPadN or 0) > xp0 then hxX, hyX = hxS or false, hyS end
             s.exitPadN = xp0 -- 計數是 replan 那一輪的（dodge commit／blocked 的 xpr），不混進加長
         end
+        -- 急彎：出口拉長，車就在彎外側待更久。離兩側不到 SWING_SIDE_M、又比現行線近就不拉（issue #23；離線長貨車過 60° 彎，
+        -- 離圍籬從 0.35 變 0.01 m，時速 5 也碰到）。同 Drive.sweepFallbacksOnce 的 lean，拖車不管；過彎 SWING_TAIL_M 之後照舊拉長
+        if ok and not short and s.tow == nil
+                and Drive.lastSharpBend(prof, math.max(fs.offA, rs - TUNE.SWING_TAIL_M), d2) ~= 0 then
+            gap = Drive.lineGap(s, s.tmpOv2X, s.tmpOv2Y, n, s0, covered, fs.offA, fs.offB, d2, d2, fs.offL, "extend", 1)
+            local now = Drive.lineGap(s, fs.ovX, fs.ovY, fs.ovN, fs.ovS0, fs.ovEndS, fs.offA, fs.offB, fs.offD, fs.offD, fs.offL,
+                "extend", (rs - fs.ovS0) / MDADFollower.OV_STEP + 1)
+            ok = gap >= math.min(TUNE.SWING_SIDE_M, now - 0.02)
+            if ok then gap = nil end
+        end
         if ok and MDADFollower.setOffset(fs, fs.offA, fs.offB, c, d2, fs.offL,
                 s.tmpOv2X, s.tmpOv2Y, n, s0, covered, coverEnd, false) then break end
         ok = false
@@ -13525,12 +13559,12 @@ function Drive.extendDodgeExit(s, sen, playerNum)
     end
     if not ok then
         s.dodgeExtendFailS = rs
-        if hxX ~= nil and not s.exitPadHeld then
-            -- 物理承諾的出口檔位擋下加長（本檔 pad 會過）：出口維持現長、吃出口空間帽，事件給復盤原因（同一次承諾記一筆，
-            -- s.exitPadHeld 在 commit 時清；len＝這次試的出口長，不是現行出口）
+        if (hxX ~= nil or gap) and not s.exitPadHeld then
+            -- 物理承諾的出口檔位擋下加長（本檔 pad 會過）、或急彎拉長會更貼（swing，m＝拉長後的物理淨距）：出口維持現長、吃出口空間帽，
+            -- 事件給復盤原因（同一次承諾記一筆，s.exitPadHeld 在 commit 時清；len＝這次試的出口長，不是現行出口）
             s.exitPadHeld = true
-            diagEvent(s, playerNum, "dodge", { phase = "extend", why = "exit-pad", len = room, c = c, rs = rs,
-                x = hxX or nil, y = hyX })
+            diagEvent(s, playerNum, "dodge", { phase = "extend", why = gap and "swing" or "exit-pad", len = room, c = c, rs = rs,
+                x = hxX or nil, y = hyX, m = gap })
         end
         return false
     end
@@ -13704,6 +13738,91 @@ local function dodgeLineKappa(prof, xs, ys, n, s0, rearS, a, b, c, d)
         end
     end
     return kappa
+end
+
+-- 急彎往外甩不超過「車側淨距 m 扣掉 TUNE.SWING_KEEP_M」的車速（km/h；R＝彎的半徑）
+function Drive.swingKmh(m, R)
+    local room = math.max(m - TUNE.SWING_KEEP_M, 0)
+    return math.max(3.6 * (room * sqrt(R) / TUNE.SWING_S) ^ (2 / 3), TUNE.SWING_MIN_KMH)
+end
+
+-- 世界折線（lx、ly、ln 點、弧長 lS0..lS1）弧長 from..to 之間、彎外側（g＝彎的方向）最近的硬點離車側多遠；線外的不算；沒有＝nil
+function Drive.swingRoom(s, g, from, to, lx, ly, ln, lS0, lS1)
+    local sen, room = s.sensor, nil
+    from, to = math.max(from, lS0), math.min(to, lS1)
+    for i = 1, sen.hardN do
+        local hs = sen.hardS[i]
+        local k = finite(hs) and hs >= from and hs <= to and math.min(ovIndexFloor(lS0, MDADFollower.OV_STEP, hs), ln - 1) or 0
+        if k >= 1 then
+            local x, y = lx[k], ly[k]
+            local fx, fy = lx[k + 1] - x, ly[k + 1] - y
+            local len, bh = sqrt(fx * fx + fy * fy), sen.hardB[i] or 0
+            if len > 1e-6 then
+                -- 車身中心不一定在線上（centerOfMassX，同 sweepLine 的車身擺法）
+                local d = ((fy * (sen.hardX[i] - x) - fx * (sen.hardY[i] - y)) / len - s.vehicleProfile.centerOfMassX) * g
+                if d > 0 then
+                    d = d - s.vehicleProfile.halfW - (bh > 0 and bh * (math.abs(fx) + math.abs(fy)) / len or sen.hardR[i] or 0)
+                    if room == nil or d < room then room = d end
+                end
+            end
+        end
+    end
+    return room
+end
+
+-- 承諾線側移時經過的每個急彎要慢到多少（TUNE.SWING_*）：寫 s.swingZ＝{ 起, 迄, 帽, 起, 迄, 帽, … }（弧長、km/h）、s.swingN＝長度、
+-- s.swingCap＝低於檔位帽的最低一個（沒有＝nil；樣本 swc）。照彎本來的車速甩不到彎外側的東西就不登記；內側窄不算，放慢沒有用：車越慢
+-- 越往彎內切。還沒開始側移就過完的彎不管（跟平常過彎一樣）；車還在上一段繞行的車道上（停留、鏈式）＝從車位就算側移。
+-- 同一條線上每個彎的帽只降不升（s.swingKept，1e9＝不用壓）：畫面忽快忽慢、帶緣的點時有時無時，彎前的帽不會反覆開關。換了線（newLine）
+-- 還沒進去的彎重算；同一次承諾裡已經進去的彎，開過的那段不在新線上了（改出口＝從車位重建），車卻還在往外甩：帽留到尾段走完、新線上
+-- 看到的東西也照算。
+function Drive.swingZones(s, newLine)
+    local p, fs, z, n, low = s.profile, s.fstate, s.swingZ, 0, nil
+    if z == nil then z = {}; s.swingZ = z end
+    local slow = TUNE.SWING_SLOW_M * math.min(math.max(s.sensor.frameEwmaMs / TUNE.SWING_SLOW_MS - 1, 0), 1)
+    local i = MDADFollower.segIndexAt(p, fs.ovS0 - TUNE.SWING_TAIL_M)
+    while i < p.n and p.s[i] < fs.ovEndS do
+        local g, b, e, R, v0 = Drive.sharpBend(p, i)
+        local arc, stop = p.s[b], p.s[e + 1] -- 帽用弧長記：換圓角窗（Drive.filletSlideSwap）時線留著，剖面的索引會整批平移
+        local cap = s.swingKept[arc]
+        if cap == nil and stop > fs.ovS0 or newLine and arc > fs.ovS0 then
+            cap = (stop > fs.offA or s.dodgeStay or s.laneChained) and 1e9 or nil
+        end
+        if g ~= 0 and cap then
+            local to = stop + TUNE.SWING_TAIL_M
+            local room = Drive.swingRoom(s, g, arc, to, fs.ovX, fs.ovY, fs.ovN, fs.ovS0, fs.ovEndS)
+            local v = room and Drive.swingKmh(room - slow, R)
+            if v and v < math.min(cap, math.max(v0 * 3.6, MDADDynamics.DODGE_CAP_FLOOR_KMH)) then cap = v end
+            s.swingKept[arc] = cap
+            if cap < 1e9 then
+                if cap < (low or s.gearCap) then low = cap end
+                z[n + 1], z[n + 2], z[n + 3], n = arc - TUNE.SWING_LEAD_M, to, cap, n + 3
+            end
+        end
+        i = e + 1
+    end
+    s.swingN, s.swingCap = n, low
+end
+
+-- 繞行中的帽 applied（km/h）再壓到急彎不甩到東西的車速：到區間前用滑行減速度收到位，過了區間就放開。換線或有新的完成快照才重算區間。
+-- 不併進逐點帽的表（Drive.dodgeEnvelopeCap）：剛承諾、能力估計變小、脫困中那張表會作廢，這個限制不能跟著不見（離線每張畫面 50 ms
+-- 有兩種擺法因此從過得去變成卡住）。
+function Drive.swingLimit(s, applied)
+    local fs, stamp = s.fstate, s.sensor.stamp
+    local newLine = s.swingS0 ~= fs.ovS0 or s.swingS1 ~= fs.ovEndS or s.swingL ~= fs.offL
+    if s.swingS0 == nil then s.swingKept = {} end -- 新的承諾
+    if newLine then s.swingS0, s.swingS1, s.swingL = fs.ovS0, fs.ovEndS, fs.offL end
+    if newLine or s.swingAt ~= stamp then
+        s.swingAt = stamp
+        Drive.swingZones(s, newLine)
+    end
+    local coast = finite(s.safeCoast) and math.max(0, s.safeCoast) or 0
+    for j = 1, s.swingN, 3 do
+        if s.lastSNow <= s.swingZ[j + 1] then
+            applied = math.min(applied, MDADDynamics.approachCapKmh(s.swingZ[j] - s.lastSNow, s.swingZ[j + 2], 0.5, coast))
+        end
+    end
+    return applied
 end
 
 -- 各點只負擔所在地的轉場；遠處短出口用反向包絡接近，不綁死整個長入口。
@@ -15535,6 +15654,15 @@ function Drive.sweepFallbacksOnce(s, planN, a, b, c, d, offL, baseL, tag, nb, ph
     local sen = s.sensor
     s.sweepExitNb = nil -- 出口檔位：只在物理複驗（②）起才有值，之後的拓寬、進入段拉長、微調沿用；adopt 抄進 s.dodgeExitNeed
     local sa, sb, sc, sd, shapeOk = shapeProfile(s, s.profile, a, b, c, d, offL, baseL, crawlDesign)
+    -- 試過別條之後換回 ra..rd、ro 這條：shapeProfile 已把 cap／長度暫存改成別條的值，以原始輸入重算；tmpOv 只重建線，不再白跑
+    -- 一次 O(line×hardN) sweep
+    local function restore(ra, rb, rc, rd, ro)
+        shapeProfile(s, s.profile, a, b, c, d, ro, baseL, crawlDesign)
+        local _, _, _, covered = MDADFollower.buildOffsetLine(
+            s.profile, s.lastSNow, ra, rb, rc, rd, ro, baseL, s.tmpOvX, s.tmpOvY,
+            nil, nil, nil, startLaneOf(s, baseL))
+        s.tmpOvEndS = covered
+    end
     -- 貼縫拓寬（TUNE.NUDGE_WIDEN_M）：掃過但淨距貼底時往遠離最近點側移一格再掃，更寬就換
     local function widen(wa, wb, wc, wd, wo, wmg, wovN, wovS0, wnb, variant, wi)
         if wmg < TUNE.NUDGE_WIDEN_M and wi ~= nil and type(sen.hardL) == "table" then
@@ -15548,15 +15676,42 @@ function Drive.sweepFallbacksOnce(s, planN, a, b, c, d, offL, baseL, tag, nb, ph
             if okW and mgW > wmg then
                 return true, xa, xb, xc, xd, offW, mgW, ovNw, ovS0w, wnb, variant and (variant .. "-widen") or "widen"
             end
-            -- 沒換：shapeProfile 已把 cap／長度暫存改成拓寬線的值；以原始輸入重算
-            -- 恢復暫存。tmpOv 只需重建原線；不再白跑一次 O(line×hardN) sweep。
-            shapeProfile(s, s.profile, a, b, c, d, wo, baseL, crawlDesign)
-            local _, _, _, covered = MDADFollower.buildOffsetLine(
-                s.profile, s.lastSNow, wa, wb, wc, wd, wo, baseL, s.tmpOvX, s.tmpOvY,
-                nil, nil, nil, startLaneOf(s, baseL))
-            s.tmpOvEndS = covered
+            restore(wa, wb, wc, wd, wo)
         end
         return true, wa, wb, wc, wd, wo, wmg, wovN, wovS0, wnb, variant
+    end
+    -- 急彎不讓車甩到彎外側（TUNE.SWING_*）：接在掃過的候選（含拓寬後）之後，挪過 tier 加 "-lean"。挪不動、挪完還是甩得到就停在最後
+    -- 一條掃過的線，剩下的交給 Drive.swingZones 放慢
+    local function lean(ok, xa, xb, xc, xd, xo, xmg, xovN, xovS0, xnb, variant)
+        local g, from, to, R = 0, nil, nil, nil
+        if ok and not crawlDesign and s.tow == nil then g, from, to, R = Drive.lastSharpBend(s.profile, xa, xd) end
+        if g == 0 or R < TUNE.SWING_LEAN_R then return ok, xa, xb, xc, xd, xo, xmg, xovN, xovS0, xnb, variant end
+        local function gaps(ya, yb, yc, yd, yo, yN, yS0) -- 平行段、整條線（含回線段）
+            local function gap(e)
+                return Drive.lineGap(s, s.tmpOvX, s.tmpOvY, yN, yS0, s.tmpOvEndS, ya, yb, e, yd, yo, tag .. "-lean", 1)
+            end
+            return gap(yc), gap(yd)
+        end
+        local leaned, hold, all = false, nil, nil
+        for _ = 1, TUNE.SWING_LEAN_N do
+            local room = Drive.swingRoom(s, g, from, to, s.tmpOvX, s.tmpOvY, xovN, xovS0, s.tmpOvEndS)
+            if room == nil or room >= TUNE.SWING_LEAN_M then break end
+            if hold == nil then hold, all = gaps(xa, xb, xc, xd, xo, xovN, xovS0) end
+            local offN = xo + g * TUNE.NUDGE_STEP_M
+            local ya, yb, yc, yd, shapeN = shapeProfile(s, s.profile, a, b, c, d, offN, baseL, crawlDesign)
+            local ovNn, ovS0n, okN, mgN = sweepCandidate(
+                s, shapeN, ya, yb, yc, yd, offN, baseL, tag .. "-lean", xnb, s.sweepExitNb)
+            local holdN, allN = 0, 0
+            if okN then holdN, allN = gaps(ya, yb, yc, yd, offN, ovNn, ovS0n) end
+            -- 挪完不到 SWING_SIDE_M、又比挪之前窄就不挪。回線段本來就那麼近的不算（旁邊還停著另一台，挪不挪都一樣），容差 2 cm
+            if not okN or holdN < math.min(TUNE.SWING_SIDE_M, hold) or allN < math.min(TUNE.SWING_SIDE_M, all - 0.02) then
+                restore(xa, xb, xc, xd, xo)
+                break
+            end
+            xa, xb, xc, xd, xo, xmg, xovN, xovS0, leaned, hold, all = ya, yb, yc, yd, offN, mgN, ovNn, ovS0n, true, holdN, allN
+        end
+        if leaned then variant = variant and (variant .. "-lean") or "lean" end
+        return true, xa, xb, xc, xd, xo, xmg, xovN, xovS0, xnb, variant
     end
     -- 窄縫進入段用滿跑道（TUNE.ENTRY_STRETCH_MAX）：接在掃過的候選（含拓寬後）之後。物理淨距已夠＝原樣回；否則同一條
     -- offL 以較長進入段重建再掃，淨距沒變窄（容差 2cm）才換、tier 加 "-stretch"；沒換就還原 shape 暫存與 tmpOv（同 widen）。
@@ -15574,11 +15729,7 @@ function Drive.sweepFallbacksOnce(s, planN, a, b, c, d, offL, baseL, tag, nb, ph
                 return true, ya, yb, yc, yd, xo, mgY, ovNy, ovS0y, xnb, variant and (variant .. "-stretch") or "stretch"
             end
         end
-        shapeProfile(s, s.profile, a, b, c, d, xo, baseL, crawlDesign)
-        local _, _, _, covered = MDADFollower.buildOffsetLine(
-            s.profile, s.lastSNow, xa, xb, xc, xd, xo, baseL, s.tmpOvX, s.tmpOvY,
-            nil, nil, nil, startLaneOf(s, baseL))
-        s.tmpOvEndS = covered
+        restore(xa, xb, xc, xd, xo)
         return true, xa, xb, xc, xd, xo, xmg, xovN, xovS0, xnb, variant
     end
     -- 鏈上回家候選 → 停留（理由見 TUNE.STAY_HOME_M）；停留線掃不過再走一般候選鏈。
@@ -15607,13 +15758,8 @@ function Drive.sweepFallbacksOnce(s, planN, a, b, c, d, offL, baseL, tag, nb, ph
         local okC, ca, cb, cc, cd, co, cmg, covN, covS0, cnb, cv = chainAhead(
             s, planN, a, b, c, d, offL, baseL, nb, tag, crawlDesign, sa, sb, sc, sd)
         if okC then return true, ca, cb, cc, cd, co, cmg, covN, covS0, cnb, cv end
-        -- chainAhead 若跑過 shapeProfile／sweepStay 會改暫存與 tmpOv：重建原線
-        shapeProfile(s, s.profile, a, b, c, d, offL, baseL, crawlDesign)
-        local _, _, _, covered = MDADFollower.buildOffsetLine(
-            s.profile, s.lastSNow, sa, sb, sc, sd, offL, baseL, s.tmpOvX, s.tmpOvY,
-            nil, nil, nil, startLaneOf(s, baseL))
-        s.tmpOvEndS = covered
-        return stretch(widen(sa, sb, sc, sd, offL, mg, ovN, ovS0, nb, nil, hi))
+        restore(sa, sb, sc, sd, offL) -- chainAhead 若跑過 shapeProfile／sweepStay 會改暫存與 tmpOv
+        return stretch(lean(widen(sa, sb, sc, sd, offL, mg, ovN, ovS0, nb, nil, hi)))
     end
     local f = s.fbFail
     if f == nil then f = {}; s.fbFail = f end
@@ -15632,7 +15778,7 @@ function Drive.sweepFallbacksOnce(s, planN, a, b, c, d, offL, baseL, tag, nb, ph
         if xnb > physBase + 1e-6 then s.sweepExitNb = xnb end
         local ovN2, ovS02, ok2, mg2, hitS2, ph2, hps2, hx2, hy2, hi2 = sweepCandidate(
             s, shapeOk, sa, sb, sc, sd, offL, baseL, tag .. "-phys", physBase, s.sweepExitNb)
-        if ok2 then return stretch(widen(sa, sb, sc, sd, offL, mg2, ovN2, ovS02, physBase, "physical", hi2)) end
+        if ok2 then return stretch(lean(widen(sa, sb, sc, sd, offL, mg2, ovN2, ovS02, physBase, "physical", hi2))) end
         used = physBase
         mg, ph, hps, hi = mg2, ph2, hps2, hi2
         hitS, hx, hy = hitS2, hx2, hy2
@@ -15652,7 +15798,7 @@ function Drive.sweepFallbacksOnce(s, planN, a, b, c, d, offL, baseL, tag, nb, ph
         end
         local ovN3, ovS03, ok3, mg3 = sweepCandidate(
             s, shapeN, na, nb2, nc, nd, offN, baseL, tag .. "-nudge", used, s.sweepExitNb)
-        if ok3 then return stretch(true, na, nb2, nc, nd, offN, mg3, ovN3, ovS03, used, "nudge") end
+        if ok3 then return stretch(lean(true, na, nb2, nc, nd, offN, mg3, ovN3, ovS03, used, "nudge")) end
         -- nudge 的 shapeProfile 同樣會改寫 spaceCap／designSpeed／shapeReason；失敗後
         -- 下一步 stay 採原 offL，必先復原原線暫存（widen 同款）。
         shapeProfile(s, s.profile, a, b, c, d, offL, baseL, crawlDesign)
@@ -18762,6 +18908,42 @@ function Drive.cutCompApply(s)
 end
 
 
+-- 急彎檔全部掃不過、要降到爬行檔（進入段只有幾公尺，車還沒移到位就到擋住的東西旁邊）之前，把首候選退回舒適外推前的縫，同一檔再掃
+-- 一次（issue #23；外推＝MDADCorridor.plan 的 refineComfort，最多再往外 0.75 m）。外推只看群內的點，群後面的東西（急彎出口的圍籬）
+-- 看不到；外推過的那條失敗後，ban 半徑（0.25＋need）又把外推前的縫一起蓋掉。只收比爬行檔好的：不是停留、線上沒有殭屍、離東西
+-- SWING_NEAR_M、每個急彎用最慢的 SWING_MIN_KMH 往外甩也還離彎外側這麼多（兩側都窄的留住也會被接觸守護煞停）。
+-- 線上要真的有急彎（Drive.lastSharpBend）：dodgeTight 是整段轉角加總，一左一右兩個小彎也會成立；塑形也可能把線頭移到彎後面。
+-- 回傳同 sweepWithFallbacks（沒收＝false，後面照樣回滿 11 個值）。
+function Drive.nearSweep(s, planN, prefer, needUsed, offL, baseL, needBase, physBase)
+    local sen, nextB = s.sensor, s.stayNextB
+    local ok, ra, rb, rc, rd, ro, mg, ovN, ovS0, nbU, var = false
+    if s.dodgeTight and s.pushBanL == nil and s.tow == nil then
+        local mode, a, b, c, d, l = MDADCorridor.plan(sen.hardS, sen.hardL, planN, needUsed,
+            sen.corridorHalf or MDADSensor.CORRIDOR_HALF, prefer, sen.hardR, prefer, sen.roadLo, sen.roadHi, false,
+            s.hardBase, s.lastSNow - s.vehicleProfile.halfL, sen.corridorInner, sen.hardLc, sen.hardW)
+        if mode == "dodge" and math.abs(l - offL) >= 0.01 and Drive.lastSharpBend(s.profile, a, d) ~= 0 then
+            ok, ra, rb, rc, rd, ro, mg, ovN, ovS0, nbU, var = sweepWithFallbacks(
+                s, planN, a, b, c, d, l, baseL, "plan-near", needBase, physBase, false)
+        end
+    end
+    if ok then
+        ok = not Drive.fallbackDegraded(1, 1, var)
+            and Drive.lineGap(s, s.tmpOvX, s.tmpOvY, ovN, ovS0, s.tmpOvEndS, ra, rb, rc, rd, ro, "plan-near", 1) >= TUNE.SWING_NEAR_M
+            and (Drive.zombieLineGap(s, ra, rb, rc, rd, ro, baseL, false) or 0) >= 0
+    end
+    if ok then
+        local g, from, to, R = Drive.lastSharpBend(s.profile, ra, rd)
+        ok = g ~= 0
+        while ok and g ~= 0 do
+            local room = Drive.swingRoom(s, g, from, to, s.tmpOvX, s.tmpOvY, ovN, ovS0, s.tmpOvEndS)
+            ok = not room or room - TUNE.SWING_S * (TUNE.SWING_MIN_KMH / 3.6) ^ 1.5 / sqrt(R) >= TUNE.SWING_NEAR_M
+            g, from, to, R = Drive.lastSharpBend(s.profile, ra, from - 1e-3)
+        end
+    end
+    if not ok then s.stayNextB = nextB end -- 沒收的這條看到的下一群，不能留給後面爬行檔的停留去煞停
+    return ok, ra, rb, rc, rd, ro, mg, ovN, ovS0, nbU, var
+end
+
 local function replan(s, vehicle, playerNum)
     s.dodgeDeferCap = s.dodgeHandoffHold and 0 or -1
     s.dodgeDeferS = nil
@@ -19030,7 +19212,6 @@ local function replan(s, vehicle, playerNum)
             end
             if guardOk and Drive.extendDodgeExit(s, sen, playerNum) then guardMargin = s.dodgeMargin end
             if guardOk then
-                Drive.proofTightBend(s, playerNum) -- 上面幾支（出口加長、改停留）可能剛把線尾往前拉
                 local minBrake, minLat = MDADFollower.minDynamics(
                     s.profile, fs.offA, fs.offD, s.fstate.idx)
                 if finite(s.safeBrake) and s.safeBrake >= 0
@@ -19354,6 +19535,10 @@ local function replan(s, vehicle, playerNum)
                         if phase == 2 and not nonCornerFail then
                             -- 全部失敗都是 corner 類：爬行檔重試不會有新資訊
                             corner = true
+                            break
+                        end
+                        if phase == 2 and adoptIf("curve", Drive.nearSweep(
+                                s, planN, prefer, needUsed, offL, baseL, needBase, physBase)) then
                             break
                         end
                         local nu, nb = needUsed, needBase
@@ -19738,6 +19923,7 @@ local function replan(s, vehicle, playerNum)
                 s.tmpOvX, s.tmpOvY, s.lastOvN or 0, s.lastOvS0 or 0,
                 s.lastOvEndS or 0, coverEnd, s.dodgeStay) then
             s.dodging = true
+            s.swingS0 = nil -- 新的承諾重算急彎限速：線頭、線尾、偏移剛好和上一條相同也不沿用（Drive.swingLimit）
             s.dodgeWide = (s.sensor.corridorHalf or MDADSensor.CORRIDOR_HALF) > MDADSensor.CORRIDOR_HALF
             s.dodgeWideLevel = s.dodgeWide and (s.sensor.wideDoneLevel or 1) or nil -- 守護輪沿用承諾那一級的帶寬
             Drive.disarmWide(s) -- 堵點已有承諾線（寬帶繞行本身由 dodgeWide 維持寬帶）
@@ -21422,6 +21608,7 @@ local function stepFollow(s, vehicle, playerNum, now)
                         applied = s.dodgeHoldCap
                         if toExit < applied then applied = toExit end
                     end
+                    applied = Drive.swingLimit(s, applied) -- 急彎不甩到彎外側（TUNE.SWING_*）
                     -- 停留的不可行下一群與承諾線尾外的下一台，共用可實現的滑行煞停包絡。
                     local nextDistance = nil
                     if finite(s.dodgeNextStopS) then
