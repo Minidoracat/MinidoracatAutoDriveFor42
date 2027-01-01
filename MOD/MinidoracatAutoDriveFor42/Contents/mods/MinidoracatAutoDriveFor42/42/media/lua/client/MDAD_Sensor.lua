@@ -189,6 +189,7 @@ local COST_WALL_N, COST_WALL_W, COST_WALL_NW = 6, 7, 8 -- 帶 collideN／collide
 local COST_BUSH = 9
 local COST_SLOW_TILE = 10 -- 無硬碰撞、引擎卻會持續把車速壓到 1 m/s 的物件
 local COST_RAMP = 11 -- 實體坡面是可通行地板，不是需要繞行的障礙
+local COST_GARAGE = 12 -- 關著的車庫捲門片：Knox Pass 會開才照大門處理，其餘整格硬物（garageBlocks）
 local BUSH_R = 0.3             -- 引擎測植物碰撞的半徑（testCollisionWithObject(object, 0.3F)）
 local SLOW_BAND_HALF = 3       -- 減速計數帶半寬（±3＝路面帶；hard 仍收全走廊 ±6.5）
 -- 硬障礙的點雲幾何對齊引擎的車輛靜態碰撞形狀（0929j；IsoChunk.calcPhysics:1987-2129 決定形狀，尺寸在
@@ -565,6 +566,13 @@ local function classifySprite(obj, name)
     -- 恆同類）。形狀是格 +0.6/+0.6 的 0.2m 見方樹幹（TRUNK_*）；整格肥半徑曾把路緣樹排判成擋路（2026-08-28）。
     if instanceof(obj, "IsoTree") then return COST_TREE end
 
+    -- 車庫捲門（卡 #880）：關著的門片帶 GarageDoor＋同一邊的 door／collide 旗標（WallN／WallW 載入時設 collide），開了換成
+    -- 沒有 collide 的門片（落到下面的 COST_DOOR）。只認成對的旗標；一般牆片沒有 GarageDoor，照舊整格。
+    if props:has("GarageDoor") and ((props:has(F_doorN) and props:has(F_collideN))
+            or (props:has(F_doorW) and props:has(F_collideW))) then
+        return COST_GARAGE
+    end
+
     -- solidtrans 同 solid＝整格方塊（calcPhysics:2058-2063）。2026-09-01 曾把 solidtrans 非牆小物（郵筒／垃圾桶／
     -- 消防栓）縮成 0.30 圓（「整格會讓單物擋掉 4m 寬帶」），但車撞上的是引擎的整格方塊：玩家 session-012 Oshkosh
     -- 車身停在方塊面 0–4cm，模型以為還有 0.2m（0929j 使用者裁定改回整格）。
@@ -761,6 +769,29 @@ local function gateCrossed(state, wx, wy, edge)
         i = i + 1
     end
     return false
+end
+
+-- 關著的車庫捲門片擋不擋（卡 #880；scanCell 冷分支）：回 true＝整格硬物，呼叫端當場停看這格（同舊制）。沒掛拖車、在中央帶
+-- 內、路線跨過這片的門線、同格沒有別的整格擋車物、Knox Pass 說會替這台車開，都成立才照會開的大門處理（gateCell：遠處截
+-- 前緣，近了或閂住照樣整格）。掛著拖車一律照舊（作者 2026-12-30 選只給沒掛拖車的車，見知識庫 sensor.md）。selfTrailer
+-- 只在啟動自駕時記，之後才接上的掛車要看車子現在的狀態；讀不到照舊制。
+local function garageBlocks(state, vehicle, square, objs, nObj, obj, wx, wy, inBand)
+    local api = KnoxPassAPI
+    if state.selfTrailer ~= nil or not inBand or type(api) ~= "table" or type(api.willOpenFor) ~= "function" then return true end
+    local edge = obj:getSprite():getProperties():has(F_doorN) and SHAPE_WALL_N or SHAPE_WALL_W
+    if not gateCrossed(state, wx, wy, edge) then return true end
+    local okT, towing = pcall(vehicle.getVehicleTowing, vehicle)
+    if not okT or towing ~= nil or solidThumpable(square) ~= nil then return true end
+    for i = 1, nObj do -- 同格兩片捲門：不猜哪片會開
+        local o = objs:get(i - 1)
+        local name = o ~= obj and o:getSpriteName() or nil
+        local cost = name ~= nil and spriteCostOf(state, o, name) or nil
+        if cost == COST_HARD or cost == COST_GARAGE then return true end
+    end
+    local ok, yes, why = pcall(api.willOpenFor, vehicle, obj)
+    if ok and yes == true then return gateCell(state, vehicle, wx, wy) end
+    if ok and type(why) == "string" then gateNoCell(state, wx, wy, why) end
+    return true
 end
 
 -- 旗標 wHardOverflow 讓本輪快照可被判定不完整。Driver 另在快照尾端附加
@@ -1180,7 +1211,8 @@ local function scanCell(state, vehicle, cell, wx, wy, l)
                     if doorEdge ~= 0 and gate == nil then gate, gateNo = gateWillOpen(state, vehicle, objs, nObj) end
                     cost = COST_NONE -- 關著的門在迴圈後依格緣推薄牆
                 end
-                if cost == COST_HARD then
+                if cost == COST_HARD or (cost == COST_GARAGE
+                        and garageBlocks(state, vehicle, square, objs, nObj, obj, wx, wy, inBand)) then
                     box = true
                     break
                 elseif cost == COST_WALL_N then wallN = true
@@ -2243,7 +2275,7 @@ local function probeSquareHard(state, square)
         local name = obj:getSpriteName()
         if name ~= nil then
             local cost = spriteCostOf(state, obj, name)
-            if cost == COST_HARD or cost == COST_WALL_N or cost == COST_WALL_W or cost == COST_WALL_NW
+            if cost == COST_HARD or cost == COST_GARAGE or cost == COST_WALL_N or cost == COST_WALL_W or cost == COST_WALL_NW
                     or (cost == COST_DOOR and closedDoor(square)) then
                 return true, "hard", probeHardDetail(cost, obj)
             end
@@ -2480,7 +2512,7 @@ end
 -- 門類 sprite 只在那格是關著的門（closedDoor，同 probeSquareHard）才算——開著的門、沒有門板的門洞不擋車，不能搶走證據。
 -- 回 sprite 名、分類名、格心到 (wx,wy) 的距離 m；沒有、未載入或任何 getter 失敗回 nil（全包 pcall）。state 可為 nil：
 -- 有 Driver 的感知狀態就沿用掃描的 sprite 快取，沒有就只算不記。z 取整到樓層。
-local HARD_NAME = { [COST_HARD] = "hard", [COST_HARD_THIN] = "thin", [COST_TREE] = "tree", [COST_DOOR] = "door",
+local HARD_NAME = { [COST_HARD] = "hard", [COST_GARAGE] = "hard", [COST_HARD_THIN] = "thin", [COST_TREE] = "tree", [COST_DOOR] = "door",
     [COST_WALL_N] = "wall", [COST_WALL_W] = "wall", [COST_WALL_NW] = "wall" }
 function MDADSensor.hardSpriteNear(state, cell, wx, wy, z, r)
     if cell == nil or not finite(wx) or not finite(wy) or not finite(z) or not finite(r) then return nil end
@@ -2566,7 +2598,16 @@ function MDADSensor.gateClosedAt(state, vehicle, cell, gx, gy)
     local z = vehicle:getZ()
     if not finite(z) then return false end
     local square = cell:getGridSquare(gx - gx % 1, gy - gy % 1, z - z % 1) -- kahlua-mod-ok: 世界座標非負
-    return square ~= nil and closedDoor(square)
+    if square == nil then return false end
+    if closedDoor(square) then return true end
+    -- 車庫捲門的門片沒有 DoorWall 旗標，closedDoor 認不得：看物件
+    local objs = square:getObjects()
+    for i = 1, objs:size() do
+        local obj = objs:get(i - 1)
+        local name = obj:getSpriteName()
+        if name ~= nil and spriteCostOf(state, obj, name) == COST_GARAGE then return true end
+    end
+    return false
 end
 
 -- 事件驅動 near 探測：current OBB＋車頭前方 1m。

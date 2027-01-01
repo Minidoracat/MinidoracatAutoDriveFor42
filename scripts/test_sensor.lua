@@ -1816,6 +1816,264 @@ local function scenarioSolidThumpable()
     resetWorld()
 end
 
+-- 卡 #880 車庫捲門（COST_GARAGE）：關著的門片帶 GarageDoor＋同一邊的 door／collide 旗標（WallN／WallW 載入時設 collide，
+-- IsoWorld.java），開了換成沒有 collide 的門片。Knox Pass 說會替這台車開、在中央帶內、路線跨過門線才照會開的大門處理；其餘
+-- （不會開、nil、出錯、沒裝、帶外、平行、掛著拖車、同格另有擋車物）一律整格硬物，和沒有 GarageDoor 屬性的同形牆逐欄相同。
+-- 違規證明：temp/card880/fix/vp_garage.py（鏡像裡逐條改壞 Sensor，全部要紅）。
+local function scenarioGarageDoor()
+    scenario("卡 #880 車庫捲門：會開才照大門處理，其餘一律整格；牆片、一般門、拖車、探測照舊")
+    local oldKnox = KnoxPassAPI
+    local DX = 1040 -- 捲門那一排（門線＝x=1040，沿 y 橫過整條走廊）
+    local function spriteOf(props)
+        local coll = props[IsoFlagType.solid] or props[IsoFlagType.collideN] or props[IsoFlagType.collideW]
+        local P = { has = function(_, k) return props[k] ~= nil end, get = function(_, k) return props[k] end }
+        return { getProperties = function() return P end, shouldHaveCollision = function() return coll ~= nil end }
+    end
+    local SHUT_W = { GarageDoor = "2", [IsoFlagType.doorW] = "", [IsoFlagType.collideW] = "" }
+    local SHUT_N = { GarageDoor = "2", [IsoFlagType.doorN] = "", [IsoFlagType.collideN] = "" }
+    local OPEN_W = { GarageDoor = "5", [IsoFlagType.doorW] = "" }
+    local towing = nil -- 車子現在拖著的（VEH:getVehicleTowing；"throw"＝讀不到）
+    VEH.getVehicleTowing = function() if towing == "throw" then error("tow-fail") end return towing end
+    local WALL_W = { [IsoFlagType.collideW] = "" } -- 同形的牆＝修前捲門的分類結果（整格）
+    local function put(x, y, name, props)
+        local sq = squareAt(x + 0.5, y + 0.5)
+        sq._flags = sq._flags or {}
+        function sq:getProperties() return { has = function(_, k) return self._flags[k] == true end } end
+        local sprite = spriteOf(props)
+        local o = { getSpriteName = function() return name end, getSprite = function() return sprite end, getType = function() return nil end }
+        sq._objs:add(o)
+        for k in pairs(props) do if k == IsoFlagType.doorN or k == IsoFlagType.doorW then sq._flags[k] = true end end
+        return o, sq
+    end
+    local asked
+    local function api(answer, why)
+        asked = {}
+        KnoxPassAPI = { VERSION = 4, willOpenFor = function(v, obj)
+            asked[#asked + 1] = obj
+            assert(v == VEH, "vehicle")
+            if answer == "throw" then error("knox-fail") end
+            return answer, why
+        end }
+    end
+    local function rowOf(name, props)
+        resetWorld()
+        for y = 1993, 2007 do put(DX, y, name, props) end
+    end
+    local function scan(near, tow)
+        local st = newSensor(60, 4, 0)
+        st.gateNearM, st.selfTrailer = near or 10, tow
+        checkTrue(runRound(st), "掃描完成")
+        return st
+    end
+    -- 帶內門格的硬點數（格心方塊與格緣薄牆都算；薄牆的點在四分之一格，帶外最近的一點離中線 2.75m）
+    local function inBand(st)
+        local n = 0
+        for i = 1, st.hardN do
+            if st.hardX[i] >= DX and st.hardX[i] < DX + 1 and math.abs(st.hardY[i] - Y0) < 2.6 then n = n + 1 end
+        end
+        return n
+    end
+    local function same(st, ref, tag)
+        local diff = nil
+        for _, k in ipairs({ "hardN", "softN", "sig", "scanEndS", "gateX", "gateHard", "slowX", "slowY", "rampN", "rampFirstS", "rampLastS" }) do
+            if st[k] ~= ref[k] then diff = k .. "=" .. show(st[k]) .. "／" .. show(ref[k]) end
+        end
+        for _, a in ipairs({ "hardX", "hardY", "hardR", "hardB", "hardS", "hardL", "hardLc", "hardW" }) do
+            for i = 1, ref.hardN do
+                if st[a][i] ~= ref[a][i] then diff = a .. "[" .. i .. "]" end
+            end
+        end
+        check(diff == nil, tag .. "：和同形的牆逐欄相同（不同：" .. tostring(diff) .. "）")
+    end
+
+    KnoxPassAPI = nil
+    rowOf("harness_wall_w", WALL_W)
+    local ref = scan()
+    check(inBand(ref) > 0 and ref.gateX == nil and ref.scanEndS > 50, "對照：同形的牆＝帶內整格硬物、不截前緣")
+
+    -- (yes-far) 會開、還遠：帶內不當硬物、前緣截在門前一步；帶外仍是硬物
+    api(true)
+    rowOf("walls_garage_01_1", SHUT_W)
+    local st = scan()
+    check(inBand(st) == 0 and st.gateX == DX + 0.5 and st.gateHard == false and st.scanEndS < DX - X0,
+        "(yes-far) 帶內放行、前緣截在門前（帶內硬點 " .. inBand(st) .. " gate " .. show(st.gateX) .. "/" .. show(st.gateHard)
+        .. " end " .. show(st.scanEndS) .. "）")
+    check(st.hardN > 0 and #asked > 0, "(yes-far) 帶外的門片照舊是硬物（" .. st.hardN .. " 點）")
+    -- (yes-near) 會開、已接近：退回整格硬物；門閂住後拉遠也不變回遠處
+    st = scan(60)
+    check(inBand(st) > 0 and st.gateHard == "near" and st.hardB[1] == 0.5,
+        "(yes-near) 接近時整格硬物（帶內硬點 " .. inBand(st) .. " gateHard " .. show(st.gateHard) .. "）")
+    st.gateNearM = 10
+    checkTrue(runRound(st), "再掃一輪")
+    check(inBand(st) > 0 and st.gateHard == "latch", "(yes-latch) 退回過的門不再放行（" .. show(st.gateHard) .. "）")
+
+    -- (no-*) 不會開、nil、非 true、出錯、沒裝、API 不是函式：逐欄同牆
+    for _, c in ipairs({ { "no", false }, { "nil", nil }, { "one", 1 }, { "throw", "throw" } }) do
+        api(c[2])
+        rowOf("walls_garage_01_1", SHUT_W)
+        st = scan()
+        same(st, ref, "(no-" .. c[1] .. ")")
+        check(#asked > 0 and st.gateNoX == nil, "(no-" .. c[1] .. ") 問過、沒有原因就不提示")
+    end
+    KnoxPassAPI = nil
+    rowOf("walls_garage_01_1", SHUT_W)
+    same(scan(), ref, "(no-absent)")
+    KnoxPassAPI = { VERSION = 4 }
+    same(scan(), ref, "(no-badapi)")
+    -- (no-why) 不會開並帶原因：照舊整格，另記原因給 Driver 提示
+    api(false, "NotRegistered")
+    rowOf("walls_garage_01_1", SHUT_W)
+    st = scan()
+    same(st, ref, "(no-why)")
+    check(st.gateNoWhy == "NotRegistered" and st.gateNoX == DX + 0.5, "(no-why) 記下原因（" .. show(st.gateNoWhy) .. "）")
+
+    -- (tow) 掛著拖車：完全照舊，連問都不問
+    api(true)
+    rowOf("walls_garage_01_1", SHUT_W)
+    st = scan(10, { _class = "BaseVehicle" })
+    same(st, ref, "(tow)")
+    checkEq(#asked, 0, "(tow) 掛著拖車不問 Knox Pass")
+    api(false, "NotRegistered")
+    checkNil(scan(10, { _class = "BaseVehicle" }).gateNoX, "(tow) 也不提示")
+    -- (tow-late) 啟動自駕時還沒接上（selfTrailer nil）、車子現在拖著：照舊；讀不到有沒有拖車也照舊
+    for _, t in ipairs({ { _class = "BaseVehicle" }, "throw" }) do
+        api(true)
+        rowOf("walls_garage_01_1", SHUT_W)
+        towing = t
+        same(scan(), ref, "(tow-late) " .. type(t))
+        checkEq(#asked, 0, "(tow-late) 不問 Knox Pass（" .. type(t) .. "）")
+        towing = nil
+    end
+
+    -- (cell) 同一格還有別的擋車物：照擋、不記成會開的門（放在門片前或後都一樣）
+    api(true)
+    for _, first in ipairs({ true, false }) do
+        resetWorld()
+        for y = 1993, 2007 do
+            if first then put(DX, y, "harness_box", { [IsoFlagType.solid] = "" }) end
+            put(DX, y, "walls_garage_01_1", SHUT_W)
+            if not first then put(DX, y, "harness_box", { [IsoFlagType.solid] = "" }) end
+        end
+        same(scan(), ref, "(cell) 同格另有硬物、" .. (first and "在前" or "在後"))
+    end
+    resetWorld()
+    for y = 1993, 2007 do
+        local _, sq = put(DX, y, "walls_garage_01_1", SHUT_W)
+        sq._spec:add({ _class = "IsoThumpable", isBlockAllTheSquare = function() return true end, getSpriteName = function() return "x" end })
+    end
+    same(scan(), ref, "(cell) 同格另有擋整格的建造物")
+    for _, wFirst in ipairs({ true, false }) do
+        resetWorld()
+        for y = 1993, 2007 do
+            if wFirst then put(DX, y, "walls_garage_01_1", SHUT_W) end
+            put(DX, y, "walls_garage_01_4", SHUT_N)
+            if not wFirst then put(DX, y, "walls_garage_01_1", SHUT_W) end
+        end
+        same(scan(), ref, "(cell) 同格兩片不同向的捲門、" .. (wFirst and "西緣" or "北緣") .. "在前")
+    end
+    -- (cell-after) 不放行時照舊當場停看：排在門片後面的慢格、坡面不多記（舊制是硬物就停）
+    for _, extra in ipairs({ { "harness_slow", { CarSlowFactor = "10" } }, { "harness_ramp",
+            { [IsoFlagType.solidfloor] = "", PhysicsMesh = "", SlopedSurfaceDirection = "" } } }) do
+        local function row(name, props)
+            resetWorld()
+            for y = 1993, 2007 do put(DX, y, name, props) put(DX, y, extra[1], extra[2]) end
+            return scan()
+        end
+        KnoxPassAPI = nil
+        local cref = row("harness_wall_w", WALL_W)
+        same(row("walls_garage_01_1", SHUT_W), cref, "(cell-after) " .. extra[1] .. "、沒裝")
+        api(false)
+        same(row("walls_garage_01_1", SHUT_W), cref, "(cell-after) " .. extra[1] .. "、不會開")
+    end
+    -- 同格的樹幹不會因為門會開就消失
+    api(true)
+    resetWorld()
+    for y = 1993, 2007 do put(DX, y, "walls_garage_01_1", SHUT_W) put(DX, y, "lighting_outdoor_01_16", { StopCar = "" }) end
+    st = scan()
+    local boxes = 0
+    for i = 1, st.hardN do if math.abs(st.hardY[i] - Y0) < 2.6 and st.hardB[i] == 0.5 then boxes = boxes + 1 end end
+    check(inBand(st) > 0 and boxes == 0 and st.gateX == DX + 0.5,
+        "(cell) 門放行、帶內同格的燈柱照擋（帶內硬點 " .. inBand(st) .. "、整格 " .. boxes .. "）")
+    -- (mix) 每片各問各的：只有回 true 的那片放行
+    resetWorld()
+    local yes = {}
+    for y = 1993, 2007 do yes[y] = put(DX, y, "walls_garage_01_1", SHUT_W) end
+    KnoxPassAPI = { VERSION = 4, willOpenFor = function(_, obj) return obj == yes[2000] end }
+    st = scan()
+    local open0, shut1 = true, false
+    for i = 1, st.hardN do
+        if st.hardX[i] == DX + 0.5 and st.hardY[i] == 2000.5 then open0 = false end
+        if st.hardX[i] == DX + 0.5 and st.hardY[i] == 1999.5 then shut1 = true end
+    end
+    check(open0 and shut1, "(mix) 會開的那片放行、旁邊那片照擋（" .. show(open0) .. "/" .. show(shut1) .. "）")
+
+    -- (side) 門線和路線平行（車庫就在路邊）：沒跨過，照舊整格、不截前緣
+    local function sideRow(name, props)
+        resetWorld()
+        for x = 1010, 1050 do put(x, 2002, name, props) end
+        return scan()
+    end
+    KnoxPassAPI = nil
+    local sref = sideRow("harness_wall_n", { [IsoFlagType.collideN] = "" })
+    api(true)
+    st = sideRow("walls_garage_01_4", SHUT_N)
+    check(#asked == 0 and st.hardN > 0, "(side) 沒跨過門線就不問、仍有硬點")
+    same(st, sref, "(side)")
+
+    -- (open) 開著的門片（沒有 collide）不擋
+    api(true)
+    rowOf("walls_garage_01_9", OPEN_W)
+    checkEq(scan().hardN, 0, "(open) 開著的捲門不擋")
+    -- (toggle) 同一份快取連掃：關（沒裝 Knox Pass 照擋）→開→又關
+    KnoxPassAPI = nil
+    st = newSensor(60, 4, 0)
+    st.gateNearM = 10
+    for i, c in ipairs({ { "walls_garage_01_1", SHUT_W }, { "walls_garage_01_9", OPEN_W }, { "walls_garage_01_1", SHUT_W } }) do
+        rowOf(c[1], c[2])
+        checkTrue(runRound(st), "掃描完成")
+        check((st.hardN > 0) == (i ~= 2), "(toggle) 第 " .. i .. " 輪（硬點 " .. st.hardN .. "）")
+    end
+    -- (walls) 三種牆與不成對的旗標：不問、照舊整格
+    api(true)
+    for _, c in ipairs({ { "walls_commercial_01_16", WALL_W }, { "walls_exterior_house_01_16", WALL_W },
+            { "walls_interior_house_03_16", WALL_W }, { "walls_garage_01_24", WALL_W },
+            { "walls_exterior_wooden_01_24", WALL_W }, { "walls_exterior_house_02_16", WALL_W },
+            -- 有門又有碰撞、但不是車庫捲門（矮柵門：HoppableW 載入時也設 collideW，IsoWorld.java:887-888）
+            { "fixtures_doors_fences_01_0", { [IsoFlagType.doorW] = "", HoppableW = "", [IsoFlagType.collideW] = "" } },
+            { "harness_mismatch_n", { GarageDoor = "6", [IsoFlagType.doorN] = "", [IsoFlagType.collideW] = "" } },
+            { "harness_mismatch_w", { GarageDoor = "6", [IsoFlagType.doorW] = "", [IsoFlagType.collideN] = "" } } }) do
+        rowOf(c[1], c[2])
+        same(scan(), ref, "(walls) " .. c[1])
+    end
+    checkEq(#asked, 0, "(walls) 牆不問 Knox Pass")
+    -- (gate) 一般門 fixtures_doors_fences_01_32（DoorWallW＋doorW、沒有 collide）照舊：關著＝格緣薄牆、會開＝放行
+    local function gateRow()
+        rowOf("fixtures_doors_fences_01_32", { [IsoFlagType.doorW] = "" })
+        for y = 1993, 2007 do W.sq[key(DX, y)]._flags[IsoFlagType.DoorWallW] = true end
+        return scan()
+    end
+    KnoxPassAPI = nil
+    st = gateRow()
+    check(inBand(st) > 0 and st.hardX[1] < DX + 0.2 and st.gateX == nil, "(gate) 一般門關著＝格緣薄牆（x " .. show(st.hardX[1]) .. "）")
+    api(true)
+    check(inBand(gateRow()) == 0 and #asked > 0, "(gate) 一般門會開＝照舊放行")
+
+    -- (probe) 倒車、原地轉、起步探測與命中物身分：關著的捲門一律硬物，不問 Knox Pass
+    api(true)
+    rowOf("walls_garage_01_1", SHUT_W)
+    st = newSensor(60, 4, 0)
+    checkTrue((MDADSensor.probeAround(st, VEH, W.cell, 1, DX + 0.5, Y0)), "(probe) 原地轉探測＝硬物")
+    local nm, cls = MDADSensor.hardSpriteNear(st, W.cell, DX + 0.5, Y0, 0, 0)
+    check(nm == "walls_garage_01_1" and cls == "hard", "(probe) 命中物報得出名字（" .. show(nm) .. "/" .. show(cls) .. "）")
+    checkEq(#asked, 0, "(probe) 探測不問 Knox Pass")
+    -- (closed-at) 倒車前再看一次門：關著＝真、開著的門片＝假（Drive.gateShutRetry 靠它提示「沒有打開」）
+    checkTrue(MDADSensor.gateClosedAt(st, VEH, W.cell, DX + 0.5, Y0), "(closed-at) 關著的捲門")
+    rowOf("walls_garage_01_9", OPEN_W)
+    checkFalse(MDADSensor.gateClosedAt(st, VEH, W.cell, DX + 0.5, Y0), "(closed-at) 開著的捲門")
+    KnoxPassAPI, VEH.getVehicleTowing = oldKnox, nil
+    resetWorld()
+end
+
 -- =====================================================================
 -- 1026i E6：傾斜／翻覆車的俯視輪廓（MDADSensor.vehFootprint）。正式服 Riverside 一台車頭朝下立著的 SemiTrailerVan
 -- （objdump：up=(0.389,−0.921,0)、fwd=(0,0,−1)、ext 2.20×2.28×9.58、com.y 2.28）：舊四角只取局部 y＝0，看到的是
@@ -2245,6 +2503,7 @@ scenarioPlayerWalk()
 scenarioHardSprite()
 scenarioThinPosts()
 scenarioSolidThumpable()
+scenarioGarageDoor()
 scenario("極端限速物只作單格留邊提示，不變成牆或一般軟障礙")
 do
     resetWorld()
