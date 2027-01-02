@@ -1,21 +1,18 @@
-[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.46.4[/h1]
+[h1]Minidoracat MiniMap - AutoDrive for B42 42.23.0-0.46.5[/h1]
 [i]2027-01-02[/i]
 [b]English summary[/b]
 [list]
-[*] In sharp bends, Autopilot no longer swings as wide around a parked car, so it bumps into the fence or the car far less often: it moves to the inside first and slows down only if needed. (GitHub #23)
-[*] It also no longer drops to about 3 km/h there unless it really stopped first.
-[*] Large trucks can still touch the parked car in very narrow sharp bends. That will be fixed separately.
+[*] Right after a bend, where the road turns slightly further the same way, the car used to drift outward and sometimes clip a lamppost or tree. It now starts turning earlier and keeps more distance from that side.
+[*] Only small turns right after a bend and in the same direction change. Single small turns, turns the other way, and driving with a trailer stay as before.
+[*] Single-player: takes effect after you update.
 [*] Multiplayer: takes effect after the server updates and restarts, the next time you connect.
 [/list]
 
 [h3]🔧 修正[/h3]
 [list]
-[*] [b]很急的彎裡閃停著的車時，車子會甩到彎外側的圍籬，或貼到停著的車[/b]（GitHub #23）：現在會先往彎內靠一點，外側還是太窄才在進彎前放慢（最慢約 12 km/h）。
+[*] [b]剛轉完彎、路又往同一邊小小偏一下的地方，車會往外側飄，有時擦到路邊的路燈或樹[/b]：以前開到那個小轉折才打方向盤；現在會提早順著轉，離外側的路邊遠一點。
 [list]
-[*] 急彎裡沒停過就慢到像在爬的情形也一起拿掉了：空間夠就照平常的速度過。
-[*] 畫面很卡時，車子會甩得更遠，所以會再多慢一點。
-[*] 只影響轉角超過 20 度、而且正在閃東西的彎，其他路段照舊。
-[*] 大貨車在很窄的急彎還是可能貼到停著的車，之後另外修。
+[*] 只改緊接在彎道後面、往同一邊的小轉折。單獨的小轉折、往反方向的，還有拖著拖車時都照舊。
 [*] 單人更新後生效；多人要等伺服器更新並重新啟動，玩家下次連線生效。
 [/list]
 [/list]
